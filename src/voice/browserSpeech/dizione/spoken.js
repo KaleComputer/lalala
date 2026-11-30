@@ -653,8 +653,13 @@ export class Normalizer {
       if (!(stop && (numberNext || (key === "no" && previous && NUMBERED.has(previous[1].toLowerCase()))))) return match.group(0);
     } else if (!stop || (when === "small" && isUpper(token))) {
       return match.group(0);
-    } else if (["mar", "sun", "sat", "jan", "dec", "max", "min", "est", "no"].includes(key) && !isUpper(token[0]) && !numberNext) {
-      if (!(["max", "min", "est"].includes(key) && nextWord && nextWord[1][0] === nextWord[1][0].toLowerCase() &&
+    } else if (key === "max") {
+      // Capitalized "Max." / "MAX." is the given name Max at a sentence end; only lowercase "max." before a number or lowercase word expands to "maximum".
+      const lowerNext = Boolean(nextWord) && nextWord[1][0] === nextWord[1][0].toLowerCase() &&
+        nextWord[1][0] !== nextWord[1][0].toUpperCase();
+      if (token !== key || !(numberNext || lowerNext)) return match.group(0);
+    } else if (["mar", "sun", "sat", "jan", "dec", "min", "est", "no"].includes(key) && !isUpper(token[0]) && !numberNext) {
+      if (!(["min", "est"].includes(key) && nextWord && nextWord[1][0] === nextWord[1][0].toLowerCase() &&
             nextWord[1][0] !== nextWord[1][0].toUpperCase())) {
         return match.group(0);
       }

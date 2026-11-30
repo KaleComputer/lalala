@@ -275,3 +275,35 @@ test("26 Nov: ellipsis maps to ... (never dropped by Kokoro vocab) and token-tab
     assert.equal(us(word), want, `en-us weekday: ${word}`);
   }
 });
+
+test("30 Nov: name Max / Max's / Max. never expands to maximum while lowercase max. abbreviations stay", () => {
+  for (const [label, fe] of [["en-us", us], ["en-gb", gb]]) {
+    assert.equal(fe.norm("Max"), "Max", `${label}: Max`);
+    assert.equal(fe.norm("Max."), "Max.", `${label}: Max.`);
+    assert.equal(fe.norm("MAX."), "MAX.", `${label}: MAX.`);
+    assert.equal(fe.norm("Max's"), "Max's", `${label}: Max's`);
+    assert.equal(fe.norm("Max’s"), "Max's", `${label}: Max’s`);
+    assert.equal(fe.norm("He's called Max."), "He's called Max.", `${label}: sentence-final Max.`);
+    assert.equal(fe.norm("Send it to Max. He knows."), "Send it to Max. He knows.", `${label}: Max. before sentence`);
+    assert.equal(fe.norm("Send it to Max. Next."), "Send it to Max. Next.", `${label}: Max. before non-starter cap`);
+    assert.equal(fe.norm("Waiting on Max. 2 items left."), "Waiting on Max. two items left.", `${label}: Max. before digit`);
+    assert.equal(fe.norm("Ask Max. he knows."), "Ask Max. he knows.", `${label}: Max. before lowercase`);
+    assert.equal(fe.norm("He's just called Max..."), "He's just called Max…", `${label}: Max...`);
+
+    assert.equal(fe("Max"), "mˈæks", `${label}: IPA Max`);
+    assert.equal(fe("Max."), "mˈæks.", `${label}: IPA Max.`);
+    assert.equal(fe("MAX."), "mˈæks.", `${label}: IPA MAX.`);
+    assert.equal(fe("He's called Max."), "hiːz kˈɔːld mˈæks.", `${label}: IPA sentence-final Max.`);
+    assert.equal(fe("Max's"), label === "en-us" ? "mˈæksᵻz" : "mˈæksɪz", `${label}: IPA Max's`);
+    assert.equal(fe("Max’s"), label === "en-us" ? "mˈæksᵻz" : "mˈæksɪz", `${label}: IPA Max’s`);
+
+    // Real lowercase "max." abbreviations before a number/unit/noun still expand; bare "max 5" and trailing "max." stay "max".
+    assert.equal(fe.norm("max. 5"), "maximum five", `${label}: max. 5`);
+    assert.equal(fe.norm("max. 5 kg"), "maximum five kilograms", `${label}: max. 5 kg`);
+    assert.equal(fe.norm("max. load"), "maximum load", `${label}: max. load`);
+    assert.equal(fe.norm("max 5"), "max five", `${label}: max 5`);
+    assert.equal(fe.norm("5 kg max."), "five kilograms max.", `${label}: trailing 5 kg max.`);
+    assert.equal(fe("max. 5"), "mˈæksɪməm fˈaɪv", `${label}: IPA max. 5`);
+    assert.equal(fe("max 5"), "mˈæks fˈaɪv", `${label}: IPA max 5`);
+  }
+});
