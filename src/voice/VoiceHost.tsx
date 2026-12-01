@@ -49,11 +49,19 @@ import {
   NOT_SENT_TEXT,
   BRAIN_RETRY_TEXT,
   OFFLINE_TEXT,
+  SIGNED_OUT_TEXT,
   REQUEST_TIMEOUT_MS,
   UNREACHABLE_TEXT,
   voiceErrorText,
 } from "./voiceErrors";
-import { checkLink, linkIsDown, markLinkDown, onLinkUp, useLinkDown } from "./voiceLink";
+import {
+  checkLink,
+  linkIsDown,
+  markLinkDown,
+  onLinkUp,
+  useLinkDown,
+  useLinkSignedOut,
+} from "./voiceLink";
 import { autoStartCall, replyVoice, useAutoStartCall } from "./settingsStore";
 import { connectPreview } from "./connectPreview";
 import { type HeldWords, heldWords, holdWords, releaseWords, useHeldCount } from "./voiceOutbox";
@@ -206,6 +214,7 @@ export function VoiceHost({
   const pendingThreadIdRef = useRef<ThreadId | null>(null);
   // The page can't reach lalala: the user's words wait in the outbox (voiceOutbox) until it can.
   const linkDown = useLinkDown();
+  const signedOut = useLinkSignedOut();
   const heldCount = useHeldCount();
   const drainingRef = useRef(false);
   // The outbox gave up on the oldest held words; the bar says so and a tap sends them again.
@@ -1006,7 +1015,9 @@ export function VoiceHost({
 
   // Offline says why everything else fails; then words that weren't sent (a tap sends them), then the rest.
   const problem = linkDown
-    ? OFFLINE_TEXT
+    ? signedOut
+      ? SIGNED_OUT_TEXT
+      : OFFLINE_TEXT
     : brainRetrying && phase !== "off"
       ? BRAIN_RETRY_TEXT
       : voiceLoadError !== null && (phase !== "off" || starting)
@@ -1050,6 +1061,12 @@ export function VoiceHost({
             : "Stop voice (Ctrl+Option+V)"
       }
       onPress={() => {
+        // The front door's login ran out: sign in on a new tab (a reload here would lose the words);
+        // the probe sees the new cookie and the held words go.
+        if (message === SIGNED_OUT_TEXT) {
+          window.open(`${window.location.origin}/`, "_blank", "noopener");
+          return;
+        }
         // The bar says the words weren't sent: a tap sends them again, the call goes on.
         if (message === NOT_SENT_TEXT) {
           setNotSent(false);

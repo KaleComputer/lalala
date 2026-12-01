@@ -12,6 +12,8 @@ const PROBE = "/__lalala/config";
 const PROBE_EVERY_MS = 2_000;
 
 let down = false;
+// The front door (NetBird's SSO) redirects to its login: lalala is there, the login ran out.
+let signedOut = false;
 let downSince = 0;
 let timer = 0;
 const listeners = new Set<() => void>();
@@ -22,10 +24,19 @@ const notify = () => {
 };
 
 export const linkIsDown = () => down;
+const linkIsSignedOut = () => signedOut;
+
+const setSignedOut = (next: boolean) => {
+  if (next === signedOut) return;
+  signedOut = next;
+  voiceLog("system", next ? "link.signed-out" : "link.signed-in", {});
+  notify();
+};
 
 function markLinkUp(): void {
   if (!down) return;
   down = false;
+  signedOut = false;
   window.clearTimeout(timer);
   voiceLog("system", "link.up", { downMs: Date.now() - downSince });
   notify();
@@ -41,7 +52,10 @@ export function markLinkDown(why: string): void {
   schedule();
 }
 
-/** True when lalala answers (anything but its front door's 502/503/504) within the timeout. */
+/**
+ * True when lalala answers (anything but its front door's 502/503/504) within the timeout. A redirect
+ * is the front door's login (its session ran out, 1 Dec): down, and signed out so the bar says so.
+ */
 async function probe(): Promise<boolean> {
   try {
     const harness = globalThis.__lalalaAdapters?.harness;
@@ -54,9 +68,13 @@ async function probe(): Promise<boolean> {
     }
     const response = await fetch(PROBE, {
       cache: "no-store",
+      redirect: "manual",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    return !isGatewayStatus(response.status);
+    const login =
+      response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400);
+    setSignedOut(login);
+    return !login && !isGatewayStatus(response.status);
   } catch {
     return false;
   }
@@ -92,4 +110,9 @@ const subscribe = (listener: () => void) => {
 
 export function useLinkDown(): boolean {
   return useSyncExternalStore(subscribe, linkIsDown);
+}
+
+/** Down because the front door wants its login again (a new tab signs in; this one keeps its words). */
+export function useLinkSignedOut(): boolean {
+  return useSyncExternalStore(subscribe, linkIsSignedOut);
 }

@@ -7,6 +7,9 @@
 export const UNREACHABLE_TEXT = "Lost the connection to lalala. Reconnecting…";
 /** The link is down (voiceLink): the user's words wait in the outbox until it is back. */
 export const OFFLINE_TEXT = "Offline. Holding your words until the connection is back.";
+/** Down because the front door's login ran out: a tap signs in on a new tab, the words wait here. */
+export const SIGNED_OUT_TEXT =
+  "Signed out of the phone link. Holding your words: tap to sign in again.";
 /** The brain's provider is retrying its request (T3's provider retry item): no reply is coming yet. */
 export const BRAIN_RETRY_TEXT = "Claude isn't answering. Trying again…";
 /** The outbox gave up on the user's words while lalala answered; a tap sends them again. */
@@ -59,6 +62,12 @@ export type ErrorTag = { readonly tag: string; readonly hint: string | null; rea
 export function errorTag(message: string, live: boolean): ErrorTag {
   const retry = live ? "Retrying" : "Tap to retry";
   const again = live ? " It tries again on its own." : " Tap to try again.";
+  if (message === SIGNED_OUT_TEXT)
+    return {
+      tag: "Signed out",
+      hint: "Tap to sign in",
+      said: "The phone link's login ran out. Your words are held. Tap to sign in on a new tab.",
+    };
   if (message === NOT_SENT_TEXT)
     return {
       tag: "Words not sent",
