@@ -307,3 +307,24 @@ test("30 Nov: name Max / Max's / Max. never expands to maximum while lowercase m
     assert.equal(fe("max 5"), "mˈæks fˈaɪv", `${label}: IPA max 5`);
   }
 });
+
+// Kale KAL-3576: a kid's name as their grown-up picked it is a per-device word entry that wins over every list and rule
+// (mirrors the app's G2p.setNames). Made-up names; never real people's names in the shared .tsv files.
+test("per-device name entries win, possessive included, and go when replaced", () => {
+  for (const british of [false, true]) {
+    const dir = british ? new URL("en-gb/", MATCHA) : MATCHA;
+    const lex = readTable(readFileSync(new URL("lexicon.tsv", dir), "utf8"));
+    readTable(readFileSync(new URL("override.tsv", dir), "utf8"), lex);
+    const raw = readFileSync(new URL("g2p.bin", dir));
+    const model = new G2pModel(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+    const g2p = british ? new BritishG2p(lex, model) : new G2p(lex, model);
+    g2p.setNames({ Niamh: "nˈiːv", "Joaquín": "wɑːkˈiːn", "two words": "x", Bad: " " });
+    assert.deepEqual([...g2p.names.keys()].sort(), ["joaquin", "niamh"]);
+    assert.ok(g2p.phonemes("Hi Niamh!").endsWith("nˈiːv!"));
+    assert.equal(g2p.phonemes("NIAMH"), "nˈiːv");
+    assert.ok(g2p.phonemes("Niamh's drawing").startsWith("nˈiːvz "));
+    assert.equal(g2p.phonemes("Joaquín."), "wɑːkˈiːn.");
+    g2p.setNames({});
+    assert.ok(!g2p.phonemes("Hi Niamh!").endsWith("nˈiːv!"));
+  }
+});

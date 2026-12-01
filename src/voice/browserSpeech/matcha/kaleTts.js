@@ -410,7 +410,22 @@ function letterRun(tokens, start) {
 const FINAL_STRONG = { the: "ðˈʌ", a: "ˈeɪ", an: "ˈæn", to: "tˈuː" };
 
 class G2p {
-  constructor(lex, model) { this.lex = lex; this.model = model || null; this.learnt = new Map(); }
+  constructor(lex, model) { this.lex = lex; this.model = model || null; this.learnt = new Map(); this.names = new Map(); }
+
+  /**
+   * Per-device word entries for kids' names (Kale KAL-3576, mirrors the app's G2p.setNames): the written name, folded and
+   * lower-cased like a token, to the IPA a grown-up picked. Read before every list and rule, possessive included.
+   * Replaces every earlier entry; a key that is not one word of letters, or an empty IPA, is dropped.
+   */
+  setNames(entries) {
+    const next = new Map();
+    for (const [name, ipa] of Object.entries(entries || {})) {
+      const key = norm(fold(String(name).trim())).toLowerCase();
+      const said = String(ipa ?? "").trim();
+      if (key && key.length <= 40 && /^[\p{L}']+$/u.test(key) && said && said.length <= 80) next.set(key, said);
+    }
+    this.names = next;
+  }
 
   phonemes(sentence) {
     const tokens = fold(stripMoodTags(sentence)).match(TOKEN) || [];
@@ -421,6 +436,8 @@ class G2p {
       const mark = PUNCT[tok];
       if (mark !== undefined) { if (out.length) out[out.length - 1] += mark; continue; }
       if (skip) { skip = false; continue; }
+      const named = this.names.get(norm(tok).toLowerCase());
+      if (named !== undefined) { out.push(named); continue; }
       const run = letterRun(tokens, i);
       if (run !== null) {
         const ipa = this.spell(run.letters);
@@ -485,6 +502,7 @@ class G2p {
   word(token, next) {
     const lex = this.lex;
     const w = norm(token), low = w.toLowerCase();
+    if (this.names.has(low)) return this.names.get(low);
     if (w.length > 1 && w === w.toUpperCase()) {
       if (lex.has(w)) return lex.get(w);
       if (!(w.length >= 3 && lex.has(low)) && w.length <= 5) return this.spell(w);
@@ -504,7 +522,7 @@ class G2p {
     if (lex.has(low)) return this.letters(low, lex.get(low));
     if (original === null) return null;
     for (const [cands, suffix] of this.stems(low)) {
-      for (const stem of cands) { const base = lex.get(stem); if (base) return base + suffix(base); }
+      for (const stem of cands) { const base = this.names.get(stem) ?? lex.get(stem); if (base) return base + suffix(base); }
     }
     if (low.length === 1) return lex.has(low) ? lex.get(low) : LETTER_SOUND[low] ?? "";
     const said = this.fallback(low);
