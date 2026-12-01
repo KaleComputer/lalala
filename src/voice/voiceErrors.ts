@@ -12,8 +12,10 @@ export const SIGNED_OUT_TEXT =
   "Signed out of the phone link. Holding your words: tap to sign in again.";
 /** The brain's provider is retrying its request (T3's provider retry item): no reply is coming yet. */
 export const BRAIN_RETRY_TEXT = "Claude isn't answering. Trying again…";
-/** The outbox gave up on the user's words while lalala answered; a tap sends them again. */
-export const NOT_SENT_TEXT = "Your words weren't sent.";
+/** The outbox's oldest words keep failing while lalala answers; it keeps trying, a tap tries now. */
+export const NOT_SENT_TEXT = "Your words aren't sent yet. Still trying.";
+/** Words wait in the outbox past a normal send (a recording waiting for speech, a slow send): kept, not lost. */
+export const HELD_TEXT = "Holding your words until they're sent.";
 /** How long a plain request to lalala may go unanswered: a phone between networks queues it forever. */
 export const REQUEST_TIMEOUT_MS = 8_000;
 const UNKNOWN_TEXT = "Something went wrong in the call; the voice log has the details.";
@@ -70,9 +72,9 @@ export function errorTag(message: string, live: boolean): ErrorTag {
     };
   if (message === NOT_SENT_TEXT)
     return {
-      tag: "Words not sent",
-      hint: "Tap to retry",
-      said: "Your last words weren't sent. Tap to send them again.",
+      tag: "Not sent yet",
+      hint: "Still trying · tap to retry",
+      said: "Your words aren't sent yet. They're held and it keeps trying. Tap to try now.",
     };
   if (/timed out|socket closed|didn.t answer/i.test(message))
     return {

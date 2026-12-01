@@ -56,6 +56,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("long utterances reach Parakeet in pieces, stitched whole (scripts/stt-pieces)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/stt-pieces/check.test.mjs"]);
 
+step("every held word is journaled on disk until its thread takes it (scripts/transcripts)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/transcripts/check.test.mjs"]);
+
 step("card and data edits never count as app updates (scripts/live-update)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/live-update/check.test.mjs"]);
 

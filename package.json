@@ -11,6 +11,7 @@
     "start": "node server.mjs",
     "pair": "node server.mjs pair",
     "speech": "scripts/speech.sh",
+    "transcripts": "node scripts/transcripts.mjs",
     "build:site": "vite build --mode site",
     "check": "node scripts/check.mjs",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"

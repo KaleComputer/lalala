@@ -7,6 +7,7 @@ import type { Connect, Plugin } from "vite";
 import { cardsDir } from "./cards.mjs";
 import { readCanvasLayout, saveCanvasCards } from "./canvasLayout";
 import { appendSessionEvents } from "./sessionLog";
+import { journalPage, journalStt, readTranscripts } from "./transcripts.mjs";
 
 /**
  * The app's own `/__lalala/*` routes: the session log, the shared canvas layout, the config, and the
@@ -122,6 +123,20 @@ export function lalalaPlugin(): Plugin {
       return;
     }
 
+    // The transcript journal (vite/transcripts.mjs): a page's held and delivered words, and what was never delivered.
+    if (route === "/transcripts" && req.method === "POST") {
+      readBody(req, 1024 * 1024)
+        .then((raw) => sendJson(res, 200, { written: journalPage(JSON.parse(raw.toString("utf8")), serverPort) }))
+        .catch(() => sendJson(res, 400, { error: "bad transcript batch" }));
+      return;
+    }
+    if (route === "/transcripts" && req.method === "GET") {
+      const days = Number(new URLSearchParams(url.split("?")[1] ?? "").get("days") ?? 7);
+      const since = Date.now() - (Number.isFinite(days) && days > 0 ? days : 7) * 86_400_000;
+      sendJson(res, 200, readTranscripts(since));
+      return;
+    }
+
     // The canvas's shared card layout (canvasLayout.ts): the Mac and the phone both read and save it.
     if (route === "/canvas" && req.method === "GET") {
       sendJson(res, 200, readCanvasLayout());
@@ -201,7 +216,10 @@ export function lalalaPlugin(): Plugin {
           );
           const body = (await response.json()) as { text?: unknown; error?: unknown };
           if (!response.ok) throw new Error(`speech-to-text: ${String(body.error ?? response.status)}`);
-          sendJson(res, 200, { text: typeof body.text === "string" ? body.text.trim() : "" });
+          const text = typeof body.text === "string" ? body.text.trim() : "";
+          // On disk before the page has it: a link that drops now can't take the words with it.
+          journalStt(text, serverPort);
+          sendJson(res, 200, { text });
         })
         .catch((error: unknown) => sendJson(res, 502, { error: speechError(error) }));
       return;

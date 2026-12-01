@@ -8,7 +8,7 @@ import { openDuplexTurn, type DuplexTurnHandle } from "./browserSpeech/browser";
 import { type DuplexInference, safeEvaluateDuplexPolicy } from "./duplexTurn";
 import { SpeechPlayer } from "./player";
 import { type CloseTalkMode, createCloseTalk } from "./presence/closetalk";
-import { RealtimeStt, STT_SAMPLE_RATE } from "./realtimeStt";
+import { RealtimeStt, STT_SAMPLE_RATE, SttFailed } from "./realtimeStt";
 import {
   foreignWords,
   hasForeignRun,
@@ -37,12 +37,37 @@ export type VoicePhase = "off" | "listening" | "hearing" | "transcribing" | "spe
 export type VoiceSessionEvents = {
   readonly onPhase: (phase: VoicePhase) => void;
   readonly onUtterance: (text: string) => void;
+  /**
+   * The final transcript failed: the utterance's audio, to keep until it can be transcribed (heardLater makes its
+   * words). Without it, the live partials go on as before.
+   */
+  readonly onHeldAudio?: (audio: Int16Array, held: HeldAudioInfo) => void;
   readonly onError: (message: string) => void;
   /** A reply was cut off (barge-in): the bar shows Presence's stopped look. */
   readonly onStopped?: (reason: string) => void;
   /** The platform took the mic away (iOS: another app's audio) or gave it back. */
   readonly onMicPaused?: (paused: boolean) => void;
 };
+
+/** What a held utterance needs to become words later as it would have now. */
+export type HeldAudioInfo = {
+  readonly partial: string;
+  readonly speechMs: number;
+  readonly duringReply: boolean;
+  /** What the reply had said when he spoke (an utterance started over a reply drops its echo). */
+  readonly spoken: ReadonlyArray<string>;
+};
+
+/** A held utterance's transcript, cleaned as a live one is; null when it has no words of his. */
+export function heardLater(transcript: string, held: HeldAudioInfo): string | null {
+  const text = held.duringReply ? stripEcho(transcript, held.spoken) : transcript;
+  const heard = asciiPunctuation(text)
+    .replace(/^[\s.,;:!?…-]+/, "")
+    .trim();
+  return hasRealWords(heard) && !isNoisePhrase(heard) && !isEchoOfSpoken(heard, held.spoken)
+    ? heard
+    : null;
+}
 
 const FRAME_MS = 20;
 const FRAME_SAMPLES = (STT_SAMPLE_RATE * FRAME_MS) / 1000;
@@ -1613,6 +1638,20 @@ export class VoiceSession {
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         voiceLog("system", "error", { where: "stt", message });
+        // Its sound is kept and transcribed once speech is back, whole: a partial is only what was read so far
+        // (1 Dec: a 10 s partial went on for a 96 s answer, the rest was lost).
+        const onHeldAudio = this.events.onHeldAudio;
+        if (error instanceof SttFailed && onHeldAudio !== undefined && error.audio.length > 0) {
+          const spoken = this.player?.recentlySpoken() ?? [];
+          voiceLog("user", "transcript.held", {
+            partial,
+            speechMs: Math.round(speechMs),
+            audioMs: Math.round((error.audio.length / STT_SAMPLE_RATE) * 1000),
+            because: message.slice(0, 200),
+          });
+          onHeldAudio(error.audio, { partial, speechMs, duringReply: startedDuringReply, spoken });
+          return;
+        }
         // The final transcript failed (the computer's speech service gone, this phone's recogniser
         // out of memory), but the live partials heard the words: send those, never drop them
         // (17 Nov: four minutes of Tim's words were lost this way).

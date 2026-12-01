@@ -37,7 +37,14 @@ import { voiceLog } from "./voiceLog";
 import { showSweep, startSweepClock } from "./voiceSounds";
 import { type T3Link, useT3Link } from "./t3Link";
 import { BAR_HTML } from "./presence/markup";
-import { errorTag, type ErrorTag, OFFLINE_TEXT, UNREACHABLE_TEXT } from "./voiceErrors";
+import {
+  errorTag,
+  type ErrorTag,
+  HELD_TEXT,
+  OFFLINE_TEXT,
+  SIGNED_OUT_TEXT,
+  UNREACHABLE_TEXT,
+} from "./voiceErrors";
 import "./presence/presence.css";
 import "./voiceBar.css";
 
@@ -183,6 +190,8 @@ export function VoiceBar(props: {
   readonly paused?: boolean;
   /** Auto start waits for a tap: this browser holds sound and the mic back until one (Safari, phones). */
   readonly tapToStart?: boolean;
+  /** The user's words waiting in the outbox (voiceOutbox): how many, how many still as sound, the latest's start. */
+  readonly held?: VoiceBarHeld | null;
   /** A copy on the canvas's states card (extras/BarStates): its T3 link and UPDATE come from
       here, and it leaves the call's shared thinking sweep alone. */
   readonly preview?: { readonly link: T3Link; readonly topicAt: number };
@@ -225,9 +234,13 @@ export function VoiceBar(props: {
       : props.state === "error"
       ? props.message === UNREACHABLE_TEXT
         ? { kind: "reconnecting" }
-        : props.message === OFFLINE_TEXT
-          ? { kind: "holding" }
-          : { kind: "error", error: errorTag(props.message ?? "", props.live ?? false) }
+        : props.message === OFFLINE_TEXT || props.message === HELD_TEXT
+          ? { kind: "holding", offline: props.message === OFFLINE_TEXT, held: props.held ?? null }
+          : {
+              kind: "error",
+              error: errorTag(props.message ?? "", props.live ?? false),
+              held: props.message === SIGNED_OUT_TEXT ? (props.held ?? null) : null,
+            }
       : props.models
         ? props.models.length > 0
           ? { kind: "models", models: props.models }
@@ -578,10 +591,16 @@ export function VoiceBar(props: {
   );
 }
 
+export type VoiceBarHeld = {
+  readonly words: number;
+  readonly recordings: number;
+  readonly latest: string;
+};
+
 type Note =
-  | { readonly kind: "error"; readonly error: ErrorTag }
+  | { readonly kind: "error"; readonly error: ErrorTag; readonly held: VoiceBarHeld | null }
   | { readonly kind: "reconnecting" }
-  | { readonly kind: "holding" }
+  | { readonly kind: "holding"; readonly offline: boolean; readonly held: VoiceBarHeld | null }
   | { readonly kind: "models"; readonly models: ReadonlyArray<VoiceBarModel> }
   | { readonly kind: "paused" }
   | { readonly kind: "tap" }
@@ -626,6 +645,32 @@ function downloadFill(models: ReadonlyArray<VoiceBarModel> | null | undefined) {
   return total > 0 ? loaded / total : null;
 }
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Held words, plainly: how many, how many still as recordings, and the start of the latest (beside an error's
+ * hint there is room for the count only: the room is one bar row high).
+ */
+function HeldLine({ held, hint }: { readonly held: VoiceBarHeld; readonly hint?: string | null }) {
+  const latest = held.latest.trim();
+  return (
+    <>
+      <small>
+        {hint ? `${hint} · ` : ""}Holding {plural(held.words, "message", "messages")}
+        {held.recordings > 0 ? ` · ${plural(held.recordings, "recording", "recordings")}` : ""}
+      </small>
+      {latest === "" || hint !== undefined ? null : <q data-lalala-held="">{latest}</q>}
+    </>
+  );
+}
+
+const heldSaid = (held: VoiceBarHeld) =>
+  `Holding ${plural(held.words, "message", "messages")}${
+    held.recordings > 0
+      ? `, ${plural(held.recordings, "recording", "recordings")} to transcribe once speech is back`
+      : ""
+  }; nothing is lost.`;
+
 /**
  * What the bar has to say, in its room (on the frame, over the wave): a small tag in the room's centre
  * beside Presence's glitch (an error's few words, RECONNECTING, OFFLINE · HOLDING YOUR WORDS) or its ASCII line (CONNECTING), the models loading (a line each on the connecting ASCII line,
@@ -635,18 +680,25 @@ function RoomNote({ note, compacting }: { readonly note: Note; readonly compacti
   return (
     <div data-lalala-note={note.kind} role="status">
       {note.kind === "error" ? (
-        <b data-lalala-tag="" aria-label={note.error.said}>
+        <b data-lalala-tag="" aria-label={`${note.error.said}${note.held ? ` ${heldSaid(note.held)}` : ""}`}>
           <span>{note.error.tag}</span>
-          {note.error.hint === null ? null : <small>{note.error.hint}</small>}
+          {note.held ? (
+            <HeldLine held={note.held} hint={note.error.hint} />
+          ) : note.error.hint === null ? null : (
+            <small>{note.error.hint}</small>
+          )}
         </b>
       ) : note.kind === "reconnecting" ? (
         <b data-lalala-tag="" aria-label="Lost the connection. Reconnecting.">
           <span>Reconnecting</span>
         </b>
       ) : note.kind === "holding" ? (
-        <b data-lalala-tag="" aria-label={OFFLINE_TEXT}>
-          <span>Offline</span>
-          <small>Holding your words</small>
+        <b
+          data-lalala-tag=""
+          aria-label={`${note.offline ? OFFLINE_TEXT : HELD_TEXT}${note.held ? ` ${heldSaid(note.held)}` : ""}`}
+        >
+          <span>{note.offline ? "Offline" : "Words held"}</span>
+          {note.held ? <HeldLine held={note.held} /> : <small>Holding your words</small>}
         </b>
       ) : note.kind === "paused" ? (
         <b

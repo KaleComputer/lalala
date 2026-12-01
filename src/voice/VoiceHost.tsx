@@ -37,7 +37,8 @@ import {
   takeFocus,
 } from "./follow";
 import { settleBrainThread } from "./settleThread";
-import { type VoicePhase, VoiceSession } from "./speech";
+import { heardLater, type VoicePhase, VoiceSession } from "./speech";
+import { STT_SAMPLE_RATE, transcribeAudio } from "./realtimeStt";
 import { takeSentences } from "./speechText";
 import { setCallLive } from "./phoneUpdate";
 import { VoiceBar, type VoiceBarModel, type VoiceBarState } from "./VoiceBar";
@@ -48,6 +49,7 @@ import {
   isGatewayStatus,
   NOT_SENT_TEXT,
   BRAIN_RETRY_TEXT,
+  HELD_TEXT,
   OFFLINE_TEXT,
   SIGNED_OUT_TEXT,
   REQUEST_TIMEOUT_MS,
@@ -64,7 +66,19 @@ import {
 } from "./voiceLink";
 import { autoStartCall, replyVoice, useAutoStartCall } from "./settingsStore";
 import { connectPreview } from "./connectPreview";
-import { type HeldWords, heldWords, holdWords, releaseWords, useHeldCount } from "./voiceOutbox";
+import {
+  fillRecording,
+  type HeldWords,
+  heldWords,
+  holdRecording,
+  holdWords,
+  outboxReady,
+  recordingAudio,
+  recordingFailed,
+  releaseWords,
+  retryJournal,
+  useHeldWords,
+} from "./voiceOutbox";
 import { syncVoiceTheme } from "./voiceThemeSync";
 import { setStreamerMode } from "./streamerMode";
 import {
@@ -120,9 +134,19 @@ const COMPACT_SHOWS_MS = 10_000;
 
 // Pictures go inside the send as data URLs, so a send with them may take longer.
 const SEND_WITH_IMAGES_TIMEOUT_MS = 30_000;
-// Tries for one held message while lalala answers (1, 2, 4, 8, 16 s apart); offline doesn't count.
+// Tries for one held message while lalala answers (1, 2, 4, 8, 16 s apart, then every 16 s, never giving up);
+// after this many the bar says they aren't sent yet. Offline doesn't count.
 const SEND_TRIES = 6;
 const sendBackoffMs = (tries: number) => Math.min(16_000, 1_000 * 2 ** (tries - 1));
+// While anything is held, the outbox and its recordings are tried again this often (a send that stopped on
+// a missing thread or model, a transcript while speech is down), besides when the link comes back.
+const HELD_RETRY_MS = 15_000;
+// A send is answered or times out (REQUEST_TIMEOUT_MS) within this: words held longer show on the bar, so a
+// normal send never flashes it. A held recording shows at once, and is first tried again after RECORDING_RETRY_MS.
+const HELD_SHOWS_MS = 10_000;
+const RECORDING_RETRY_MS = 3_000;
+// A recording whose transcript failed this often while live words transcribed fine stops holding the line.
+const RECORDING_STUCK_TRIES = 3;
 
 type SendOutcome =
   | { readonly sent: true }
@@ -215,10 +239,18 @@ export function VoiceHost({
   // The page can't reach lalala: the user's words wait in the outbox (voiceOutbox) until it can.
   const linkDown = useLinkDown();
   const signedOut = useLinkSignedOut();
-  const heldCount = useHeldCount();
+  const held = useHeldWords();
+  const heldCount = held.length;
   const drainingRef = useRef(false);
-  // The outbox gave up on the oldest held words; the bar says so and a tap sends them again.
+  const transcribingRef = useRef(false);
+  // When a live utterance last transcribed (speech works), so a recording that still fails can't hold the line.
+  const sttWorkedAtRef = useRef(0);
+  // This page sent words itself: its state is loaded, so held words may go before the thread shows.
+  const sentHereRef = useRef(false);
+  // The outbox's oldest held words failed again and again while lalala answers; the bar says so (it keeps trying).
   const [notSent, setNotSent] = useState(false);
+  // The oldest held words have waited past a normal send: the bar shows what it holds.
+  const [heldLong, setHeldLong] = useState(false);
 
   const project = projects.find(
     (candidate) =>
@@ -417,24 +449,87 @@ export function VoiceHost({
   ) => {
     const unheard = sessionRef.current?.timSpoke(text) ?? [];
     reportPresent();
+    sentHereRef.current = true;
     awaitedMessageRef.current = holdWords(text, images, files, unheard).messageId;
-    if (linkIsDown()) voiceLog("user", "held", { text, held: heldWords().length });
+    if (linkIsDown() || heldWords().length > 1) voiceLog("user", "held", { text, held: heldWords().length });
     setNotSent(false);
+    // New words wait behind a held recording: try it now, speech may be back.
+    if (heldWords().some((words) => words.recording !== null)) void transcribeHeld();
     void drain();
     return true;
   };
 
+  /** The next held words to send: oldest first; a recording still waiting for its words holds the line. */
+  const nextToSend = (): HeldWords | undefined => {
+    for (const words of heldWords()) {
+      if (words.recording === null) return words;
+      const stuck =
+        words.recording.tries >= RECORDING_STUCK_TRIES && sttWorkedAtRef.current > words.at;
+      if (!stuck) return undefined;
+    }
+    return undefined;
+  };
+
+  /**
+   * Turns held recordings into words, oldest first, once speech-to-text works again; the words keep their place
+   * in the outbox, which sends them. A recording that still fails stays and is tried again later.
+   */
+  const transcribeHeld = useEffectEvent(async () => {
+    if (transcribingRef.current) return;
+    transcribingRef.current = true;
+    try {
+      await outboxReady;
+      for (const words of heldWords()) {
+        const recording = words.recording;
+        if (recording === null) continue;
+        const audio = await recordingAudio(words.id);
+        if (audio === null) {
+          // The sound is gone (no IndexedDB after a reload): the partial is all there is.
+          voiceLog("system", "transcript.audio-lost", { id: words.id, partial: recording.info.partial });
+          fillRecording(words.id, heardLater(recording.info.partial, recording.info));
+          continue;
+        }
+        try {
+          const transcript = await transcribeAudio(audio);
+          const text = heardLater(transcript, recording.info);
+          voiceLog("user", "transcript.recovered", {
+            text: transcript,
+            kept: text !== null,
+            audioMs: recording.ms,
+            tries: recording.tries,
+            heldMs: Date.now() - words.at,
+          });
+          fillRecording(words.id, text);
+          if (text !== null) awaitedMessageRef.current = words.messageId;
+        } catch (error) {
+          recordingFailed(words.id);
+          voiceLog("system", "transcript.retry-failed", {
+            id: words.id,
+            tries: recording.tries + 1,
+            message: error instanceof Error ? error.message.slice(0, 200) : String(error),
+          });
+          break;
+        }
+      }
+    } finally {
+      transcribingRef.current = false;
+    }
+    void drain();
+  });
+
   /**
    * Sends the held words oldest first, each after a compaction that is due or running (its turn
    * re-reads less). Offline they wait for the link; a failure while lalala answers retries with
-   * backoff, then the bar says they weren't sent and a tap tries again.
+   * backoff, for as long as it takes (the bar says so after a few tries). Nothing leaves the outbox
+   * until the thread took it.
    */
   const drain = useEffectEvent(async () => {
     if (drainingRef.current) return;
     drainingRef.current = true;
     try {
+      await outboxReady;
       let tries = 0;
-      for (let words = heldWords()[0]; words !== undefined; words = heldWords()[0]) {
+      for (let words = nextToSend(); words !== undefined; words = nextToSend()) {
         if (linkIsDown()) return;
         if (await compactIfDue("send")) {
           await new Promise<void>((resolve) => compactWaitersRef.current.push(resolve));
@@ -443,6 +538,7 @@ export function VoiceHost({
         if (outcome.sent) {
           releaseWords(words.id);
           tries = 0;
+          setNotSent(false);
           continue;
         }
         tries += 1;
@@ -453,6 +549,7 @@ export function VoiceHost({
           heldMs: Date.now() - words.at,
           held: heldWords().length,
         });
+        // Nowhere to send yet (no thread, no model): they stay, and the held retry tries again.
         if (!outcome.retry) return;
         // No answer at all is the outage itself; an answered failure asks whether lalala is there.
         if (outcome.timedOut) {
@@ -460,10 +557,9 @@ export function VoiceHost({
           return;
         }
         if (!(await checkLink("send failed"))) return;
-        if (tries >= SEND_TRIES) {
-          voiceLog("system", "send.gave-up", { text: words.text, tries, held: heldWords().length });
+        if (tries === SEND_TRIES) {
+          voiceLog("system", "send.still-failing", { text: words.text, tries, held: heldWords().length });
           setNotSent(true);
-          return;
         }
         await new Promise((resolve) => window.setTimeout(resolve, sendBackoffMs(tries)));
       }
@@ -597,15 +693,60 @@ export function VoiceHost({
     },
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the held words when the link (voiceLink, outside React) comes back
-  useEffect(() => onLinkUp(() => void drain()), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the held words (and transcribes held recordings) when the link (voiceLink, outside React) comes back
+  useEffect(
+    () =>
+      onLinkUp(() => {
+        retryJournal();
+        void transcribeHeld();
+        void drain();
+      }),
+    [],
+  );
 
   // Words held before a reload go once the voice thread is known (sooner, a new thread would start).
   const voiceThreadKnown = voiceThread !== undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends words a reload left in the outbox (sessionStorage) once the thread is there
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends words a reload or a closed tab left in the outbox (localStorage) once the thread is there
   useEffect(() => {
-    if (voiceThreadKnown && heldWords().length > 0) void drain();
+    if (!voiceThreadKnown || heldWords().length === 0) return;
+    void transcribeHeld();
+    void drain();
   }, [voiceThreadKnown]);
+
+  // While anything is held, it is tried again every HELD_RETRY_MS and when the page comes back to the front,
+  // whatever stopped it (a missing thread, speech down, a send that kept failing).
+  const anyHeld = heldCount > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a browser timer and visibility listener that retry the outbox (outside React) while it holds words
+  useEffect(() => {
+    if (!anyHeld) return;
+    const retry = () => {
+      if (!voiceThreadKnown && !sentHereRef.current) return;
+      void transcribeHeld();
+      void drain();
+    };
+    const timer = window.setInterval(retry, HELD_RETRY_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") retry();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [anyHeld, voiceThreadKnown]);
+
+  // The oldest held words show on the bar once they've waited longer than a send takes.
+  const oldestHeldAt = held[0]?.at ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a browser timer: the bar shows held words only after a normal send's time
+  useEffect(() => {
+    setHeldLong(false);
+    if (oldestHeldAt === null) return;
+    const timer = window.setTimeout(
+      () => setHeldLong(true),
+      Math.max(0, oldestHeldAt + HELD_SHOWS_MS - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [oldestHeldAt]);
 
   const toggle = useEffectEvent(async (quiet = false) => {
     if (startingRef.current) return;
@@ -654,10 +795,18 @@ export function VoiceHost({
         settle();
       },
       onUtterance: (text) => {
+        sttWorkedAtRef.current = Date.now();
         setAwaitingRun(true);
         if (awaitTimerRef.current !== null) window.clearTimeout(awaitTimerRef.current);
         awaitTimerRef.current = window.setTimeout(() => setAwaitingRun(false), AWAIT_RUN_MS);
         void send(text);
+      },
+      // The transcript failed: the sound waits in the outbox, in its place, until speech is back.
+      onHeldAudio: (audio, info) => {
+        reportPresent();
+        sentHereRef.current = true;
+        holdRecording(audio, info, STT_SAMPLE_RATE);
+        window.setTimeout(() => void transcribeHeld(), RECORDING_RETRY_MS);
       },
       onError: (message) => {
         voiceLog("system", "error", { where: "voice", message });
@@ -1005,6 +1154,7 @@ export function VoiceHost({
   }, [harness]);
 
   const live = phase !== "off" || starting;
+  const heldRecordings = held.filter((words) => words.recording !== null).length;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors call-live state to callGuard outside React so HMR never reloads mid-call
   useEffect(() => {
     setCallLive(live);
@@ -1024,6 +1174,8 @@ export function VoiceHost({
         ? voiceLoadError
       : notSent && heldCount > 0
       ? NOT_SENT_TEXT
+      : heldCount > 0 && (heldRecordings > 0 || (heldLong && !compacting))
+      ? HELD_TEXT
       : error;
   // In a call, a dropped link to T3 shows while it comes back (the harness retries on its own).
   const linkProblem = live ? link : null;
@@ -1051,6 +1203,15 @@ export function VoiceHost({
       disabled={false}
       state={state}
       message={message}
+      held={
+        heldCount === 0
+          ? null
+          : {
+              words: heldCount,
+              recordings: heldRecordings,
+              latest: held.at(-1)?.text || held.at(-1)?.recording?.info.partial || "",
+            }
+      }
       label={
         phase === "off"
           ? "Start voice (Ctrl+Option+V)"
@@ -1067,11 +1228,14 @@ export function VoiceHost({
           window.open(`${window.location.origin}/`, "_blank", "noopener");
           return;
         }
-        // The bar says the words weren't sent: a tap sends them again, the call goes on.
-        if (message === NOT_SENT_TEXT) {
+        // The bar says the words weren't sent yet: a tap tries them now, the call goes on.
+        if (message === NOT_SENT_TEXT || message === HELD_TEXT) {
           setNotSent(false);
+          retryJournal();
+          void transcribeHeld();
           void drain();
-          return;
+          // Holding is no failure: the tap still does what it does (stops a reply, starts the call).
+          if (message === NOT_SENT_TEXT) return;
         }
         void toggle();
       }}

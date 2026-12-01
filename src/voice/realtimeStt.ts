@@ -30,6 +30,41 @@ function pcmOf(audio: Int16Array, start: number, end: number): Float32Array<Arra
   return pcm;
 }
 
+/**
+ * The final transcript failed (the computer's speech service out of reach, this browser's model not loading): the
+ * utterance's audio comes with it, so the words wait as sound until they can be transcribed (1 Dec: 96 s of Tim's
+ * answer were thrown away while the phone link was signed out, and only a 10 s partial went on).
+ */
+export class SttFailed extends Error {
+  constructor(
+    readonly audio: Int16Array,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "SttFailed";
+  }
+}
+
+/** Transcribes a whole recording (held audio) the way a commit does: in pieces of at most 20 s, joined. */
+export async function transcribeAudio(audio: Int16Array): Promise<string> {
+  const starts: number[] = [];
+  const ends: number[] = [];
+  const heard: Promise<Heard>[] = [];
+  let rest = 0;
+  while (audio.length - rest >= PIECE_MAX) {
+    const { end, next } = cutPiece((i) => audio[i]! / 0x8000, rest);
+    starts.push(rest);
+    ends.push(end);
+    heard.push(transcribe(pcmOf(audio, rest, end)));
+    rest = next;
+  }
+  starts.push(rest);
+  ends.push(audio.length);
+  heard.push(transcribe(pcmOf(audio, rest, audio.length)));
+  for (const piece of heard) piece.catch(() => {});
+  return joinPieces(await Promise.all(heard), starts, ends).trim();
+}
+
 /** The utterance's pieces cut so far, each being transcribed, and where the rest of it starts. */
 type Pieces = { starts: number[]; ends: number[]; heard: Promise<Heard>[]; rest: number };
 const noPieces = (): Pieces => ({ starts: [], ends: [], heard: [], rest: 0 });
@@ -196,14 +231,20 @@ export class RealtimeStt {
       });
   }
 
-  /** Ends the utterance and resolves with its transcript: its pieces' and the rest's, joined. */
+  /**
+   * Ends the utterance and resolves with its transcript: its pieces' and the rest's, joined. When that fails it
+   * rejects with SttFailed, which carries the utterance's audio (discard swaps the buffer, so it stays intact).
+   */
   async commit(): Promise<string> {
     const heard = this.samples > 0 && this.heardSpeech() ? this.heardAll() : null;
+    const audio = this.utterance.subarray(0, this.samples);
     this.discard();
     if (heard === null) return "";
     this.committing += 1;
     try {
       return (await heard).trim();
+    } catch (error) {
+      throw new SttFailed(audio, error);
     } finally {
       this.committing -= 1;
     }
