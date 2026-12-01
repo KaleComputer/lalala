@@ -28,6 +28,14 @@ import { markBriefed, needsBrief, withBrief, withCanvas } from "./brief";
 import { prewarm, speechProgress, speechStatus } from "./browserSpeech/browser";
 import { afterCanvasShown } from "./canvasShown";
 import {
+  coalescibleRun,
+  supersededReply,
+  type Unanswered,
+  UNANSWERED_MAX,
+  unansweredLines,
+  waitForMore,
+} from "./coalesce";
+import {
   followCommand,
   isFollowing,
   isFollowLabEnabled,
@@ -37,7 +45,7 @@ import {
   takeFocus,
 } from "./follow";
 import { settleBrainThread } from "./settleThread";
-import { heardLater, type VoicePhase, VoiceSession } from "./speech";
+import { heardLater, isBackchannelOnly, type VoicePhase, VoiceSession } from "./speech";
 import { STT_SAMPLE_RATE, transcribeAudio } from "./realtimeStt";
 import { takeSentences } from "./speechText";
 import { setCallLive } from "./phoneUpdate";
@@ -72,6 +80,7 @@ import {
   heldWords,
   holdRecording,
   holdWords,
+  mergeWords,
   outboxReady,
   recordingAudio,
   recordingFailed,
@@ -147,6 +156,10 @@ const HELD_SHOWS_MS = 10_000;
 const RECORDING_RETRY_MS = 3_000;
 // A recording whose transcript failed this often while live words transcribed fine stops holding the line.
 const RECORDING_STUCK_TRIES = 3;
+// The user's newest words went this long ago and still aren't on the thread: replies stop waiting for them.
+const NEWEST_UNSEEN_MS = 5_000;
+// How often held words check whether the user has finished talking (coalesce.ts).
+const COALESCE_POLL_MS = 100;
 
 type SendOutcome =
   | { readonly sent: true }
@@ -234,6 +247,13 @@ export function VoiceHost({
   const quietTopicsRef = useRef(new Map<string, boolean>());
   // The user's latest words: a reply after them on the thread is their answer.
   const awaitedMessageRef = useRef<string | null>(null);
+  // Their newest words that say something (not a bare "okay"), and when they went: a reply that
+  // started before them is to something they followed up, and never plays (coalesce.ts).
+  const newestWordsRef = useRef<{ messageId: string; sentAt: number | null } | null>(null);
+  // Their messages sent in this call and not answered yet: the next message lists them (`[unanswered: …]`).
+  const unansweredRef = useRef<Unanswered[]>([]);
+  // Spoken words held in this page and never tried: they may still join the words before them.
+  const mergeableRef = useRef(new Set<string>());
   // The thread this client just created, until its shell arrives.
   const pendingThreadIdRef = useRef<ThreadId | null>(null);
   // The page can't reach lalala: the user's words wait in the outbox (voiceOutbox) until it can.
@@ -441,16 +461,23 @@ export function VoiceHost({
     );
   }, [environmentId, brainThreadId]);
 
-  /** The user's words join the outbox, which sends them in order; true once they are held. */
+  /**
+   * The user's words join the outbox, which sends them in order; true once they are held. Spoken
+   * words wait while the user talks on, and go with what they say next as one message.
+   */
   const send = (
     text: string,
     images: ReadonlyArray<File> = [],
     files: ReadonlyArray<VoiceFileRef> = [],
+    spoken = false,
   ) => {
     const unheard = sessionRef.current?.timSpoke(text) ?? [];
     reportPresent();
     sentHereRef.current = true;
-    awaitedMessageRef.current = holdWords(text, images, files, unheard).messageId;
+    const words = holdWords(text, images, files, unheard);
+    awaitedMessageRef.current = words.messageId;
+    if (!isBackchannelOnly(text)) newestWordsRef.current = { messageId: words.messageId, sentAt: null };
+    if (spoken && images.length === 0 && files.length === 0) mergeableRef.current.add(words.id);
     if (linkIsDown() || heldWords().length > 1) voiceLog("user", "held", { text, held: heldWords().length });
     setNotSent(false);
     // New words wait behind a held recording: try it now, speech may be back.
@@ -501,6 +528,9 @@ export function VoiceHost({
           });
           fillRecording(words.id, text);
           if (text !== null) awaitedMessageRef.current = words.messageId;
+          if (text !== null && !isBackchannelOnly(text) && heldWords().at(-1)?.id === words.id) {
+            newestWordsRef.current = { messageId: words.messageId, sentAt: null };
+          }
         } catch (error) {
           recordingFailed(words.id);
           voiceLog("system", "transcript.retry-failed", {
@@ -518,6 +548,37 @@ export function VoiceHost({
   });
 
   /**
+   * Spoken words at the head of the outbox wait while the user talks on (or just stopped), then go
+   * with everything they said meanwhile as one message (Tim, 1 Dec: several messages in a row each got
+   * their own answer). Words already tried never join others: T3 may have taken them.
+   */
+  const coalesceHead = async (words: HeldWords): Promise<HeldWords> => {
+    if (!mergeableRef.current.has(words.id)) return words;
+    const run = () => coalescibleRun(heldWords(), mergeableRef.current);
+    while (waitForMore(run(), Date.now(), sessionRef.current?.userTalking ?? false)) {
+      await new Promise((resolve) => window.setTimeout(resolve, COALESCE_POLL_MS));
+    }
+    const parts = run();
+    for (const part of parts) mergeableRef.current.delete(part.id);
+    mergeableRef.current.delete(words.id);
+    if (parts.length < 2 || parts[0]?.id !== words.id) {
+      return heldWords().find((held) => held.id === words.id) ?? words;
+    }
+    const joined = mergeWords(parts.map((part) => part.id));
+    if (joined === undefined) return words;
+    voiceLog("user", "coalesced", { parts: parts.length, text: joined.text });
+    const gone = new Set(parts.slice(1).map((part) => part.messageId));
+    if (awaitedMessageRef.current !== null && gone.has(awaitedMessageRef.current)) {
+      awaitedMessageRef.current = joined.messageId;
+    }
+    const newest = newestWordsRef.current;
+    if (newest !== null && gone.has(newest.messageId)) {
+      newestWordsRef.current = { messageId: joined.messageId, sentAt: null };
+    }
+    return joined;
+  };
+
+  /**
    * Sends the held words oldest first, each after a compaction that is due or running (its turn
    * re-reads less). Offline they wait for the link; a failure while lalala answers retries with
    * backoff, for as long as it takes (the bar says so after a few tries). Nothing leaves the outbox
@@ -529,7 +590,9 @@ export function VoiceHost({
     try {
       await outboxReady;
       let tries = 0;
-      for (let words = nextToSend(); words !== undefined; words = nextToSend()) {
+      for (let next = nextToSend(); next !== undefined; next = nextToSend()) {
+        if (linkIsDown()) return;
+        const words = await coalesceHead(next);
         if (linkIsDown()) return;
         if (await compactIfDue("send")) {
           await new Promise<void>((resolve) => compactWaitersRef.current.push(resolve));
@@ -616,7 +679,12 @@ export function VoiceHost({
       if (follow === false || (follow === true && isFollowLabEnabled())) setFollowing(follow);
       const briefed =
         existingThreadId === null || needsBrief(threadId, items, brainContext?.compactedAt ?? null);
-      const tagged = withCanvas(text, unheard);
+      // Their earlier messages in this call still waiting for an answer: this one is answered with them.
+      const unanswered =
+        sessionRef.current === null
+          ? []
+          : unansweredLines(unansweredRef.current, messageId, Date.now());
+      const tagged = withCanvas(text, unheard, unanswered);
       const turnMessage = briefed ? withBrief(tagged) : { text: tagged };
       // A send queued on a dead connection never fails on its own; it counts as failed after this.
       let timer = 0;
@@ -677,9 +745,19 @@ export function VoiceHost({
         return { sent: false, retry: true, message: voiceErrorText(failure) };
       }
       if (briefed) markBriefed(threadId);
+      if (newestWordsRef.current?.messageId === messageId) {
+        newestWordsRef.current = { messageId, sentAt: Date.now() };
+      }
+      if (sessionRef.current !== null && !isBackchannelOnly(text)) {
+        unansweredRef.current = [
+          ...unansweredRef.current.filter((entry) => entry.messageId !== messageId),
+          { messageId, text, at: Date.now() },
+        ].slice(-UNANSWERED_MAX);
+      }
       voiceLog("user", "send", {
         text,
         unheard: unheard.length,
+        unanswered: unanswered.length,
         briefed,
         threadId,
         images: images.length,
@@ -799,7 +877,7 @@ export function VoiceHost({
         setAwaitingRun(true);
         if (awaitTimerRef.current !== null) window.clearTimeout(awaitTimerRef.current);
         awaitTimerRef.current = window.setTimeout(() => setAwaitingRun(false), AWAIT_RUN_MS);
-        void send(text);
+        void send(text, [], [], true);
       },
       // The transcript failed: the sound waits in the outbox, in its place, until speech is back.
       onHeldAudio: (audio, info) => {
@@ -919,6 +997,25 @@ export function VoiceHost({
           )?.item;
     // By the server's start times: the bridge's rows come in update order.
     const askedAt = asked ? DateTime.toEpochMillis(asked.startedAt ?? asked.updatedAt) : undefined;
+    // Their newest words that say something: a reply started before them never plays (coalesce.ts).
+    // Not on the thread yet, every reply still coming is from before them, until they're long sent.
+    const newest = newestWordsRef.current;
+    const newestItem =
+      newest === null
+        ? undefined
+        : items.findLast(
+            ({ item }) =>
+              item.type === "user_message" &&
+              (item.messageId ?? newest.messageId) === newest.messageId,
+          )?.item;
+    const newestAt = newestItem
+      ? DateTime.toEpochMillis(newestItem.startedAt ?? newestItem.updatedAt)
+      : undefined;
+    const supersedes =
+      newest !== null &&
+      (newestItem !== undefined ||
+        newest.sentAt === null ||
+        Date.now() - newest.sentAt < NEWEST_UNSEEN_MS);
     for (const { item, visibility } of items) {
       const startedAt = DateTime.toEpochMillis(item.startedAt ?? item.updatedAt);
       const thisTurn = sentEpochRef.current > 0 && startedAt >= sentEpochRef.current - 500;
@@ -982,6 +1079,20 @@ export function VoiceHost({
       }
       if (finishedRef.current.has(item.id)) continue;
       const queued = spokenRef.current.get(item.id) ?? 0;
+      if (supersedes) {
+        // Wait for the reply's first words (past a tag still coming in) to tell an answer from a `[new topic]`.
+        if (item.streaming && !/[\p{L}\p{N}]/u.test(text.replace(/\[[^\]]*$/, ""))) continue;
+        if (supersededReply(startedAt, opensTopic(text), newestAt)) {
+          finishedRef.current.add(item.id);
+          replyFinished(item.id, item.text);
+          voiceLog("brain", "reply.superseded", {
+            text: text.slice(queued, queued + 140),
+            spokenBefore: queued,
+            streaming: item.streaming,
+          });
+          continue;
+        }
+      }
       if (queued >= text.length && item.streaming) continue;
       // Only this turn's reply: the previous turn's finished one is still in the list (eval 2 Nov:
       // first-text read 1 ms after every send).
@@ -1022,6 +1133,7 @@ export function VoiceHost({
       // A finished reply after their words that doesn't open on `[new topic]` is their answer ("..." too).
       if (askedAt !== undefined && startedAt >= askedAt && !opensTopic(text)) {
         session.answered();
+        unansweredRef.current = [];
       }
     }
   }, [items]);

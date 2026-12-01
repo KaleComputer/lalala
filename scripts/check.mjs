@@ -7,7 +7,8 @@
 //   3. The site builds, with the leak guard on, into a temp folder (site/out stays untouched).
 //   Before 2 and 3: barge-in on recorded speech (scripts/barge-in), which broke silently too often,
 //   tidy's packing (scripts/tidy), long utterances in pieces (scripts/stt-pieces) and which hot
-//   updates count as app updates (scripts/live-update).
+//   updates count as app updates (scripts/live-update), and the user's words close together going as one
+//   message (scripts/coalesce).
 import { execFileSync } from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -58,6 +59,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 
 step("every held word is journaled on disk until its thread takes it (scripts/transcripts)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/transcripts/check.test.mjs"]);
+
+step("words close together go as one message, followed-up replies never play (scripts/coalesce)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/coalesce/check.test.mjs"]);
 
 step("card and data edits never count as app updates (scripts/live-update)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/live-update/check.test.mjs"]);

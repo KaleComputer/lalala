@@ -169,6 +169,12 @@ const BACKCHANNEL = new Set([
   "it",
 ]);
 
+/** Words that are only a backchannel ("okay", "yeah, got it"): they follow a reply up with nothing new. */
+export function isBackchannelOnly(text: string): boolean {
+  const words = text.toLowerCase().match(/[a-z']+/g) ?? [];
+  return words.length > 0 && words.every((word) => BACKCHANNEL.has(word));
+}
+
 // Captures the microphone as 16 kHz mono PCM in 20 ms frames, with each frame's level.
 const CAPTURE_WORKLET = `
 class LalalaCapture extends AudioWorkletProcessor {
@@ -408,6 +414,11 @@ export class VoiceSession {
    */
   get lastUserVoiceAt(): number {
     return this.timVoiceAt;
+  }
+
+  /** Tim has the floor now (talking, or his words still being written down): more words may follow. */
+  get userTalking(): boolean {
+    return this.stream !== null && this.timHasTheFloor();
   }
 
   /**
@@ -1048,17 +1059,22 @@ export class VoiceSession {
   }
 
   /**
-   * Tim's words went to the brain. A reply or `[new topic]` that arrived while he talked and hasn't
-   * started plays right after his turn (14 Nov: dropping it read as "you don't answer me"), unless his
-   * words replace it ("stop", "never mind"). What he cut off mid-play is returned for his message's
-   * tag and the brain decides. Later `[new topic]` parts wait until its answer has been heard.
+   * Tim's words went to the brain. A reply that arrived while he talked and hasn't started never
+   * plays now: it answered what he has since followed up (Tim, 1 Dec: "you have to also look at all
+   * of them together"), so it goes back with his message as `[unheard: …]` and the brain answers all
+   * of it in one reply (14 Nov's "you don't answer me" came from dropping it with no answer after).
+   * Only a bare backchannel ("okay") lets it play. Held `[new topic]` parts stay and follow the answer,
+   * unless his words replace them ("stop", "never mind"). What he cut off mid-play is returned too.
    */
   timSpoke(text = ""): string[] {
     const replaces = REPLACES_WAITING.test(text.trim());
-    if (!replaces && this.waiting.length > 0)
-      voiceLog("voice", "say.kept", { sentences: this.waiting.length });
-    const waiting = replaces ? this.waiting.map(({ text: line }) => line) : [];
-    if (replaces) this.waiting = [];
+    const dropWaiting = replaces || !isBackchannelOnly(text);
+    if (this.waiting.length > 0)
+      voiceLog("voice", dropWaiting ? "say.superseded" : "say.kept", {
+        sentences: this.waiting.length,
+      });
+    const waiting = dropWaiting ? this.waiting.map(({ text: line }) => line) : [];
+    if (dropWaiting) this.waiting = [];
     const held = this.topics.awaitAnswer(performance.now(), replaces);
     const lines = unheardLines([...this.unheard, waiting, ...held]);
     this.unheard = [];

@@ -54,6 +54,7 @@ type Item = {
   text?: string;
   streaming?: boolean;
   parentItemId?: string | null;
+  messageId?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
   updatedAt?: string | null;
@@ -88,6 +89,8 @@ const slim = (visibility: string, item: Item) => ({
     text: item.type === "assistant_message" ? (item.text ?? "") : "",
     streaming: item.streaming === true,
     parentItemId: item.parentItemId ?? null,
+    // The user's message by its id: replies that start after it answer it, before it never play.
+    messageId: item.type === "user_message" ? (item.messageId ?? null) : null,
     briefId:
       item.type === "user_message"
         ? (item.context?.records?.find((record) => record.contextId?.startsWith("lalala-brief-"))

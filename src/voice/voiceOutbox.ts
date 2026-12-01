@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { newCommandId, newMessageId, randomUUID } from "~/lib/utils";
 import type { HeldAudioInfo } from "./speech";
 import type { VoiceFileRef } from "./VoiceInput";
+import { joinedText } from "./coalesce";
 import { REQUEST_TIMEOUT_MS } from "./voiceErrors";
 import { voiceLog } from "./voiceLog";
 
@@ -32,6 +33,8 @@ export type HeldWords = {
   readonly pictures: number;
   /** Still sound: the transcript failed, the audio waits in IndexedDB for speech to come back. */
   readonly recording: HeldRecording | null;
+  /** Words joined into these (mergeWords): the journal hears they arrived when these do. */
+  readonly merged?: ReadonlyArray<string>;
 };
 
 export type HeldRecording = {
@@ -108,6 +111,7 @@ function parseOutbox(raw: string | null): ReadonlyArray<Stored> {
               unheard: strings(entry.unheard),
               pictures: typeof entry.pictures === "number" ? entry.pictures : 0,
               recording: parseRecording(entry.recording),
+              merged: strings(entry.merged),
             },
           ]
         : [],
@@ -328,14 +332,16 @@ export function holdWords(
   return words;
 }
 
-/** The thread took the words: out of the outbox, and the journal hears they arrived. */
+/** The thread took the words: out of the outbox, and the journal hears they arrived (with any joined into them). */
 export function releaseWords(id: string): void {
   const journal = readJournal();
+  const outbox = readOutbox();
+  const merged = outbox.find((words) => words.id === id)?.merged ?? [];
   write(
-    readOutbox().filter((words) => words.id !== id),
+    outbox.filter((words) => words.id !== id),
     {
       heard: journal.heard,
-      delivered: journaling() ? [...journal.delivered, id] : journal.delivered,
+      delivered: journaling() ? [...journal.delivered, id, ...merged] : journal.delivered,
     },
   );
   if (pictures.has(id)) void dropStored("pictures", id);
@@ -345,6 +351,33 @@ export function releaseWords(id: string): void {
   sounds.delete(id);
   refresh();
   void flushJournal();
+}
+
+/**
+ * Utterances that came close together become one message (coalesce.ts): the first keeps its place
+ * and ids and takes the others' words and unheard lines; the others leave the outbox, and the journal
+ * hears they arrived when the first does. Only for words never tried yet. Returns the joined words.
+ */
+export function mergeWords(ids: ReadonlyArray<string>): HeldWords | undefined {
+  const outbox = readOutbox();
+  const parts = ids.flatMap((id) => outbox.filter((words) => words.id === id));
+  const [first, ...rest] = parts;
+  if (first === undefined) return undefined;
+  if (rest.length > 0) {
+    const gone = new Set(rest.map((words) => words.id));
+    const joined: Stored = {
+      ...first,
+      text: joinedText(parts.map((words) => words.text)),
+      unheard: [...new Set(parts.flatMap((words) => words.unheard))],
+      merged: [...(first.merged ?? []), ...rest.flatMap((words) => [words.id, ...(words.merged ?? [])])],
+    };
+    write(
+      outbox.flatMap((words) => (gone.has(words.id) ? [] : words.id === first.id ? [joined] : [words])),
+      readJournal(),
+    );
+    refresh();
+  }
+  return held.find((words) => words.id === first.id);
 }
 
 /**

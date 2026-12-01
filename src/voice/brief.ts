@@ -5,6 +5,7 @@ import cardsBrief from "./brain-cards.md?raw";
 import filesBrief from "./brain-files.md?raw";
 import inboxBrief from "./brain-inbox.md?raw";
 import brainBrief from "./brain.md?raw";
+import { unansweredTag } from "./coalesce";
 import { isFollowing } from "./follow";
 import { inboxTag } from "./inbox/store";
 import { delegatesTag, syncedSettings } from "./settingsStore";
@@ -95,9 +96,14 @@ export function withBrief(text: string): {
  * the user's open canvas, follow mode and the settings for new threads, for the brain:
  * `[canvas: Ideas (id c1x) · follow on · delegates: default effort=high fastMode=false]`.
  * Before it, what the brain wrote that he didn't hear, if anything (topicHold's unheardLines):
- * `[unheard: "Kokoro: done. It took ten…" · "Step two: open…"]`.
+ * `[unheard: "Kokoro: done. It took ten…" · "Step two: open…"]`. Then their earlier messages the brain
+ * hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the docs…"]`.
  */
-export function withCanvas(text: string, unheard: ReadonlyArray<string> = []): string {
+export function withCanvas(
+  text: string,
+  unheard: ReadonlyArray<string> = [],
+  unanswered: ReadonlyArray<string> = [],
+): string {
   const canvases = globalThis.__lalalaCanvases?.snapshot();
   const open = canvases?.list.find((canvas) => canvas.id === canvases.active);
   const follow = isFollowing() ? "on" : "off";
@@ -106,7 +112,7 @@ export function withCanvas(text: string, unheard: ReadonlyArray<string> = []): s
     unheard.length === 0
       ? ""
       : `[unheard: ${unheard.map((line) => `"${line.replace(/[[\]]/g, "")}"`).join(" · ")}]\n`;
-  return `${text}\n\n${missed}${inboxTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
+  return `${text}\n\n${missed}${unansweredTag(unanswered)}${inboxTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
 }
 
 export function needsBrief(
