@@ -21,5 +21,10 @@ export type OrchestrationV2ProjectedTurnItem = {
     readonly retrying?: boolean;
     /** A user message carrying the brain's rules: their context id (brief.ts). */
     readonly briefId?: string | null;
+    /** The run the item belongs to, and what from outside started it, if anything (inbox/capture.ts). */
+    readonly runId?: string | null;
+    readonly trigger?: unknown;
+    /** A user message that went with a new model: the brain's rules go again (brief.ts). */
+    readonly modelSwitch?: boolean;
   };
 };

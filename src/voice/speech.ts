@@ -18,7 +18,8 @@ import {
   speakableText,
   stripEcho,
 } from "./speechText";
-import { heldReply, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
+import { asksForUpdates, QUIET_TALK_MS } from "./oneThing";
+import { heldReply, TOPIC_GAP_MS, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
 import { VoiceComb } from "./voiceComb";
 import { micDeviceId, subscribeSettings, syncedSettings } from "./settingsStore";
 import {
@@ -1075,7 +1076,7 @@ export class VoiceSession {
       });
     const waiting = dropWaiting ? this.waiting.map(({ text: line }) => line) : [];
     if (dropWaiting) this.waiting = [];
-    const held = this.topics.awaitAnswer(performance.now(), replaces);
+    const held = this.topics.awaitAnswer(performance.now(), replaces, asksForUpdates(text));
     const lines = unheardLines([...this.unheard, waiting, ...held]);
     this.unheard = [];
     if (lines.length > 0) voiceLog("voice", "unheard", { lines });
@@ -1085,6 +1086,26 @@ export class VoiceSession {
   /** The brain's answer to Tim's words is complete; held topics follow once it has played. */
   answered(): void {
     this.topics.answered();
+  }
+
+  /**
+   * Labs "One thing at a time" (oneThing.ts): held `[new topic]` parts wait for a quiet talk, not
+   * just the end of the answer, unless Tim asks for what's waiting.
+   */
+  setOneThing(on: boolean): void {
+    this.topics.setQuiet(on ? QUIET_TALK_MS : TOPIC_GAP_MS);
+  }
+
+  /** How many `[new topic]` parts wait to play, for the next message's `[held: …]` tag. */
+  get heldTopics(): number {
+    return this.topics.count;
+  }
+
+  /** Sentences the app kept from playing (a reply's second item on): his next words report them. */
+  withhold(texts: ReadonlyArray<string>): void {
+    if (texts.length === 0) return;
+    voiceLog("voice", "say.withheld", { text: texts[0], sentences: texts.length });
+    this.unheard.push([...texts]);
   }
 
   /** Tim has the floor, or a reply is still waiting, playing or echoing: no held topic starts. */

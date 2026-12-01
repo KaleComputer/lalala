@@ -2528,6 +2528,17 @@ function LabsSection() {
           onChange={(on) => setLab("duplexTurnPolicy", on)}
         />
       </Row>
+      <Row
+        title="One thing at a time"
+        description="A reply that lists several things plays only the first; the rest waits for you to ask. Results from other threads wait until the talk has been quiet for a minute, or until you ask for updates."
+        field
+      >
+        <Toggle
+          on={labs.oneThing}
+          label="labs: one thing at a time"
+          onChange={(on) => setLab("oneThing", on)}
+        />
+      </Row>
     </Section>
   );
 }

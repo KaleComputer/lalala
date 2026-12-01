@@ -6,5 +6,7 @@ node_modules/
 .env.local
 # Your own brain rules, appended to the brief (src/main.tsx); each user keeps their own
 src/voice/brain.user.md
+# Your every-turn rules, at the end of each message (src/voice/brief.ts); kept short
+src/voice/brain.turn.md
 # Your cards, when the brain's project is this checkout (vite/cards.mjs); never in this repo
 /cards/

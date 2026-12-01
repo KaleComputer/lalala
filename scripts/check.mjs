@@ -21,7 +21,7 @@ const run = (cmd, args, cwd = root) => execFileSync(cmd, args, { cwd, stdio: "in
 const step = (name) => console.log(`\n· ${name}`);
 
 // Paths that never belong in this repo, whatever they hold.
-const PRIVATE_PATH = /(^|\/)(cards\/|\.env$|\.env\.local$|\.lalala\/|brain\.user\.md$)/;
+const PRIVATE_PATH = /(^|\/)(cards\/|\.env$|\.env\.local$|\.lalala\/|brain\.user\.md$|brain\.turn\.md$)/;
 // Files allowed to mention a home path or a token pattern: this guard's own rules and docs.
 const SELF = new Set(["vite/leakGuard.mjs", "scripts/check.mjs"]);
 
@@ -62,6 +62,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 
 step("words close together go as one message, followed-up replies never play (scripts/coalesce)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/coalesce/check.test.mjs"]);
+
+step("one thing at a time: one listed item per reply, outside results wait for a quiet talk (scripts/one-thing)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/one-thing/check.test.mjs"]);
 
 step("card and data edits never count as app updates (scripts/live-update)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/live-update/check.test.mjs"]);

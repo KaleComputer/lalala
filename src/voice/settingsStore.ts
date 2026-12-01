@@ -38,6 +38,8 @@ export type Labs = {
   readonly followButton: boolean;
   /** On-device 4-action duplex turn-policy ONNX model + UMAI "uhm" filled-pause floor hold (default OFF). */
   readonly duplexTurnPolicy: boolean;
+  /** One listed item per reply; outside results wait for a quiet talk or the user's ask (oneThing.ts). */
+  readonly oneThing: boolean;
 };
 const isSiteHost = () => import.meta.env?.LALALA_HOST === "site";
 
@@ -47,6 +49,7 @@ const DEFAULT_LABS: Labs = {
   agentsMonitor: isSiteHost(),
   followButton: false,
   duplexTurnPolicy: false,
+  oneThing: false,
 };
 
 // The brain's model with its own defaults: options are per provider (Claude's `effort`, Codex's
@@ -116,6 +119,7 @@ export function parseSynced(
           : defaultAgentsMonitor,
       followButton: isRecord(value.labs) && value.labs.followButton === true,
       duplexTurnPolicy: isRecord(value.labs) && value.labs.duplexTurnPolicy === true,
+      oneThing: isRecord(value.labs) && value.labs.oneThing === true,
     },
     onboardingDismissed: value.onboardingDismissed === true,
     at: typeof value.at === "number" ? value.at : 0,

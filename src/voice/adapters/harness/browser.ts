@@ -69,6 +69,7 @@ type Item = {
   source?: { kind?: string; childThreadId?: string };
   retry?: unknown;
   context?: { records?: { contextId?: string }[] };
+  modelSwitch?: unknown;
 };
 type Thread = {
   id: string;
@@ -96,6 +97,8 @@ const slim = (visibility: string, item: Item) => ({
         ? (item.context?.records?.find((record) => record.contextId?.startsWith("lalala-brief-"))
             ?.contextId ?? null)
         : null,
+    // The message that went with a new model: the brain's rules go again (brief.ts).
+    modelSwitch: item.type === "user_message" && item.modelSwitch != null,
     startedAt: item.startedAt ?? null,
     updatedAt: item.updatedAt ?? item.startedAt ?? new Date(0).toISOString(),
     // The away inbox's (src/voice/inbox/capture.ts): which run, and what came in from outside.

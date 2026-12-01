@@ -23,6 +23,10 @@ import { setVoiceOpen } from "../voice/voiceOpen";
 globalThis.__lalalaUserRules = Object.values(
   import.meta.glob<string>("../voice/brain.user.md", { query: "?raw", import: "default", eager: true }),
 )[0];
+// Their every-turn rules, at the end of each message (brief.ts's turnRulesTag); missing is fine too.
+globalThis.__lalalaTurnRules = Object.values(
+  import.meta.glob<string>("../voice/brain.turn.md", { query: "?raw", import: "default", eager: true }),
+)[0];
 
 // The app keeps layout and settings on its server; lalala.talk installs the browser adapters.
 installAdapters({

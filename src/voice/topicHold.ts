@@ -23,14 +23,24 @@ export class TopicHold {
   private busyAt = Number.NEGATIVE_INFINITY;
   /** The part playing now: its later sentences follow it straight away. */
   private playing: string | null = null;
+  /** Quiet needed before a held topic plays (labs "One thing at a time" raises it: oneThing.ts). */
+  private quietMs = TOPIC_GAP_MS;
+  /** The user asked for what's waiting: held topics follow the answer after the short gap. */
+  private asked = false;
+
+  /** How long the talk must be quiet before a held topic plays. */
+  setQuiet(ms: number): void {
+    this.quietMs = Math.max(TOPIC_GAP_MS, ms);
+  }
 
   /**
    * The user's words went to the brain: later topics wait for its answer. The topics still held stay
    * and follow the answer, unless `drop` (their words replace them): then they are handed back (each
    * one's sentences), never to play by themselves.
    */
-  awaitAnswer(now: number, drop = true): string[][] {
+  awaitAnswer(now: number, drop = true, asksForWaiting = false): string[][] {
     this.awaitingSince = now;
+    this.asked = asksForWaiting;
     if (!drop) return [];
     const dropped = this.held.splice(0);
     this.playing = null;
@@ -75,9 +85,12 @@ export class TopicHold {
       return [];
     }
     const first = this.held[0];
-    if (first === undefined || this.awaiting(now) || now - this.busyAt < TOPIC_GAP_MS) return [];
+    const gap = this.asked ? TOPIC_GAP_MS : this.quietMs;
+    if (first === undefined || this.awaiting(now) || now - this.busyAt < gap) return [];
     const end = this.held.findIndex((sentence) => sentence.part !== first.part);
     const topic = this.held.splice(0, end < 0 ? this.held.length : end);
+    // One asked-for result at a time: the next waits for the quiet again, or for them to ask again.
+    this.asked = false;
     this.playing = first.part;
     this.busyAt = now;
     return topic;
@@ -87,6 +100,7 @@ export class TopicHold {
     this.held = [];
     this.awaitingSince = null;
     this.playing = null;
+    this.asked = false;
   }
 }
 

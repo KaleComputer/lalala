@@ -74,6 +74,7 @@ export function leakGuardPlugin({ root }) {
           if (outside || !PUBLIC_PARTS.some((part) => relative === part || relative.startsWith(part)))
             problems.push(`${item.fileName}: module from outside the public parts (${outside ? "outside this repo" : relative})`);
           else if (relative === "src/voice/brain.user.md") problems.push(`${item.fileName}: the user's own brain rules`);
+          else if (relative === "src/voice/brain.turn.md") problems.push(`${item.fileName}: the user's every-turn rules`);
         }
         if (!TEXT_FILE.test(item.fileName)) continue;
         const text = item.type === "chunk" ? item.code : typeof item.source === "string" ? item.source : null;

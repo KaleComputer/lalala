@@ -6,6 +6,7 @@ import filesBrief from "./brain-files.md?raw";
 import inboxBrief from "./brain-inbox.md?raw";
 import brainBrief from "./brain.md?raw";
 import { unansweredTag } from "./coalesce";
+import { heldTag } from "./oneThing";
 import { isFollowing } from "./follow";
 import { inboxTag } from "./inbox/store";
 import { delegatesTag, syncedSettings } from "./settingsStore";
@@ -37,11 +38,14 @@ const inboxReadLine = () =>
 declare global {
   /** The user's own brain rules (src/voice/brain.user.md, gitignored), set by the app's main.tsx. */
   var __lalalaUserRules: string | undefined;
+  /** The user's every-turn rules (src/voice/brain.turn.md, gitignored), set by the app's main.tsx. */
+  var __lalalaTurnRules: string | undefined;
 }
 
 /**
  * The brain's instructions travel in the voice thread itself, so they must come back whenever the
- * thread could have lost them: on its first turn, after any compaction, and after they change.
+ * thread could have lost them: on its first turn, after any compaction or model switch, and after
+ * they change.
  */
 const briefVersion = () => {
   const text = brief();
@@ -103,6 +107,8 @@ export function withCanvas(
   text: string,
   unheard: ReadonlyArray<string> = [],
   unanswered: ReadonlyArray<string> = [],
+  /** Outside results the app holds back (labs "One thing at a time", oneThing.ts). */
+  held = 0,
 ): string {
   const canvases = globalThis.__lalalaCanvases?.snapshot();
   const open = canvases?.list.find((canvas) => canvas.id === canvases.active);
@@ -112,7 +118,22 @@ export function withCanvas(
     unheard.length === 0
       ? ""
       : `[unheard: ${unheard.map((line) => `"${line.replace(/[[\]]/g, "")}"`).join(" · ")}]\n`;
-  return `${text}\n\n${missed}${unansweredTag(unanswered)}${inboxTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
+  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
+}
+
+// Every-turn rules ride at the end of each message, so no compaction or model switch can bury them.
+const TURN_RULES_MAX = 600;
+
+/** `[every turn: …]\n` from brain.turn.md (one line, capped), "" without the file. */
+export function turnRulesTag(rules = globalThis.__lalalaTurnRules): string {
+  const line = (rules ?? "")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/^\s*[-*]\s+/gm, "")
+    .replace(/[[\]]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (line === "") return "";
+  return `[every turn: ${line.length > TURN_RULES_MAX ? `${line.slice(0, TURN_RULES_MAX).trimEnd()}…` : line}]\n`;
 }
 
 export function needsBrief(
@@ -131,15 +152,18 @@ export function needsBrief(
   const id = briefId();
   let inThread = false;
   for (const { item } of items) {
-    if (item.type === "compaction") inThread = false;
-    else if (item.briefId === id) inThread = true;
+    // A new model may start from a handoff that leaves the rules out (T3 Code's model switch).
+    if (item.type === "compaction" || item.modelSwitch === true) inThread = false;
+    if (item.briefId === id) inThread = true;
   }
   if (inThread) return false;
   if (briefed?.version !== briefVersion() || typeof briefed.at !== "number") return true;
   const since = briefed.at;
   if (compactedAt !== null && compactedAt > since) return true;
   return items.some(
-    ({ item }) => item.type === "compaction" && DateTime.toEpochMillis(item.updatedAt) > since,
+    ({ item }) =>
+      (item.type === "compaction" || item.modelSwitch === true) &&
+      DateTime.toEpochMillis(item.updatedAt) > since,
   );
 }
 

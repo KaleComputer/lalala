@@ -84,6 +84,8 @@ const slim = (visibility, item) => ({
     // The user's message by its id: replies that start after it answer it (topicHold).
     messageId: item.type === "user_message" ? (item.messageId ?? null) : null,
     briefId: briefIdOf(item),
+    // The message that went with a new model: the brain's rules go again (src/voice/brief.ts).
+    modelSwitch: item.type === "user_message" && item.modelSwitch != null,
     startedAt: item.startedAt ?? null,
     updatedAt: item.updatedAt ?? item.startedAt ?? new Date(0).toISOString(),
     // The away inbox's (src/voice/inbox/capture.ts): which run, and what came in from outside.

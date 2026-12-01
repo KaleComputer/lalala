@@ -72,7 +72,8 @@ import {
   useLinkDown,
   useLinkSignedOut,
 } from "./voiceLink";
-import { autoStartCall, replyVoice, useAutoStartCall } from "./settingsStore";
+import { autoStartCall, replyVoice, useAutoStartCall, useSyncedSettings } from "./settingsStore";
+import { type ItemState, NO_ITEMS, oneItem, outsideRuns } from "./oneThing";
 import { connectPreview } from "./connectPreview";
 import {
   fillRecording,
@@ -243,6 +244,11 @@ export function VoiceHost({
   const settledRef = useRef(new Set<string>());
   // How many `[new topic]` parts of each reply have started, by turn item id.
   const topicPartsRef = useRef(new Map<string, number>());
+  // Labs "One thing at a time" (oneThing.ts): where each reply part stands in a list it reads out,
+  // and what of each reply was kept from playing, by turn item id, until it finishes.
+  const itemStatesRef = useRef(new Map<string, ItemState>());
+  const withheldRef = useRef(new Map<string, string[]>());
+  const oneThing = useSyncedSettings().labs.oneThing;
   // Per `[about: …]` update (reply id and its index): whether its card was on screen when it arrived.
   const quietTopicsRef = useRef(new Map<string, boolean>());
   // The user's latest words: a reply after them on the thread is their answer.
@@ -684,7 +690,7 @@ export function VoiceHost({
         sessionRef.current === null
           ? []
           : unansweredLines(unansweredRef.current, messageId, Date.now());
-      const tagged = withCanvas(text, unheard, unanswered);
+      const tagged = withCanvas(text, unheard, unanswered, sessionRef.current?.heldTopics ?? 0);
       const turnMessage = briefed ? withBrief(tagged) : { text: tagged };
       // A send queued on a dead connection never fails on its own; it counts as failed after this.
       let timer = 0;
@@ -986,6 +992,9 @@ export function VoiceHost({
   useEffect(() => {
     const session = sessionRef.current;
     if (session === null) return;
+    session.setOneThing(oneThing);
+    // Replies in runs only something from outside woke wait like a `[new topic]`, marker or not.
+    const outside = oneThing ? outsideRuns(items) : new Set<string>();
     // The user's latest words on the thread (by message id; an older bridge's rows carry none).
     const awaited = awaitedMessageRef.current;
     const asked =
@@ -1052,7 +1061,11 @@ export function VoiceHost({
         .replace(STREAMER_TAG, "");
       const streamer = [...item.text.matchAll(STREAMER_TAG)].at(-1)?.[1]?.toLowerCase();
       if (thisTurn && streamer) setStreamerMode(streamer === "on");
-      const { text, cards } = takeFocus(marked);
+      const forced =
+        item.runId != null && outside.has(item.runId) && !/^\s*[\u2063\u2064]/.test(marked);
+      if (forced && !finishedRef.current.has(item.id) && !topicPartsRef.current.has(item.id))
+        voiceLog("brain", "topic.forced", { text: marked.slice(0, 140) });
+      const { text, cards } = takeFocus(forced ? `${TOPIC_MARK}${marked}` : marked);
       if (thisTurn && tidies.length > 0 && !tidiedRef.current.has(item.id)) {
         tidiedRef.current.add(item.id);
         const canvases = globalThis.__lalalaCanvases;
@@ -1119,6 +1132,17 @@ export function VoiceHost({
         const parts = (topicPartsRef.current.get(item.id) ?? 0) + (switching ? 1 : 0);
         topicPartsRef.current.set(item.id, parts);
         const part = parts > 0 ? `${item.id}#${parts}` : undefined;
+        if (oneThing) {
+          // A reply (or `[new topic]` part) that lists several things plays only its first (oneThing.ts).
+          const key = part ?? item.id;
+          const listed = oneItem(itemStatesRef.current.get(key) ?? NO_ITEMS, sentence);
+          itemStatesRef.current.set(key, listed.state);
+          if (!listed.speak) {
+            const kept = sentence.replaceAll(TOPIC_MARK, "").replaceAll(QUIET_TOPIC_MARK, "").trim();
+            withheldRef.current.set(item.id, [...(withheldRef.current.get(item.id) ?? []), kept]);
+            continue;
+          }
+        }
         const spoken = session.speak(
           sentence.replaceAll(TOPIC_MARK, "").replaceAll(QUIET_TOPIC_MARK, ""),
           opensReply,
@@ -1130,13 +1154,18 @@ export function VoiceHost({
       if (item.streaming) continue;
       finishedRef.current.add(item.id);
       replyFinished(item.id, item.text);
+      const withheld = withheldRef.current.get(item.id);
+      if (withheld !== undefined) {
+        withheldRef.current.delete(item.id);
+        session.withhold(withheld);
+      }
       // A finished reply after their words that doesn't open on `[new topic]` is their answer ("..." too).
       if (askedAt !== undefined && startedAt >= askedAt && !opensTopic(text)) {
         session.answered();
         unansweredRef.current = [];
       }
     }
-  }, [items]);
+  }, [items, oneThing]);
 
   const autoStartedRef = useRef(false);
   const disarmAutoStartRef = useRef<(() => void) | null>(null);
