@@ -48,6 +48,9 @@ console.log(`  ${files.length} files clean`);
 step("barge-in holds for Tim, never for noise or echo (scripts/barge-in)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/barge-in/check.test.mjs"]);
 
+step("no deaf gap after a reply: Tim's answer in its echo tail is his turn (scripts/reply-tail)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/reply-tail/check.test.mjs"]);
+
 step("duplex turn-policy ONNX + UMAI filled-pause hold-the-floor hold (scripts/duplex-turn)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/duplex-turn/check.test.mjs"]);
 

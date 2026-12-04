@@ -217,3 +217,16 @@ export function isNoisePhrase(text: string): boolean {
 export function hasRealWords(text: string): boolean {
   return words(text).some((word) => !FILLER.test(word));
 }
+
+// Words that only acknowledge never stop a reply (ElevenLabs' interruption ignore terms).
+const ACK_ONLY = /^(?:ok|okay|right|sure|yes|yeah|yep|mhm|mm|hmm|uh|huh|alright|cool|nice|got|it)$/;
+
+/**
+ * Words Tim said over a held (silent) reply that answer or stop it, even a word the reply said
+ * ("Keep or remove?" → "remove"): not a noise phrase, not only "okay"/"yeah", not our sentence
+ * coming back word for word.
+ */
+export function isHeldAnswer(text: string, recentlySpoken: ReadonlyArray<string>): boolean {
+  if (!hasRealWords(text) || isNoisePhrase(text) || isEchoOfSpoken(text, recentlySpoken)) return false;
+  return !words(text).every((word) => ACK_ONLY.test(word));
+}

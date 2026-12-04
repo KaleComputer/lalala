@@ -10,11 +10,19 @@ import { SpeechPlayer } from "./player";
 import { type CloseTalkMode, createCloseTalk } from "./presence/closetalk";
 import { RealtimeStt, STT_SAMPLE_RATE, SttFailed } from "./realtimeStt";
 import {
+  forceTranscript,
+  HELD_ECHO_MS,
+  heldVoiceIsTim,
+  probeBecomesTurn,
+  tailVoiceFrame,
+} from "./replyTail";
+import {
   foreignWords,
   hasForeignRun,
   hasRealWords,
   isNoisePhrase,
   isEchoOfSpoken,
+  isHeldAnswer,
   speakableText,
   stripEcho,
 } from "./speechText";
@@ -100,7 +108,8 @@ const REPLACES_WAITING =
 const VAD_VOICE_MS = 100;
 // A segment never runs longer than this, even while the gate stays open on loud echo.
 const MAX_SEGMENT_MS = 6_000;
-// Under this much speech a lone word is a noise the recogniser named ("you", "the").
+// Under this much speech a lone word is a noise the recogniser named ("you", "the"), unless his voice
+// was heard in it (4 Dec: "Keep." said in a reply's echo tail was dropped as noise).
 const MIN_LONE_WORD_MS = 500;
 /**
  * How long after the gate closes (its own HOLD_MS of quiet, ~0.7 s, already past) Tim's turn ends, by
@@ -365,6 +374,12 @@ export class VoiceSession {
   private startedDuringReply = false;
   private probing = false;
   private probeMs = 0;
+  /** The probe began while the reply played (its audio can hold the reply's echo). */
+  private probeOverReply = false;
+  /** Tim's voice in the probe after the reply's sound settled (replyTail.ts). */
+  private tailVoiceMs = 0;
+  /** His words over the held reply were asked for before it goes on. */
+  private holdRead = false;
   /** When the gate last opened on Tim's voice while a reply played (performance time), or 0. */
   private closeVoiceAt = 0;
   /** When the reply went on hold for Tim, and when the gate last heard him close since. */
@@ -1375,6 +1390,7 @@ export class VoiceSession {
         vad: vad.ready,
       });
       this.holdAt = now;
+      this.holdRead = false;
       player.hold();
       // His words decide whether the held reply stops: the probe transcribes them as he talks.
       if (!this.probing) this.beginProbe();
@@ -1383,6 +1399,12 @@ export class VoiceSession {
       if (voiceOverHold({ close, voiceLike: this.voiceLike, vad })) this.heldVoiceAt = now;
       else if (this.heldVoiceAt < this.holdAt) this.heldVoiceAt = this.holdAt;
       const verdict = heldReply(now, this.holdAt, this.heldVoiceAt, HOLD_RELEASE_MS, HOLD_MAX_MS);
+      // He said something over the held reply and went quiet ("remove"): his words are read before it
+      // goes on, and they stop it (onPartial), however short (Tim, 4 Dec: "my first word … stop it").
+      if (verdict === "release" && !this.holdRead && this.heldVoiceAt - this.holdAt >= HELD_ECHO_MS) {
+        this.holdRead = true;
+        this.stt.readNow();
+      }
       if (verdict === "release" && this.stt.busy) {
         // His words are still being written; they decide.
       } else if (verdict === "release") {
@@ -1397,10 +1419,33 @@ export class VoiceSession {
     if (this.probing) {
       this.stt.push(pcm);
       this.probeMs += FRAME_MS;
+      // The pre-roll keeps rolling: a turn that starts as the probe ends still has its onset.
+      this.preRoll.push(pcm);
+      if (this.preRoll.length > PRE_ROLL_FRAMES) this.preRoll.shift();
       if (decision?.opened && decision.by === "speak") this.closeVoiceAt = now;
-      // The reply ended while Tim is talking (he answers the moment the question ends): the segment
-      // is his turn, not a probe (2 Nov: his "keep it" vanished three times between reply and turn).
-      if (!replyAudible && (this.gate.open || this.gate.voiced) && this.voiceLike) {
+      if (
+        tailVoiceFrame({
+          now,
+          speaking: player.speaking,
+          audibleUntil: player.audibleUntil,
+          vadVoice,
+          close,
+          voiceLike: this.voiceLike,
+        })
+      ) {
+        this.tailVoiceMs += FRAME_MS;
+      }
+      // The reply ended while Tim is talking or after he talked in its echo tail (he answers the
+      // moment the question ends): the segment is his turn, not a probe (2 Nov: his "keep it" vanished
+      // three times between reply and turn; 4 Dec: "keep" and "remove" said in the tail, gone).
+      if (
+        probeBecomesTurn({
+          replyAudible,
+          close,
+          voiceLike: this.voiceLike,
+          tailVoiceMs: this.tailVoiceMs,
+        })
+      ) {
         this.probeToTurn();
         return;
       }
@@ -1492,6 +1537,8 @@ export class VoiceSession {
     this.stt.warm();
     this.probing = true;
     this.probeMs = 0;
+    this.probeOverReply = this.player?.speaking === true;
+    this.tailVoiceMs = 0;
     this.rejectedInSegment = false;
     this.stt.discard();
     for (const frame of this.preRoll) this.stt.push(frame);
@@ -1499,12 +1546,13 @@ export class VoiceSession {
   }
 
   private probeToTurn(): void {
-    voiceLog("voice", "probe.to-turn", { ms: this.probeMs });
+    voiceLog("voice", "probe.to-turn", { ms: this.probeMs, tailVoiceMs: this.tailVoiceMs });
     this.probing = false;
     this.inSpeech = true;
     this.turnVoiced = true;
-    this.turnVoiceMs = 0;
-    this.startedDuringReply = false;
+    this.turnVoiceMs = this.tailVoiceMs;
+    // Begun over the reply, its audio can hold the reply's last words: they are stripped as echo.
+    this.startedDuringReply = this.probeOverReply;
     this.utteranceStartedAt = performance.now() - this.probeMs;
     this.speechMs = this.probeMs;
     this.closedMs = 0;
@@ -1559,6 +1607,16 @@ export class VoiceSession {
     }
     if (!this.probing) return;
     const spoken = this.player?.recentlySpoken() ?? [];
+    // His words over the held, silent reply, past its echo: they stop it, even one it said itself.
+    if (
+      this.player?.holding &&
+      this.timOverHold() &&
+      heldVoiceIsTim(this.heldVoiceAt - this.holdAt) &&
+      isHeldAnswer(text, spoken)
+    ) {
+      this.bargeIn("Tim's word over the held reply", text);
+      return;
+    }
     if (this.player?.holding && this.strongVoice() && isTakeover(text, spoken)) {
       this.bargeIn("Tim took over", text);
       return;
@@ -1653,8 +1711,10 @@ export class VoiceSession {
     // Noise that opened the gate has no words yet; a tick for it would sound like being heard.
     if (hasRealWords(partial)) this.blip();
     this.updatePhase();
+    // The comb heard his voice: transcribed even if the voice detector missed it (a narrowband mic).
+    const force = forceTranscript(voiceMs);
     void this.stt
-      .commit()
+      .commit(force)
       .then((committed) => {
         const spoken = this.player?.recentlySpoken() ?? [];
         // The final transcript came back empty though the partials had words: they were heard
@@ -1670,6 +1730,7 @@ export class VoiceSession {
           partials,
           startedAt,
           duringReply: startedDuringReply,
+          voiced: force,
         });
       })
       .catch((error: unknown) => {
@@ -1719,6 +1780,8 @@ export class VoiceSession {
       readonly partials?: number;
       readonly startedAt?: number;
       readonly duringReply: boolean;
+      /** The comb or the voice detector heard his voice in it (replyTail.ts FORCE_VOICE_MS). */
+      readonly voiced?: boolean;
     },
   ): void {
     const heard = asciiPunctuation(transcript)
@@ -1731,7 +1794,7 @@ export class VoiceSession {
         ? "a phrase made up from noise"
         : isEchoOfSpoken(heard, spoken)
           ? "our own words coming back"
-          : words.length === 1 && info.speechMs < MIN_LONE_WORD_MS
+          : words.length === 1 && info.speechMs < MIN_LONE_WORD_MS && info.voiced !== true
             ? "a lone word from a short noise"
             : null;
     const detail = {

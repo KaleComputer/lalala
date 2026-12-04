@@ -146,7 +146,8 @@ export class RealtimeStt {
       this.inSpeech = true;
       this.speechAt = now;
       if (this.samples > 0) this.speechWindows += 1;
-      else this.recentSpeech = [...this.recentSpeech.filter((at) => now - at < PRE_ROLL_MS), now];
+      // Kept in a probe too: a turn that starts as it ends counts the speech its pre-roll carries.
+      this.recentSpeech = [...this.recentSpeech.filter((at) => now - at < PRE_ROLL_MS), now];
     } else {
       // A pause: his last words are read now, so the turn's end is decided on all of them.
       if (this.inSpeech && this.samples > 0) this.partial(PAUSE_PARTIAL_SAMPLES);
@@ -218,6 +219,19 @@ export class RealtimeStt {
   private partial(every = PARTIAL_EVERY_SAMPLES): void {
     if (this.partialBusy || this.load > MAX_PARTIAL_LOAD) return;
     if (this.samples - this.partialAt < every || !this.heardSpeech()) return;
+    this.read();
+  }
+
+  /**
+   * Reads the utterance so far now, whatever the load or the voice detector say: his words over a held
+   * reply decide whether it goes on (onPartial), and busy holds it until they are read.
+   */
+  readNow(): void {
+    if (this.partialBusy || this.samples === 0) return;
+    this.read();
+  }
+
+  private read(): void {
     this.partialBusy = true;
     this.partialAt = this.samples;
     const generation = this.generation;
@@ -234,9 +248,10 @@ export class RealtimeStt {
   /**
    * Ends the utterance and resolves with its transcript: its pieces' and the rest's, joined. When that fails it
    * rejects with SttFailed, which carries the utterance's audio (discard swaps the buffer, so it stays intact).
+   * `force`: transcribed even when the voice detector heard no speech (another check heard his voice).
    */
-  async commit(): Promise<string> {
-    const heard = this.samples > 0 && this.heardSpeech() ? this.heardAll() : null;
+  async commit(force = false): Promise<string> {
+    const heard = this.samples > 0 && (force || this.heardSpeech()) ? this.heardAll() : null;
     const audio = this.utterance.subarray(0, this.samples);
     this.discard();
     if (heard === null) return "";
