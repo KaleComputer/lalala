@@ -134,10 +134,32 @@ test("chat: 'new since you left' before lalala's first reply after the last visi
   const kinds = entries.map((e) => e.kind);
   assert.equal(kinds[kinds.indexOf("since") + 1], "assistant");
   assert.ok(!entries.some((e) => e.id === "n1"), "an agent's result is the Agents tab's, not the chat's");
-  const call = entries.find((e) => e.kind === "call");
+  const call = entries.find((e) => e.kind === "call" && e.edge === "end");
   assert.equal(call.turns, 1);
   assert.equal(call.minutes, 3);
   assert.deepEqual(replyCards("[about: speech-bench]").map((c) => c.title), ["speech bench"]);
+});
+
+test("chat: a call is two lines: started before its first message, ended after its last (and a late reply)", () => {
+  const start = NOW - 600_000;
+  const end = NOW - 480_000;
+  const entries = chatEntries(input({
+    rows: [
+      row("u0", "user_message", "before", start - 60_000, { messageId: "m0", attachments: [] }),
+      row("a0", "assistant_message", "Sure.", start - 50_000),
+      row("u1", "user_message", "in the call", start + 10_000, { messageId: "m1", attachments: [] }),
+      row("a1", "assistant_message", "On it.", start + 15_000),
+      row("u2", "user_message", "last words", end - 5_000, { messageId: "m2", attachments: [] }),
+      row("a2", "assistant_message", "Done, sent.", end + 20_000),
+      row("u3", "user_message", "typed later", end + 300_000, { messageId: "m3", attachments: [] }),
+    ],
+    calls: [{ id: "c1", startedAt: start, endedAt: end }],
+  }));
+  const order = entries.filter((e) => e.kind !== "day").map((e) => (e.kind === "call" ? `call-${e.edge}` : e.id));
+  assert.deepEqual(order, ["u0", "a0", "call-start", "u1", "a1", "u2", "a2", "call-end", "u3"]);
+  const ended = entries.find((e) => e.kind === "call" && e.edge === "end");
+  assert.equal(ended.minutes, 2);
+  assert.equal(ended.turns, 2);
 });
 
 test("chat: a reply links to the agents its turn started or messaged on this machine; other turns' replies don't", () => {

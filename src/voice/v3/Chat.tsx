@@ -423,10 +423,12 @@ const Entry = memo(function Entry({
       return <AssistantMessage entry={entry} />;
     case "call":
       return (
-        <div className="v3-divider v3-callrec" data-v3-divider="call">
+        <div className="v3-divider v3-callrec" data-v3-divider="call" data-edge={entry.edge}>
           <span>
-            <Icon name="phone" /> Call · {clock(entry.at)} · {entry.minutes} min · {entry.turns}{" "}
-            {entry.turns === 1 ? "turn" : "turns"}
+            <Icon name="phone" />{" "}
+            {entry.edge === "start"
+              ? `Call started · ${clock(entry.at)}`
+              : `Call ended · ${entry.minutes} min · ${entry.turns} ${entry.turns === 1 ? "turn" : "turns"}`}
           </span>
         </div>
       );

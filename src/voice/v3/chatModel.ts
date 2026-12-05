@@ -34,7 +34,9 @@ export type ChatEntry =
       readonly agents: ReadonlyArray<AgentThreadRef>;
     }
   | {
+      /** A call's two lines: "Call started" before its first message, "Call ended" after its last. */
       readonly kind: "call";
+      readonly edge: "start" | "end";
       readonly id: string;
       readonly at: number;
       readonly minutes: number;
@@ -235,7 +237,10 @@ type ParsedRow = {
 };
 
 const rowCache = new WeakMap<OrchestrationV2ProjectedTurnItem, ParsedRow>();
-const callCache = new WeakMap<CallRecord, { readonly turns: number; readonly entry: Extract<ChatEntry, { kind: "call" }> }>();
+type CallEntry = Extract<ChatEntry, { kind: "call" }>;
+const callCache = new WeakMap<CallRecord, { readonly turns: number; readonly start: CallEntry; readonly end: CallEntry }>();
+// A reply that starts this soon after the call ended still belongs to the call (it answers its last words).
+const CALL_REPLY_GRACE_MS = 60_000;
 const heldCache = new WeakMap<
   PendingWords,
   { readonly pending: "sending" | "held"; readonly entry: Extract<ChatEntry, { kind: "user" }> }
@@ -296,18 +301,15 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
   return res;
 }
 
-function getCallEntry(call: CallRecord, turns: number): Extract<ChatEntry, { kind: "call" }> {
+function getCallEntries(call: CallRecord, turns: number): { readonly start: CallEntry; readonly end: CallEntry } {
   const cached = callCache.get(call);
-  if (cached !== undefined && cached.turns === turns) return cached.entry;
-  const entry: Extract<ChatEntry, { kind: "call" }> = {
-    kind: "call",
-    id: `call:${call.id}`,
-    at: call.startedAt,
-    minutes: Math.max(1, Math.round((call.endedAt - call.startedAt) / 60_000)),
-    turns,
-  };
-  callCache.set(call, { turns, entry });
-  return entry;
+  if (cached !== undefined && cached.turns === turns) return cached;
+  const minutes = Math.max(1, Math.round((call.endedAt - call.startedAt) / 60_000));
+  const start: CallEntry = { kind: "call", edge: "start", id: `call:${call.id}`, at: call.startedAt, minutes, turns };
+  const end: CallEntry = { kind: "call", edge: "end", id: `call-end:${call.id}`, at: call.endedAt, minutes, turns };
+  const next = { turns, start, end };
+  callCache.set(call, next);
+  return next;
 }
 
 function getHeldEntry(words: PendingWords, pending: "sending" | "held"): Extract<ChatEntry, { kind: "user" }> {
@@ -437,14 +439,33 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
         const at = userAts[j]!;
         if (at >= call.startedAt && at <= call.endedAt) turns += 1;
       }
-      const entry = getCallEntry(call, turns);
-      if (entry.at < prevAt) sorted = false;
-      prevAt = entry.at;
-      entries.push(entry);
+      const { start, end } = getCallEntries(call, turns);
+      // Pushed out of order on purpose: the sort below puts each where it belongs.
+      sorted = false;
+      entries.push(start, end);
     }
   }
 
   if (!sorted) entries.sort((a, b) => a.at - b.at);
+  // "Call ended" goes after the replies that answer the call's last words, even if they began
+  // a moment after the hang-up.
+  if (hasCalls) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (entry.kind !== "call" || entry.edge !== "end") continue;
+      let to = i;
+      while (to + 1 < entries.length) {
+        const next = entries[to + 1]!;
+        if (next.kind !== "assistant" || next.at - entry.at > CALL_REPLY_GRACE_MS) break;
+        to += 1;
+      }
+      if (to > i) {
+        entries.splice(i, 1);
+        entries.splice(to, 0, entry);
+        i = to;
+      }
+    }
+  }
 
   // The user's words not on the thread yet: at the end, in the order they were said.
   if (input.held.length > 0 && onThread !== null) {

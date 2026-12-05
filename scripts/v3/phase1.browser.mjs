@@ -189,7 +189,11 @@ async function run(server, size) {
     check(!/\[|\]/.test(messages.aiText), `brain's tags never show ("${messages.aiText.slice(0, 50)}…")`);
     const isGeistSans = (f) => typeof f === "string" && /Geist/i.test(f) && !/Geist Mono/i.test(f);
     check(messages.cardTitleText === "Speech bench results" && isGeistSans(messages.cardTitleFont) && messages.cardSqBg === "rgba(0, 0, 0, 0)" && messages.cardSqOutline === "rgb(61, 255, 143)" && messages.cardBorderless && messages.cardChevron, `borderless grouped card line in Geist sans with hollow green square (${messages.cardTitleText})`);
-    check(await chrome.page(`!!document.querySelector("[data-v3-divider='call']") && /call/i.test(document.querySelector("[data-v3-divider='call']").textContent)`), "call line");
+    const callLines = await chrome.page(`[...document.querySelectorAll("[data-v3-divider='call']")].map((d) => d.dataset.edge + ": " + d.textContent.trim())`);
+    check(
+      callLines.some((t) => /^start: Call started · \d\d:\d\d$/.test(t)) && callLines.some((t) => /^end: Call ended · \d+ min · \d+ turns?$/.test(t)),
+      `call lines: started before, ended after (${callLines.join(" | ")})`,
+    );
     check(await chrome.page(`!!document.querySelector("[data-v3-divider='since']")`), "new since you left line");
     check(await chrome.page(`!!document.querySelector("[data-v3-ask] input[type=password]")`), "secret ask (yellow, needs you)");
     check(await chrome.page(`!!document.querySelector("[data-v3-message='assistant'][data-streaming] .v3-caret") && !/\\[/.test(document.querySelector("[data-v3-message='assistant'][data-streaming] p").textContent)`), "streaming reply with cyan cursor, half tag held back");
