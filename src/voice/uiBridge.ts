@@ -243,7 +243,12 @@ if (hot) {
   for (const type of ["pointerdown", "keydown"] as const) {
     addEventListener(
       type,
-      () => {
+      (event) => {
+        // Never touch Date.now() or Vite's WS inside the chat composer's typing hot path.
+        if (type === "keydown") {
+          const target = event.target as HTMLElement | null;
+          if (target !== null && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
+        }
         if (Date.now() - touchedAt < 2000) return;
         touchedAt = Date.now();
         here();

@@ -134,6 +134,8 @@ function infoOf(mode: "wave" | "scan" | "pulse" | null, canvas: HTMLCanvasElemen
 export function VoiceRoom(props: VoiceRoomProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<PresenceFrame | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const infoRef = useRef<ReturnType<typeof infoOf>>(null);
   const [frameEl, setFrameEl] = useState<HTMLElement | null>(null);
   const [room, setRoom] = useState<HTMLElement | null>(null);
   // An update starts playing: UPDATE wipes over the room for a moment, the wave running on beneath it.
@@ -149,10 +151,36 @@ export function VoiceRoom(props: VoiceRoomProps) {
   const fill = useEffectEvent(() => downloadFill(props.models));
   const loading = useEffectEvent(() => props.models !== null && props.models !== undefined);
   const motion = note === null ? undefined : INFO_MOTION[note.kind];
-  const infoMotion = useEffectEvent(() => motion ?? null);
+  const noteKey =
+    note === null
+      ? ""
+      : note.kind === "connecting"
+        ? `${note.kind}:${note.text}`
+        : note.kind === "error"
+          ? `${note.kind}:${note.error.tag}:${note.held?.words ?? 0}`
+          : note.kind === "holding"
+            ? `${note.kind}:${note.offline}:${note.held?.words ?? 0}:${note.held?.latest ?? ""}`
+            : note.kind;
   const previewed = props.preview !== undefined;
   const previewing = useEffectEvent(() => previewed);
   const topicAt = props.preview?.topicAt;
+
+  // Measure the note plate's hole only when the note or frame size changes — never inside the 60fps rAF loop.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the DOM plate's geometry once per note/resize
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (frameEl === null || canvas === null || motion === undefined) {
+      infoRef.current = null;
+      return;
+    }
+    const measure = () => {
+      infoRef.current = infoOf(motion, canvas, frameEl);
+    };
+    measure();
+    const plate = frameEl.querySelector<HTMLElement>("[data-lalala-note] > b");
+    const targets: Element[] = plate ? [canvas, plate] : [canvas];
+    return observeResize(targets, measure);
+  }, [frameEl, motion, noteKey]);
 
   // The phone sizes follow the page's width in its own CSS px, which a viewport media query misses
   // under CSS zoom (a 360 px page in a 1080 px window). Before paint, so a phone never sees desktop sizes.
@@ -176,6 +204,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
     const frameNode = root.querySelector<HTMLElement>("[data-frame]");
     const canvas = root.querySelector<HTMLCanvasElement>("[data-light]");
     if (bar === null || frameNode === null || canvas === null) return;
+    canvasRef.current = canvas;
     const unprepare = prepare({ root, bar, frame: frameNode, canvas });
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const frame = createFrame({ bar, frame: frameNode, reduced });
@@ -233,7 +262,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
       if (stopped) return;
       const analysis = readAnalysis();
       light.setFill(fill());
-      light.setInfo(infoOf(infoMotion(), canvas, frameNode));
+      light.setInfo(infoRef.current);
       light.frame(analysis?.levels ?? {}, analysis?.spectrum ?? null);
       const now = performance.now();
       const dt = Math.min(0.05, (now - voiceAt) / 1000);
@@ -271,8 +300,12 @@ export function VoiceRoom(props: VoiceRoomProps) {
       window.clearTimeout(handle);
       window.cancelAnimationFrame(handle);
       talk?.removeEventListener("click", onTalk);
+      light.dispose();
+      frame.dispose();
       if (!previewing()) showSweep(false);
       frameRef.current = null;
+      canvasRef.current = null;
+      infoRef.current = null;
       root.replaceChildren();
       setFrameEl(null);
       setRoom(null);

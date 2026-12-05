@@ -1,6 +1,6 @@
 // The call engine + call UI wrapper for v3: mounts useVoiceEngine, CallScreen and CallStrip only
 // when the user starts a call, presses Ctrl+Option+V, has auto-start on, or has a held recording.
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 
 import { useVoiceEngine, type VoiceEngine } from "../voiceEngine";
 import { CallScreen, CallStrip } from "./call/Call";
@@ -22,7 +22,7 @@ export type CallActions = {
   readonly retryHeld: () => void;
 };
 
-export default function CallRuntime({
+const CallRuntime = memo(function CallRuntime({
   startOnReady,
   onStarted,
   actionsRef,
@@ -50,6 +50,7 @@ export default function CallRuntime({
   const engine = useVoiceEngine({ prewarmOnShow: false });
   const view = useCallView();
   const startedRef = useRef(false);
+  const lastStateRef = useRef<CallRuntimeState | null>(null);
 
   useEffect(() => {
     if (engine === null) {
@@ -65,12 +66,23 @@ export default function CallRuntime({
     };
     const live = engine.phase !== "off" || engine.starting;
     const heldMessage = engine.bar.held !== null ? engine.bar.message : null;
-    onState({
-      live,
-      starting: engine.starting,
-      compacting: engine.compacting,
-      heldMessage,
-    });
+    const prev = lastStateRef.current;
+    if (
+      prev === null ||
+      prev.live !== live ||
+      prev.starting !== engine.starting ||
+      prev.compacting !== engine.compacting ||
+      prev.heldMessage !== heldMessage
+    ) {
+      const next: CallRuntimeState = {
+        live,
+        starting: engine.starting,
+        compacting: engine.compacting,
+        heldMessage,
+      };
+      lastStateRef.current = next;
+      onState(next);
+    }
     if (startOnReady && !startedRef.current) {
       startedRef.current = true;
       onStarted();
@@ -86,4 +98,6 @@ export default function CallRuntime({
   ) : (
     <CallStrip engine={engine} startedAt={startedAt} />
   );
-}
+});
+
+export default CallRuntime;

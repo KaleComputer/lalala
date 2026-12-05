@@ -66,7 +66,8 @@ export function createFrame({ bar, frame, reduced = false }) {
   let clock = null;
 
   const fw = () => frame.style.setProperty("--fw", `${frame.offsetWidth}px`);
-  new ResizeObserver(fw).observe(frame);
+  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fw) : null;
+  ro?.observe(frame);
   fw();
 
   /** A colour split and a jolt for a few frames: the line lost (no signal), the one error the bar shows; motion only. */
@@ -225,6 +226,13 @@ export function createFrame({ bar, frame, reduced = false }) {
     get audio() {
       if (st.look === "nosignal" || st.look === "connecting" || st.look === "stopped" || st.look === "idle") return "";
       return st.line === "speaking" ? "her" : st.line === "listening" ? "tim" : "";
+    },
+    dispose() {
+      ro?.disconnect();
+      clearTimeout(stopTimer);
+      stopTimer = null;
+      clearInterval(clock);
+      clock = null;
     },
   };
 }

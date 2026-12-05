@@ -182,7 +182,8 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
     cleared = false;
   }
   resize();
-  if (typeof ResizeObserver === "function") new ResizeObserver(resize).observe(canvas);
+  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(resize) : null;
+  ro?.observe(canvas);
 
   /** One stroke through the samples filled by `f(u)` (CSS px above the middle) from `from` to `to`. */
   function stroke(from, to, f, width, alpha, blur = 10, col = AMB) {
@@ -470,9 +471,14 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
     resting = !fading && (kind === "idle" || kind === "none") && !moving && out < 0.002 && inp < 0.002 && Math.abs(washNow - washOf(st)) < 0.002;
 
     if (W < 2 || H < 2) return;
-    if (kind === "none" && !fading) {
+    if ((kind === "none" || kind === "idle" || kind === "quiet") && !fading) {
       drawnAmp = 0;
-      if (!cleared) ctx.setTransform(1, 0, 0, 1, 0, 0), ctx.clearRect(0, 0, canvas.width, canvas.height), (cleared = true);
+      span = null;
+      if (!cleared) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        cleared = true;
+      }
       return;
     }
     if (reduced || resting) {
@@ -529,6 +535,9 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
     /** What drew the connecting line last: "webgl2" or "webgl" (the restored shader), "2d" (no WebGL), "" (not yet). */
     get ascii() {
       return asciiBy;
+    },
+    dispose() {
+      ro?.disconnect();
     },
     mode: "2d",
   };

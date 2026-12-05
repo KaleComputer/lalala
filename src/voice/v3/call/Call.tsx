@@ -1,7 +1,7 @@
 // The call, v3: full screen (Character A, the state, the timer, the wave, the last sentence and three
 // controls) or the strip above the tabs while the user looks at something else. Loaded on the first
 // call with the speech code, never with the chat.
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { activeSpeech } from "../../browserSpeech/browser";
 import { narrowbandCall } from "../../callRoute";
@@ -20,8 +20,20 @@ import "./call.css";
 export { callClock, callState, routeOf, shortMicName } from "../callFormat";
 export type { CallState } from "../callFormat";
 
-/** The call's time, ticking once a second. */
-function useClock(startedAt: number | null): string {
+/** The call's time, ticking once a second in its own leaf component so CallScreen/CallStrip never re-render per second. */
+const CallClock = memo(function CallClock({
+  startedAt,
+  className,
+  role,
+  ariaLabel,
+  attr,
+}: {
+  readonly startedAt: number | null;
+  readonly className?: string;
+  readonly role?: string;
+  readonly ariaLabel?: string;
+  readonly attr: "call" | "strip";
+}) {
   const [now, setNow] = useState(Date.now);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the call timer ticks once a second (a browser timer)
   useEffect(() => {
@@ -30,8 +42,21 @@ function useClock(startedAt: number | null): string {
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, [startedAt]);
-  return callClock(startedAt === null ? 0 : now - startedAt);
-}
+  const text = callClock(startedAt === null ? 0 : now - startedAt);
+  return (
+    <time
+      className={className}
+      role={role}
+      aria-label={ariaLabel}
+      data-v3-call-timer={attr === "call" ? "" : undefined}
+      data-v3-strip-timer={attr === "strip" ? "" : undefined}
+    >
+      {text}
+    </time>
+  );
+});
+
+const openFullCall = () => setCallView("full");
 
 /**
  * The device bar's room (VoiceRoom: Presence's frame, its wave, the listening wash, the room's notes and
@@ -39,7 +64,7 @@ function useClock(startedAt: number | null): string {
  * call (End does): it brings a paused mic back, stops a reply, tries held words again, signs in, or
  * (`onRest`, the strip) opens the call.
  */
-function CallRoom({
+const CallRoom = memo(function CallRoom({
   engine,
   variant,
   onRest,
@@ -86,7 +111,7 @@ function CallRoom({
       />
     </div>
   );
-}
+});
 
 // ── the audio route ──
 
@@ -238,7 +263,6 @@ export function CallScreen({
 }) {
   const state = callState(engine);
   const mode = characterMode(state);
-  const clock = useClock(startedAt);
   const { label, route } = useRoute();
   const speech = useSpeech();
   const [picking, setPicking] = useState(false);
@@ -315,9 +339,13 @@ export function CallScreen({
         <div className="v3-who-state" data-v3-call-state="" role="status">
           {state}
         </div>
-        <time className="v3-timer" data-v3-call-timer="" role="timer" aria-label="Call time">
-          {clock}
-        </time>
+        <CallClock
+          startedAt={startedAt}
+          className="v3-timer"
+          role="timer"
+          ariaLabel="Call time"
+          attr="call"
+        />
       </div>
 
       <div className="v3-live">
@@ -397,8 +425,13 @@ export function CallScreen({
 
 // ── the strip ──
 
-export function CallStrip({ engine, startedAt }: { readonly engine: VoiceEngine; readonly startedAt: number | null }) {
-  const clock = useClock(startedAt);
+export const CallStrip = memo(function CallStrip({
+  engine,
+  startedAt,
+}: {
+  readonly engine: VoiceEngine;
+  readonly startedAt: number | null;
+}) {
   const state = callState(engine);
   return (
     <div className="v3-strip" data-cut="" data-v3-strip="" data-state={state}>
@@ -407,11 +440,11 @@ export function CallStrip({ engine, startedAt }: { readonly engine: VoiceEngine;
         className="v3-strip-open"
         data-v3-strip-open=""
         aria-label={`Open the call (${state.toLowerCase()})`}
-        onClick={() => setCallView("full")}
+        onClick={openFullCall}
       >
-        <time data-v3-strip-timer="">{clock}</time>
+        <CallClock startedAt={startedAt} attr="strip" />
       </button>
-      <CallRoom engine={engine} variant="strip" onRest={() => setCallView("full")} />
+      <CallRoom engine={engine} variant="strip" onRest={openFullCall} />
       <button
         type="button"
         className="v3-strip-mute"
@@ -434,4 +467,4 @@ export function CallStrip({ engine, startedAt }: { readonly engine: VoiceEngine;
       </button>
     </div>
   );
-}
+});

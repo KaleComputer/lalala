@@ -8,6 +8,7 @@ export interface PresenceFrame {
   open(on: boolean): void;
   readonly look: string;
   readonly audio: string;
+  dispose(): void;
 }
 export function createFrame(input: {
   bar: HTMLElement;

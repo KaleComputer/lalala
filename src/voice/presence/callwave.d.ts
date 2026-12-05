@@ -19,6 +19,7 @@ export interface CallWave {
   setInfo(
     info: { mode: "wave" | "scan" | "pulse"; hole: readonly [number, number] | null } | null,
   ): void;
+  dispose(): void;
 }
 export function createCallWave(
   canvas: HTMLCanvasElement,

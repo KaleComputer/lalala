@@ -22,7 +22,11 @@ const SettingsSheet = lazy(() => import("./SettingsSheet"));
 const CallRuntime = lazy(() => import("./CallRuntime"));
 const Menu = lazy(() => import("./Menu"));
 
-const selectAgents = (state: BridgeState) => state.agents;
+const selectWorking = (state: BridgeState) => {
+  let count = 0;
+  for (const agent of state.agents) if (agent.status === "running") count += 1;
+  return count;
+};
 const selectConnected = (state: BridgeState) => state.connected;
 const selectBrainId = (state: BridgeState) => state.shell?.id ?? null;
 
@@ -44,25 +48,34 @@ const IDLE_SEND: ChatSendStatus = { heldMessage: null, compacting: false };
 export function V3App() {
   const tab = useTab();
   const settingsAt = useSettingsOpen();
-  const [settingsUsed, setSettingsUsed] = useState(false);
-  if (settingsAt !== null && !settingsUsed) setSettingsUsed(true);
 
   const [callLoaded, setCallLoaded] = useState(() => readAutoStart() || hasStoredRecordings());
   const [startOnReady, setStartOnReady] = useState(false);
   const [callState, setCallState] = useState<CallRuntimeState>(IDLE_CALL);
   const callActionsRef = useRef<CallActions | null>(null);
+  const callLiveRef = useRef(false);
+  callLiveRef.current = callState.live;
 
   const [sendStatus, setSendStatus] = useState<ChatSendStatus>(IDLE_SEND);
   const sendSubscribedRef = useRef(false);
 
-  const agents = useFrameBridge(selectAgents);
+  const working = useFrameBridge(selectWorking);
   const brainThreadId = useFrameBridge(selectBrainId);
-  // Working: running now (waiting ones are queued or need the user; the Agents tab tells them apart).
-  const working = agents.filter((agent) => agent.status === "running").length;
   const model = useBrainModel();
   const live = callState.live || startOnReady;
   const starting = callState.starting || startOnReady;
   const callStartedAt = useCallStart(live);
+
+  const updateCallState = useCallback((next: CallRuntimeState) => {
+    setCallState((prev) =>
+      prev.live === next.live &&
+      prev.starting === next.starting &&
+      prev.compacting === next.compacting &&
+      prev.heldMessage === next.heldMessage
+        ? prev
+        : next,
+    );
+  }, []);
 
   const ensureSendDriver = useCallback(async () => {
     const mod = await import("./chatSend");
@@ -74,10 +87,14 @@ export function V3App() {
     return mod;
   }, []);
 
-  // The boot screen goes as soon as the chat is there: nothing else is waited for.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends index.html's boot screen (outside React) once the chat has mounted
+  // The boot screen goes as soon as the chat is there, and `data-v3-page` styles html/body without `:has()`.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks html (outside React) and ends index.html's boot screen once the chat mounts
   useEffect(() => {
+    document.documentElement.toggleAttribute("data-v3-page", true);
     endBootScreen();
+    return () => {
+      document.documentElement.toggleAttribute("data-v3-page", false);
+    };
   }, []);
 
   // If a reload left typed words in the outbox (without recordings), wake the lazy sender to drain them.
@@ -90,12 +107,12 @@ export function V3App() {
   const startOrOpenCall = useCallback(() => {
     setCallView("full");
     if (callActionsRef.current !== null) {
-      if (!callState.live) callActionsRef.current.startCall();
+      if (!callLiveRef.current) callActionsRef.current.startCall();
       return;
     }
     setCallLoaded(true);
     setStartOnReady(true);
-  }, [callState.live]);
+  }, []);
 
   // Global mic hotkey (Ctrl+Option+V) loads the call engine on first press.
   useEffect(() => {
@@ -181,14 +198,14 @@ export function V3App() {
             startOnReady={startOnReady}
             onStarted={onCallStarted}
             actionsRef={callActionsRef}
-            onState={setCallState}
+            onState={updateCallState}
             startedAt={callStartedAt}
             model={model}
           />
         </Suspense>
       ) : null}
       <BottomNav tab={tab} working={working} />
-      {settingsUsed ? (
+      {settingsAt !== null ? (
         <Suspense fallback={null}>
           <SettingsSheet />
         </Suspense>
@@ -275,6 +292,26 @@ function useCallStart(live: boolean): number | null {
   return startedAt;
 }
 
+const CallButtonLabel = memo(function CallButtonLabel({
+  live,
+  starting,
+  callStartedAt,
+}: {
+  readonly live: boolean;
+  readonly starting: boolean;
+  readonly callStartedAt: number | null;
+}) {
+  const [now, setNow] = useState(Date.now);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the CALL button's call time ticks once a second (a browser timer)
+  useEffect(() => {
+    if (!live || starting) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [live, starting]);
+  return <span>{live ? (starting ? "…" : callClock(now - (callStartedAt ?? now))) : "Call"}</span>;
+});
+
 const TopBar = memo(function TopBar({
   live,
   starting,
@@ -293,13 +330,6 @@ const TopBar = memo(function TopBar({
   readonly tab: Tab;
 }) {
   const [menu, setMenu] = useState(false);
-  const [now, setNow] = useState(Date.now);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the CALL button's call time ticks once a second (a browser timer)
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [live]);
 
   return (
     <header className="v3-top" data-v3-top="" data-tab={tab}>
@@ -352,7 +382,7 @@ const TopBar = memo(function TopBar({
           onClick={onCall}
         >
           <Icon name="phone" />
-          <span>{live ? (starting ? "…" : callClock(now - (callStartedAt ?? now))) : "Call"}</span>
+          <CallButtonLabel live={live} starting={starting} callStartedAt={callStartedAt} />
         </button>
       </div>
     </header>
