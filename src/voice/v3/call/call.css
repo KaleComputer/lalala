@@ -25,6 +25,7 @@
 .v3-incall {
   position: fixed;
   inset: 0;
+  height: var(--v3-vh, 100dvh);
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -322,6 +323,9 @@
   --cut-br: 9px;
   --cut-line: color-mix(in srgb, var(--v3-cyan) 45%, transparent);
 }
+[data-v3][data-kbd-open] .v3-strip {
+  margin-bottom: 6px;
+}
 .v3-strip-open {
   flex: none;
   height: 100%;
@@ -465,6 +469,11 @@
   --cut: 7px;
   --plate-h: 20px;
   --plate-fs: 9px;
+}
+/* The minimized strip sits behind typing in Chat: stop main-thread background-position hatch repaints. */
+.v3-strip-room [data-lalala-presence] .fr-hatch,
+.v3-strip-room [data-lalala-presence] .g-bars i {
+  animation: none;
 }
 @media (min-width: 900px) {
   .v3-room [data-lalala-presence][data-lalala-room="call"] {

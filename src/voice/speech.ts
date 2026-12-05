@@ -1193,6 +1193,8 @@ export class VoiceSession {
     this.updatePhase();
   }
 
+  private outputWasSpeaking = false;
+
   /**
    * This frame's levels (0..1) and the microphone's and the reply's spectrum and waveform, in the
    * shape Presence's wave (presence/callwave.js) reads; null while voice is off.
@@ -1207,12 +1209,19 @@ export class VoiceSession {
     spectrum.rate = this.context.sampleRate;
     this.input.getByteFrequencyData(spectrum.input);
     this.input.getFloatTimeDomainData(spectrum.inputWave);
-    player.analyser.getByteFrequencyData(spectrum.output);
-    player.analyser.getFloatTimeDomainData(spectrum.outputWave);
+    if (player.speaking) {
+      this.outputWasSpeaking = true;
+      player.analyser.getByteFrequencyData(spectrum.output);
+      player.analyser.getFloatTimeDomainData(spectrum.outputWave);
+    } else if (this.outputWasSpeaking) {
+      this.outputWasSpeaking = false;
+      spectrum.output.fill(0);
+      spectrum.outputWave.fill(0);
+    }
     return {
       levels: {
         input: Math.min(1, this.micLevel * 3),
-        output: Math.min(1, player.voiceLevel() * 3),
+        output: player.speaking ? Math.min(1, player.voiceLevel() * 3) : 0,
       },
       spectrum,
     };

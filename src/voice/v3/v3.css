@@ -108,6 +108,8 @@
 :root[data-v3-page],
 :root[data-v3-page] body {
   margin: 0;
+  height: 100%;
+  overflow: hidden;
   background: var(--v3-page, #070606);
   overscroll-behavior: none;
 }
@@ -119,7 +121,7 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--v3-vh, 100dvh);
   background: var(--v3-bg);
   color: var(--v3-ink);
   font: 400 15px/1.45 var(--v3-fs);
@@ -127,6 +129,21 @@
   -webkit-text-size-adjust: 100%;
   overflow: hidden;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+/* Software keyboard open on iOS: reclaim the bottom nav bar and keep composer compact above the keys. */
+[data-v3][data-kbd-open] {
+  --v3-field-max: max(96px, calc(var(--v3-vh, 100dvh) * 0.32));
+}
+[data-v3][data-kbd-open] .v3-nav {
+  display: none;
+}
+[data-v3][data-kbd-open] .v3-bottom {
+  padding-bottom: 8px;
+}
+@media (pointer: coarse) {
+  [data-v3] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select) {
+    font-size: max(16px, 1em);
+  }
 }
 [data-v3] *,
 [data-v3] *::before,
@@ -787,7 +804,7 @@
   width: 100%;
   height: 36px;
   min-height: 36px;
-  max-height: 40dvh;
+  max-height: min(40dvh, var(--v3-field-max, 40dvh));
   padding: 7px 2px;
   resize: none;
   overflow-y: auto;

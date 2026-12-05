@@ -24,6 +24,7 @@ import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { chatThumbUrl, findLocalFallbackUrl, retainLocalImageUrl, warmImageUrl } from "./imageCache";
+import Lightbox from "./Lightbox";
 import { openTab, showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
 import {
   buildOffsets,
@@ -35,7 +36,6 @@ import {
 } from "./virtualList";
 
 const SecretAskCard = lazy(() => import("./SecretAskCard"));
-const Lightbox = lazy(() => import("./Lightbox"));
 
 const selectRows = (state: BridgeState) => state.rows;
 const selectAgents = (state: BridgeState) => state.agents;
@@ -436,11 +436,7 @@ export const Chat = memo(function Chat({
           <Composer onSend={onSendWords} canUpload addRef={bindAddRef} />
         </div>
       </div>
-      {lightbox !== null ? (
-        <Suspense fallback={null}>
-          <Lightbox attachment={lightbox} onClose={closeLightbox} />
-        </Suspense>
-      ) : null}
+      {lightbox !== null ? <Lightbox attachment={lightbox} onClose={closeLightbox} /> : null}
     </section>
   );
 });
@@ -538,10 +534,12 @@ const Entry = memo(function Entry({
 /** One chat thumbnail: starts on the already-decoded local blob (zero black flash) and swaps once the remote thumbnail decodes. */
 function ChatThumb({
   src,
+  fullSrc,
   fallback,
   onOpen,
 }: {
   readonly src: string;
+  readonly fullSrc: string;
   readonly fallback: string | null;
   readonly onOpen: () => void;
 }) {
@@ -568,7 +566,15 @@ function ChatThumb({
   }, [src, fallback, shown]);
 
   return (
-    <button type="button" className="v3-pic" data-v3-thumb="" onClick={onOpen}>
+    <button
+      type="button"
+      className="v3-pic"
+      data-v3-thumb=""
+      onPointerDown={() => {
+        if (fullSrc !== src) warmImageUrl(fullSrc);
+      }}
+      onClick={onOpen}
+    >
       <img src={shown} alt="" loading="eager" decoding="async" fetchPriority="high" />
     </button>
   );
@@ -594,12 +600,14 @@ function Attachments({
     ...images.map((image) => ({
       key: image.id,
       url: chatThumbUrl(image.url),
+      fullUrl: image.url,
       fallback: findLocalFallbackUrl(image.name, image.sizeBytes),
       open: () => onOpen(image),
     })),
     ...localUrls.map((url) => ({
       key: url,
       url,
+      fullUrl: url,
       fallback: null as string | null,
       open: () => onOpen({ id: url, type: "image" as const, name: "picture", mimeType: "image/*", sizeBytes: 0, url }),
     })),
@@ -609,7 +617,13 @@ function Attachments({
       {pictures.length > 0 ? (
         <div className="v3-pics" data-count={Math.min(pictures.length, 2)}>
           {pictures.map((picture) => (
-            <ChatThumb key={picture.key} src={picture.url} fallback={picture.fallback} onOpen={picture.open} />
+            <ChatThumb
+              key={picture.key}
+              src={picture.url}
+              fullSrc={picture.fullUrl}
+              fallback={picture.fallback}
+              onOpen={picture.open}
+            />
           ))}
         </div>
       ) : null}

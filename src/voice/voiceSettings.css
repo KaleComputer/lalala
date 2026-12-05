@@ -54,6 +54,12 @@
     --s-page: 24px;
   }
 }
+/* Keep touch text inputs >= 16px on iPhone landscape and iPad so iOS Safari never auto-zooms. */
+@media (pointer: coarse) {
+  [data-lalala-settings] :is(input[type="text"], input[type="password"], input[type="url"], textarea, select) {
+    font-size: 16px;
+  }
+}
 /* T3's route modal: rounded-2xl with the theme's plain border, never the accent. */
 /* Header first in the DOM (close before the pages); the grid puts T3's sidebar full height on the left. */
 /* The panel shows in the top layer, centred over the dimmed page (the 24px around it). */
@@ -1353,9 +1359,9 @@
   /* One column: the header on top, then the list or the page. */
   [data-lalala-settings-panel] {
     width: 100%;
-    height: 100dvh;
+    height: var(--v3-vh, 100dvh);
     max-height: none;
-    padding: env(safe-area-inset-top) 0 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
     border: 0;
     border-radius: 0;
     grid-template: "header" auto "body" minmax(0, 1fr) / minmax(0, 1fr);

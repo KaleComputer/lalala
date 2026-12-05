@@ -2,10 +2,12 @@
 .v3-lightbox {
   position: fixed;
   inset: 0;
+  height: var(--v3-vh, 100dvh);
   z-index: 50;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+    calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
   background: color-mix(in srgb, #000 92%, transparent);
 }
 .v3-lightbox img {
@@ -16,7 +18,7 @@
 .v3-lightbox button {
   position: absolute;
   top: calc(12px + env(safe-area-inset-top));
-  right: 12px;
+  right: calc(12px + env(safe-area-inset-right));
   width: 44px;
   height: 44px;
   display: grid;

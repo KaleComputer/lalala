@@ -25,6 +25,7 @@ export function createCallWave(
   canvas: HTMLCanvasElement,
   options?: {
     reduced?: boolean;
+    lightweight?: boolean;
     wash?: Element | null;
     state?: () => { look: string; audio?: string; reading?: boolean; open?: boolean };
     bars?: () => Element | null;

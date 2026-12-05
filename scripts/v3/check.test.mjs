@@ -17,6 +17,7 @@ import {
   rememberSentImages,
   retainLocalImageUrl,
 } from "../../src/voice/v3/imageCache.ts";
+import { computeIosViewportState } from "../../src/voice/v3/iosViewport.ts";
 
 test("the user's words lose the rules link and the page's tags", () => {
   assert.equal(
@@ -428,4 +429,31 @@ test("imageCache: rewrites local attachment URLs to thumbnails and reuses decode
   assert.equal(findLocalFallbackUrl("photo.jpg", 4), first);
   assert.equal(findLocalFallbackUrl("other.jpg", 4), null);
   releaseUnsentImageUrl(file, first);
+});
+
+test("iosViewport: detects software keyboard resize, tracks visual offset, and ignores chrome bars or pinch-zoom", () => {
+  // Normal state (keyboard closed)
+  assert.deepEqual(computeIosViewportState({ innerHeight: 714, visualHeight: 714, visualOffsetTop: 0, scale: 1 }), {
+    keyboardOpen: false,
+    heightPx: null,
+    offsetTopPx: 0,
+  });
+  // Small Safari address-bar shift (< 100px) should not hide nav bar
+  assert.deepEqual(computeIosViewportState({ innerHeight: 714, visualHeight: 650, visualOffsetTop: 0, scale: 1 }), {
+    keyboardOpen: false,
+    heightPx: null,
+    offsetTopPx: 0,
+  });
+  // Real iOS software keyboard opens (~336px) with visualViewport pan
+  assert.deepEqual(computeIosViewportState({ innerHeight: 714, visualHeight: 378, visualOffsetTop: 142.4, scale: 1 }), {
+    keyboardOpen: true,
+    heightPx: 378,
+    offsetTopPx: 142,
+  });
+  // Pinch-zoom must not trigger keyboard layout mode
+  assert.deepEqual(computeIosViewportState({ innerHeight: 714, visualHeight: 357, visualOffsetTop: 80, scale: 2 }), {
+    keyboardOpen: false,
+    heightPx: null,
+    offsetTopPx: 0,
+  });
 });

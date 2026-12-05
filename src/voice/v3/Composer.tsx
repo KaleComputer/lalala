@@ -66,7 +66,7 @@ export const Composer = memo(function Composer(props: {
 }) {
   const [picked, setPicked] = useState<ReadonlyArray<Picked>>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const formRef = useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const sendBtnRef = useRef<HTMLButtonElement>(null);
@@ -259,7 +259,10 @@ export const Composer = memo(function Composer(props: {
       const singleWidth = Math.max(80, boxWidth - 70);
       // Grown box: 14px left + 8px right + 4px field horizontal padding = 26px.
       const grownWidth = Math.max(120, boxWidth - 26);
-      const maxHeight = Math.max(120, Math.floor(window.innerHeight * 0.4));
+      const vvH = window.visualViewport?.height;
+      const vh = typeof vvH === "number" && vvH > 0 ? vvH : window.innerHeight;
+      const kbdOpen = window.innerHeight - vh > 100;
+      const maxHeight = kbdOpen ? Math.max(96, Math.floor(vh * 0.32)) : Math.max(120, Math.floor(vh * 0.4));
       metricsRef.current = {
         singleWidth,
         grownWidth,
@@ -276,10 +279,13 @@ export const Composer = memo(function Composer(props: {
     updateMetrics();
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(updateMetrics) : null;
     ro?.observe(box);
+    const vv = window.visualViewport;
     window.addEventListener("resize", updateMetrics, { passive: true });
+    vv?.addEventListener("resize", updateMetrics, { passive: true });
     return () => {
       ro?.disconnect();
       window.removeEventListener("resize", updateMetrics);
+      vv?.removeEventListener("resize", updateMetrics);
     };
   }, []);
 
@@ -473,14 +479,12 @@ export const Composer = memo(function Composer(props: {
   }, []);
 
   return (
-    <form
+    <div
       ref={formRef}
       className="v3-composer"
       data-v3-composer=""
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
+      role="group"
+      aria-label="Message composer"
     >
       <button
         type="button"
@@ -549,13 +553,15 @@ export const Composer = memo(function Composer(props: {
           rows={1}
           aria-label="Message lalala"
           enterKeyHint="send"
+          autoComplete="off"
         />
         <button
           ref={sendBtnRef}
-          type="submit"
+          type="button"
           className="v3-send"
           data-cut=""
           aria-label="Send"
+          onClick={submit}
         >
           <Icon name="arrow-up" />
         </button>
@@ -577,6 +583,6 @@ export const Composer = memo(function Composer(props: {
           void add(chosen);
         }}
       />
-    </form>
+    </div>
   );
 });

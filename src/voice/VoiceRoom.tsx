@@ -136,6 +136,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
   const frameRef = useRef<PresenceFrame | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const infoRef = useRef<ReturnType<typeof infoOf>>(null);
+  const wakeRef = useRef<(() => void) | null>(null);
   const [frameEl, setFrameEl] = useState<HTMLElement | null>(null);
   const [room, setRoom] = useState<HTMLElement | null>(null);
   // An update starts playing: UPDATE wipes over the room for a moment, the wave running on beneath it.
@@ -147,6 +148,8 @@ export function VoiceRoom(props: VoiceRoomProps) {
   const prepare = useEffectEvent((parts: VoiceRoomParts) => props.prepare?.(parts));
   const readAnalysis = useEffectEvent(() => props.analysis?.() ?? null);
   const hearing = useEffectEvent(() => props.state === "hearing");
+  const speaking = useEffectEvent(() => props.state === "speaking");
+  const isStrip = props.variant === "strip";
   const compacting = useEffectEvent(() => props.compacting?.active === true);
   const fill = useEffectEvent(() => downloadFill(props.models));
   const loading = useEffectEvent(() => props.models !== null && props.models !== undefined);
@@ -213,6 +216,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
     const hiddenFor = { look: "", site: "", loading: false, hidden: false };
     const light = createCallWave(canvas, {
       reduced,
+      lightweight: isStrip,
       wash: root.querySelector("[data-wash]"),
       // A look may hide the wave for some states (voiceBar.css decides; the cyberpunk look while connecting
       // and with no signal), and the compacting defrag covers it: then the wave draws nothing at all. Read once
@@ -258,9 +262,22 @@ export function VoiceRoom(props: VoiceRoomProps) {
     let heardAt = -Infinity;
     let stopped = false;
     let handle = 0;
+    let handleIsRaf = false;
+    const cancelPending = () => {
+      if (handle === 0) return;
+      if (handleIsRaf) window.cancelAnimationFrame(handle);
+      else window.clearTimeout(handle);
+      handle = 0;
+      handleIsRaf = false;
+    };
     const tick = () => {
+      handle = 0;
+      handleIsRaf = false;
       if (stopped) return;
-      const analysis = readAnalysis();
+      const isSpeaking = speaking();
+      const isHearing = hearing();
+      // The minimized strip sits behind typing in Chat: skip audio FFT reads unless voice is active.
+      const analysis = isStrip && !isSpeaking && !isHearing ? null : readAnalysis();
       light.setFill(fill());
       light.setInfo(infoRef.current);
       light.frame(analysis?.levels ?? {}, analysis?.spectrum ?? null);
@@ -268,13 +285,13 @@ export function VoiceRoom(props: VoiceRoomProps) {
       const dt = Math.min(0.05, (now - voiceAt) / 1000);
       voiceAt = now;
       const db = 20 * Math.log10((analysis?.levels.input ?? 0) / 3 + 1e-9);
-      if (hearing()) heardAt = now;
+      if (isHearing) heardAt = now;
       // Reduced motion: a still wash while the user talks, held a moment so a flickering voice doesn't blink it.
       const to = reduced
         ? now - heardAt < VOICE_HOLD_MS
           ? VOICE_STILL
           : 0
-        : hearing()
+        : isHearing
           ? Math.min(1, Math.max(0, (db - VOICE_QUIET_DB) / (VOICE_FULL_DB - VOICE_QUIET_DB)))
           : 0;
       voice = reduced
@@ -286,19 +303,35 @@ export function VoiceRoom(props: VoiceRoomProps) {
         voiceEl.style.opacity = shown.toFixed(3);
         voiceEl.style.transform = `scale(${(0.45 + 0.7 * shown).toFixed(3)}, ${(0.75 + 0.4 * shown).toFixed(3)})`;
       }
-      // Nothing visible moves (out of a call at rest, or the wave hidden and the user quiet): poll instead of
-      // drawing every frame; his voice starts the frames again within one poll.
+      // Nothing visible moves (out of a call at rest, quiet listening with settled wash, or wave hidden):
+      // poll instead of drawing every frame; state transitions wake immediately.
       const still =
         !light.fading &&
-        ((analysis === null && light.resting) ||
-          ((hiddenFor.hidden || compacting()) && !hearing() && voiceSet === 0));
-      handle = still ? window.setTimeout(tick, REST_MS) : window.requestAnimationFrame(tick);
+        ((light.resting && !isHearing && voiceSet === 0) ||
+          ((hiddenFor.hidden || compacting()) && !isHearing && voiceSet === 0));
+      if (still) {
+        handleIsRaf = false;
+        handle = window.setTimeout(tick, REST_MS);
+      } else if (isStrip) {
+        // Cap the minimized strip's redraw cadence so chat typing keeps full 60fps headroom on mobile.
+        handleIsRaf = false;
+        handle = window.setTimeout(tick, isSpeaking ? 33 : 50);
+      } else {
+        handleIsRaf = true;
+        handle = window.requestAnimationFrame(tick);
+      }
+    };
+    wakeRef.current = () => {
+      if (stopped) return;
+      cancelPending();
+      handleIsRaf = true;
+      handle = window.requestAnimationFrame(tick);
     };
     tick();
     return () => {
       stopped = true;
-      window.clearTimeout(handle);
-      window.cancelAnimationFrame(handle);
+      wakeRef.current = null;
+      cancelPending();
       talk?.removeEventListener("click", onTalk);
       light.dispose();
       frame.dispose();
@@ -316,6 +349,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells Presence's frame (DOM, outside React) what voice is doing
   useEffect(() => {
     frameRef.current?.state(presenceState(props.state, props.live));
+    wakeRef.current?.();
     if (!previewed) showSweep(PRESENCE_STATE[props.state].line === "thinking");
     const talk = rootRef.current?.querySelector<HTMLButtonElement>("[data-talk]");
     if (talk) {

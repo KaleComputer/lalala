@@ -9,6 +9,7 @@ import { Chat } from "./Chat";
 import { hasStoredOutbox, hasStoredRecordings, holdTypedWords } from "./chatOutbox";
 import type { ChatSendStatus } from "./chatSend";
 import { Icon, type IconName } from "./Icon";
+import { bindIosViewport } from "./iosViewport";
 import { Mark } from "./Mark";
 import { openTab, recordCall, setCallView, setCanvasRowHost, type Tab, useFrameBridge, useTab } from "./stores";
 import "../extras/cutFrame.css";
@@ -58,6 +59,7 @@ export function V3App() {
 
   const [sendStatus, setSendStatus] = useState<ChatSendStatus>(IDLE_SEND);
   const sendSubscribedRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const working = useFrameBridge(selectWorking);
   const brainThreadId = useFrameBridge(selectBrainId);
@@ -88,11 +90,13 @@ export function V3App() {
   }, []);
 
   // The boot screen goes as soon as the chat is there, and `data-v3-page` styles html/body without `:has()`.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks html (outside React) and ends index.html's boot screen once the chat mounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks html (outside React), tracks iOS visualViewport, and ends index.html's boot screen once the chat mounts
   useEffect(() => {
     document.documentElement.toggleAttribute("data-v3-page", true);
     endBootScreen();
+    const unbindViewport = rootRef.current ? bindIosViewport(rootRef.current) : undefined;
     return () => {
+      unbindViewport?.();
       document.documentElement.toggleAttribute("data-v3-page", false);
     };
   }, []);
@@ -161,7 +165,7 @@ export function V3App() {
   const heldMessage = callLoaded ? callState.heldMessage : sendStatus.heldMessage;
 
   return (
-    <div className="v3" data-v3="" data-tab={tab}>
+    <div ref={rootRef} className="v3" data-v3="" data-tab={tab}>
       <TopBar
         live={live}
         starting={starting}

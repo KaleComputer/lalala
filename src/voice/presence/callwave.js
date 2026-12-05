@@ -108,7 +108,7 @@ const taper = (u) => Math.min(1, 4 * Math.sin(Math.PI * u));
  * ({ look, holding, reading, open }); `wash` is the room's wash element; `bars()` the tab's level bars
  * element now, if any. The page calls `frame(levels, spectrum)` once per animation frame.
  */
-export function createCallWave(canvas, { reduced = false, wash = null, state = () => ({ look: "idle" }), bars = () => null } = {}) {
+export function createCallWave(canvas, { reduced = false, lightweight = false, wash = null, state = () => ({ look: "idle" }), bars = () => null } = {}) {
   const ctx = canvas.getContext("2d");
   const xs = new Float32Array(N + 1);
   const ys = new Float32Array(N + 1);
@@ -162,7 +162,7 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
   let last = start;
 
   function resize() {
-    dpr = Math.min(2, window.devicePixelRatio || 1);
+    dpr = lightweight ? 1 : Math.min(2, window.devicePixelRatio || 1);
     W = canvas.clientWidth;
     H = canvas.clientHeight;
     const bw = Math.max(1, Math.round(W * dpr));
@@ -200,8 +200,10 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
   function path(width, style, blur) {
     ctx.save();
     ctx.lineJoin = ctx.lineCap = "round";
-    ctx.shadowColor = GLOW;
-    ctx.shadowBlur = blur;
+    if (!lightweight && blur > 0) {
+      ctx.shadowColor = GLOW;
+      ctx.shadowBlur = blur;
+    }
     ctx.strokeStyle = style;
     ctx.lineWidth = width;
     ctx.beginPath();
@@ -288,12 +290,15 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
     span = [a, b];
     if (k === "ascii") {
       // The old ASCII shader (the user, 23 Oct: "the one we had before"), copied into the room's clip.
-      if (asciiGl === undefined) asciiGl = createAsciiLine();
-      const img = asciiGl?.draw({ width: W, height: H, dpr, x0: a, x1: b, y: cy, top: room.top, bottom: room.bottom, time: t, fill, mode: info?.mode ?? "wave", hole: info?.hole ?? null });
-      if (img) {
-        asciiBy = asciiGl.kind;
-        ctx.drawImage(img, 0, 0, W, H);
-        return;
+      // Lightweight mode (minimized strip) skips offscreen WebGL->2D blits to keep chat typing at 60fps.
+      if (!lightweight) {
+        if (asciiGl === undefined) asciiGl = createAsciiLine();
+        const img = asciiGl?.draw({ width: W, height: H, dpr, x0: a, x1: b, y: cy, top: room.top, bottom: room.bottom, time: t, fill, mode: info?.mode ?? "wave", hole: info?.hole ?? null });
+        if (img) {
+          asciiBy = asciiGl.kind;
+          ctx.drawImage(img, 0, 0, W, H);
+          return;
+        }
       }
       // Without WebGL: #168's glyph static.
       asciiBy = "2d";
@@ -325,14 +330,21 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
       ctx.restore();
       for (let i = 0; i < n; i++) {
         const u = i / (n - 1), d = (u - pos) / 0.07, g = Math.exp(-d * d), al = 0.14 + (reduced ? 0.5 : 0.85) * g;
-        ctx.save();
-        ctx.shadowColor = GLOW;
-        ctx.shadowBlur = 10 * al;
-        ctx.fillStyle = `rgba(${AMB},${al.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(a + u * L, cy, 1.4 + 1.2 * g, 0, 7);
-        ctx.fill();
-        ctx.restore();
+        if (lightweight) {
+          ctx.fillStyle = `rgba(${AMB},${al.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(a + u * L, cy, 1.4 + 1.2 * g, 0, 7);
+          ctx.fill();
+        } else {
+          ctx.save();
+          ctx.shadowColor = GLOW;
+          ctx.shadowBlur = 10 * al;
+          ctx.fillStyle = `rgba(${AMB},${al.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(a + u * L, cy, 1.4 + 1.2 * g, 0, 7);
+          ctx.fill();
+          ctx.restore();
+        }
       }
       return;
     }
@@ -365,11 +377,13 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
       return;
     }
     if (k === "glitch") {
-      if (glitchGl === undefined) glitchGl = createGlitchLine();
-      const img = glitchGl?.draw({ width: W, height: H, dpr, y: cy, now: performance.now(), reduced });
-      if (img) {
-        ctx.drawImage(img, 0, 0, W, H);
-        return;
+      if (!lightweight) {
+        if (glitchGl === undefined) glitchGl = createGlitchLine();
+        const img = glitchGl?.draw({ width: W, height: H, dpr, y: cy, now: performance.now(), reduced });
+        if (img) {
+          ctx.drawImage(img, 0, 0, W, H);
+          return;
+        }
       }
       // Without WebGL: the split line.
       const ph = Math.floor(t * 14);
@@ -468,7 +482,7 @@ export function createCallWave(canvas, { reduced = false, wash = null, state = (
 
     paintWash(st, t, dt);
     paintBars();
-    resting = !fading && (kind === "idle" || kind === "none") && !moving && out < 0.002 && inp < 0.002 && Math.abs(washNow - washOf(st)) < 0.002;
+    resting = !fading && (kind === "idle" || kind === "none" || kind === "quiet") && !moving && out < 0.002 && inp < 0.002 && Math.abs(washNow - washOf(st)) < 0.002;
 
     if (W < 2 || H < 2) return;
     if ((kind === "none" || kind === "idle" || kind === "quiet") && !fading) {
