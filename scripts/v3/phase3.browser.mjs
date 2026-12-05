@@ -134,12 +134,13 @@ async function canvas(chrome, size) {
       activeColor: tab && getComputedStyle(tab).color,
       plus: !!row?.querySelector("[data-v3-canvas-more]"),
       brand: !!document.querySelector("[data-v3-top] .v3-brand"),
-      menu: !!document.querySelector("[data-v3-top] [data-v3-menu-button]"),
+      dots: !!document.querySelector("[data-v3-top] [data-v3-menu-button]"),
+      settings: !!document.querySelector("[data-v3-top] [data-v3-settings]"),
       call: !!document.querySelector("[data-v3-top] [data-v3-call]"),
     };
   })()`);
   check(top.row && top.active === "MAIN" && top.activeColor === CYAN && top.plus && !top.brand, `top bar: the row of canvases (${top.active} cyan, +)`);
-  check(top.menu && top.call, "top bar keeps … and CALL on the Canvas tab");
+  check(!top.dots && top.settings && top.call, "top bar keeps Settings and CALL on the Canvas tab (no dots menu)");
   await chrome.until(`!!document.querySelector("[data-v3-canvas-map] canvas")`, "the canvas map");
   const map = await chrome.page(`(() => {
     const m = document.querySelector("[data-v3-canvas-map]").getBoundingClientRect();
@@ -323,23 +324,18 @@ async function agents(chrome, size, server) {
 }
 
 async function settings(chrome, size) {
-  const openFrom = async (how) => {
-    if (how === "menu") {
-      await chrome.click("[data-v3-menu-button]");
-      // The menu's code loads on its first open.
-      await chrome.until(`!!document.querySelector("[data-v3-menu-item='settings']")`, "the … menu");
-      await chrome.click("[data-v3-menu-item='settings']");
-    } else await chrome.click("[data-v3-model]");
-    await chrome.until(`!!document.querySelector("[data-lalala-settings] [data-lalala-settings-panel]")`, `settings from the ${how}`, 30_000);
+  const open = async () => {
+    await chrome.click("[data-v3-settings]");
+    await chrome.until(`!!document.querySelector("[data-lalala-settings] [data-lalala-settings-panel]")`, "settings from top bar", 30_000);
   };
   const close = async () => {
     await chrome.page(`document.querySelector("[aria-label='Close settings']").click()`);
     await chrome.until(`!document.querySelector("[data-lalala-settings-panel]")`, "settings closing");
   };
-  await openFrom("menu");
+  await open();
   const pages = await chrome.page(`[...document.querySelectorAll("[data-lalala-settings-pages] button")].map((b) => b.textContent.trim())`);
   const want = ["Connection", "Startup", "Voice brain", "New threads", "Sound & mic", "Themes", "Canvas", "Labs"];
-  check(want.every((page) => pages.some((p) => p.startsWith(page))), `settings from … : ${want.filter((page) => pages.some((p) => p.startsWith(page))).join(", ")}`);
+  check(want.every((page) => pages.some((p) => p.startsWith(page))), `settings from top bar: ${want.filter((page) => pages.some((p) => p.startsWith(page))).join(", ")}`);
   const inside = await chrome.page(`(() => { const r = document.querySelector("[data-lalala-settings-panel]").getBoundingClientRect(); return r.left >= -1 && r.right <= innerWidth + 1; })()`);
   check(inside, "settings fit the screen");
   if (size.deep) {
@@ -376,11 +372,6 @@ async function settings(chrome, size) {
     check(await chrome.page(`[...document.querySelectorAll("[data-lalala-settings-row]")].some((row) => /Follow canvas/.test(row.textContent))`), "Follow canvas in Settings › Canvas");
   }
   await close();
-  if (!size.mobile) {
-    await openFrom("model chip");
-    check(true, "settings from the desktop's model chip");
-    await close();
-  }
 }
 
 async function run(server, size) {
