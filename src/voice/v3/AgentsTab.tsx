@@ -5,6 +5,7 @@ import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useMemo
 
 import type { BridgeState } from "../../t3/bridge";
 import { StreamerText } from "../streamerMode";
+import { AgentThread } from "./AgentThread";
 import {
   type Factory,
   factoryBrief,
@@ -18,11 +19,12 @@ import { type Fleet, type FleetRun, deskTree, groupFleets, phoneTree, runTime, t
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
 import { SecretAskCard } from "./SecretAskCard";
-import { openTab, useFrameBridge, useShownAgent } from "./stores";
+import { closeAgent, openTab, showAgent, useFrameBridge, useShownAgent } from "./stores";
 import "./agents.css";
 
 const selectAgents = (state: BridgeState) => state.agents;
 const selectAsks = (state: BridgeState) => state.asks;
+const selectBrainId = (state: BridgeState) => state.shell?.id ?? null;
 
 const DESK = "(min-width: 900px)";
 const subscribeDesk = (listener: () => void) => {
@@ -70,27 +72,44 @@ function useWidth<T extends HTMLElement>(): [(node: T | null) => void, number] {
 export default function AgentsTab({ onSend }: { readonly onSend: (text: string) => boolean }) {
   const agents = useFrameBridge(selectAgents);
   const asks = useFrameBridge(selectAsks);
+  const brainId = useFrameBridge(selectBrainId);
   const fleets = useMemo(() => groupFleets(agents, asks), [agents, asks]);
   const tally = tallyFleets(fleets);
   const desk = useSyncExternalStore(subscribeDesk, isDesk, () => false);
   const now = useNow(tally.working + tally.needsYou > 0);
   const shown = useShownAgent();
   const [open, setOpen] = useState<string | null>(null);
+  const lastShown = useRef<string | null>(null);
 
-  // An agent opened from the chat: in view, its fleet open.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the agent the chat pointed at into view once it is drawn (DOM)
+  // Back from an agent's thread: the list where it was, that agent in view.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the agent just left back into view once the list is drawn (DOM)
   useEffect(() => {
-    if (shown === null) return;
-    document.querySelector(`[data-v3-run="${CSS.escape(shown)}"]`)?.scrollIntoView({ block: "center" });
-  }, [shown, desk]);
-
-  const pick = (run: FleetRun) => {
-    if (run.ask !== null || run.link === null) {
-      setOpen((current) => (current === run.id ? null : run.id));
+    if (shown !== null) {
+      lastShown.current = shown;
       return;
     }
-    window.open(run.link, "_blank", "noopener");
+    const was = lastShown.current;
+    if (was !== null) document.querySelector(`[data-v3-run="${CSS.escape(was)}"]`)?.scrollIntoView({ block: "center" });
+  }, [shown, desk]);
+
+  // A tap on an agent opens its thread; one waiting on a secret opens the secret right here first.
+  const pick = (run: FleetRun) => {
+    if (run.ask !== null && open !== run.id) {
+      setOpen(run.id);
+      return;
+    }
+    setOpen(null);
+    showAgent(run.id);
   };
+
+  if (shown !== null) {
+    const run = fleets.flatMap((fleet) => fleet.runs).find((candidate) => candidate.id === shown) ?? null;
+    return (
+      <section className="v3-agents v3-agents-thread" data-v3-agents="" data-desk={desk ? "" : undefined}>
+        <AgentThread id={shown} run={run} now={now} isBrain={shown === brainId} onBack={closeAgent} />
+      </section>
+    );
+  }
 
   return (
     <section className="v3-agents" data-v3-agents="" data-desk={desk ? "" : undefined}>
@@ -274,7 +293,7 @@ function Run({
         data-shown={shown ? "" : undefined}
         data-open={open ? "" : undefined}
         style={style}
-        title={run.link !== null && run.ask === null ? "Open its thread in T3 Code" : undefined}
+        title="Open its thread"
         onClick={() => onPick(run)}
       >
         <i className="v3-st" data-st={run.state} />
@@ -288,11 +307,6 @@ function Run({
         <div className="v3-run-ask" data-v3-run-ask="">
           <SecretAskCard ask={run.ask} />
         </div>
-      ) : null}
-      {open && run.ask === null ? (
-        <p className="v3-run-more" data-v3-run-more="">
-          {run.state === "wait" ? "Waits for another agent to finish." : "No T3 Code link for this agent yet."}
-        </p>
       ) : null}
     </>
   );

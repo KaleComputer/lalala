@@ -290,8 +290,8 @@ export class T3Socket {
     return this.#call(tag, payload, onChunk);
   }
 
-  /** A subscription's first snapshot; the subscription stops there. */
-  snapshot(tag, payload) {
+  /** A subscription's first snapshot; the subscription stops there. `pick`: where the chunk holds it. */
+  snapshot(tag, payload, pick = (chunk) => chunk.snapshot) {
     const id = String(this.#nextId++);
     return new Promise((resolve, reject) => {
       this.#pending.set(id, {
@@ -301,7 +301,7 @@ export class T3Socket {
           if (chunk.kind !== "snapshot") return;
           this.#pending.delete(id);
           this.#send({ _tag: "Interrupt", requestId: id, interruptors: [] });
-          resolve(chunk.snapshot);
+          resolve(pick(chunk));
         },
       });
       this.#send({ _tag: "Request", id, tag, payload, headers: [] });

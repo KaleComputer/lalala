@@ -84,6 +84,8 @@ const briefIdOf = (item) =>
     : null;
 // A message's words may ride only on its message (`textOmitted`): this many recent texts are kept.
 const MAX_MESSAGE_TEXTS = 600;
+/** The Agents tab's detail view: an agent thread's last messages. */
+const AGENT_THREAD_ROWS = 80;
 const ATTACHMENT_ID = /^[a-z0-9_-]{1,128}$/i;
 /** The page's own route for one of the brain thread's attachments (v3's chat pictures and files). */
 const attachmentUrl = (id) => `${PREFIX}/attachment/${encodeURIComponent(id)}`;
@@ -840,6 +842,67 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
     });
   }
 
+  // An agent's own thread for the Agents tab's detail view: its messages, newest last. Only threads
+  // the Agents tab lists (top-level threads); a message goes to any of them but the brain's (the chat).
+  function agentThreadId(id, { send = false } = {}) {
+    if (typeof id !== "string" || !state.agents.has(id) || (send && id === state.threadId)) {
+      throw Object.assign(new Error("Not an agent thread"), { status: 404 });
+    }
+    return id;
+  }
+
+  async function readAgentThread(id) {
+    const threadId = agentThreadId(id);
+    const via = await connectedSocket();
+    const projection = await via.snapshot(
+      "orchestration.subscribeThread",
+      { threadId, acceptBoundedSnapshot: true },
+      (chunk) => chunk.projection,
+    );
+    const texts = new Map(
+      (projection?.messages ?? [])
+        .filter((message) => typeof message?.text === "string")
+        .map((message) => [message.id, message.text]),
+    );
+    const rows = (projection?.visibleTurnItems ?? [])
+      .filter(
+        (row) =>
+          row.visibility !== "synthetic" &&
+          (row.item.type === "user_message" ||
+            (row.item.type === "assistant_message" && row.item.parentItemId == null)),
+      )
+      .map((row) => slim(row.visibility, row.item, texts).item)
+      .filter((item) => item.text.trim() !== "")
+      .slice(-AGENT_THREAD_ROWS)
+      .map((item) => ({
+        id: item.id,
+        role: item.type === "user_message" ? "user" : "assistant",
+        text: item.text,
+        at: item.startedAt ?? item.updatedAt,
+        streaming: item.streaming,
+      }));
+    return { id: threadId, title: projection?.thread?.title ?? state.titles.get(threadId) ?? null, rows };
+  }
+
+  async function sendToAgent({ threadId: id, text }) {
+    const threadId = agentThreadId(id, { send: true });
+    if (typeof text !== "string" || text.trim() === "") throw new Error("Nothing to send");
+    const via = await connectedSocket();
+    await via.request("orchestration.dispatchCommand", {
+      type: "message.dispatch",
+      commandId: uuid(),
+      createdBy: "user",
+      creationSource: "web",
+      threadId,
+      messageId: uuid(),
+      text: text.trim(),
+      attachments: [],
+      deliveryIntent: "auto",
+      dispatchMode: { type: "start_immediately" },
+    });
+    return { ok: true };
+  }
+
   async function readBrain() {
     if (!socket) throw new Error(state.error ?? "Not connected to T3 Code");
     const config = await readServer(socket);
@@ -1287,6 +1350,20 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
         }
         if (path === `${PREFIX}/connection/disconnect` && req.method === "POST") {
           json(res, 200, disconnect());
+          return;
+        }
+        if (path === `${PREFIX}/thread` && req.method === "GET") {
+          const id = new URLSearchParams((req.url ?? "").split("?")[1] ?? "").get("id");
+          readAgentThread(id)
+            .then((thread) => json(res, 200, thread))
+            .catch((error) => json(res, error.status ?? 502, { error: error.message }));
+          return;
+        }
+        if (path === `${PREFIX}/thread/send` && req.method === "POST") {
+          readBody(req)
+            .then((raw) => sendToAgent(JSON.parse(raw || "{}")))
+            .then((result) => json(res, 200, result))
+            .catch((error) => json(res, error.status ?? 502, { error: error.message }));
           return;
         }
         if (path === `${PREFIX}/agents` && req.method === "GET") {

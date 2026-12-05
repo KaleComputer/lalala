@@ -125,10 +125,13 @@ export const takePendingFocus = () => {
 // ── an agent to show on the Agents tab ──
 const agentShown = store<string | null>(null);
 export const useShownAgent = () => useSyncExternalStore(agentShown.subscribe, agentShown.get, agentShown.get);
+/** Opens the agent's thread on the Agents tab. */
 export function showAgent(id: string) {
   agentShown.set(id);
   openTab("agents");
 }
+/** Back from an agent's thread to the Agents list. */
+export const closeAgent = () => agentShown.set(null);
 
 // ── the call: full screen, or the strip above the tabs while the user looks at something else ──
 export type CallView = "full" | "strip";

@@ -247,7 +247,19 @@ async function agents(chrome, size, server) {
   await chrome.click("[data-v3-run][data-st='ask']");
   await chrome.until(`!!document.querySelector("[data-v3-run-ask] [data-v3-ask] input[type=password]")`, "the secret ask on the Agents tab");
   check(true, "tapping the needs-you agent answers its secret right there");
+  // A tap on an agent opens its thread (here a second tap on the asking one), back returns to the list.
   await chrome.click("[data-v3-run][data-st='ask']");
+  await chrome.until(`!!document.querySelector("[data-v3-thread] [data-v3-thread-back]")`, "the agent's thread");
+  const thread = await chrome.page(`({
+    status: document.querySelector("[data-v3-thread-status]")?.textContent ?? "",
+    list: !!document.querySelector("[data-v3-thread-list]"),
+    send: !!document.querySelector("[data-v3-thread-input]"),
+    runs: document.querySelectorAll("[data-v3-run]").length,
+  })`);
+  check(/needs you/.test(thread.status) && thread.list && thread.send && thread.runs === 0, `tapping an agent opens its thread with its status and a message line (${thread.status})`);
+  await chrome.click("[data-v3-thread-back]");
+  await chrome.until(`!document.querySelector("[data-v3-thread]") && document.querySelectorAll("[data-v3-run]").length > 0`, "the Agents list again");
+  check(true, "back from an agent's thread returns to the list");
 
   const overflow = await overflowOf(chrome);
   check(overflow.page <= 0 && overflow.wide.length === 0, `Agents tab: no sideways overflow (${JSON.stringify(overflow)})`);
