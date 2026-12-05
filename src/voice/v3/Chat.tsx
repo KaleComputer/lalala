@@ -23,7 +23,7 @@ import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
-import { showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
+import { openTab, showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
 import {
   buildOffsets,
   computeRange,
@@ -114,6 +114,8 @@ export function Chat({
   const calls = useCalls();
   const since = useSince();
   const heldLong = held.length > 0 && heldMessage !== null;
+  const runningAgents = useMemo(() => agents.filter((agent) => agent.status === "running"), [agents]);
+  const liveAgent = runningAgents[0] ?? null;
   const entries = useMemo(
     () =>
       chatEntries({
@@ -176,7 +178,7 @@ export function Chat({
     }
     if (streamingTailOnly) return;
     const vp = viewportRef.current;
-    const gap = vp.width >= 900 ? 22 : 18;
+    const gap = vp.width >= 900 ? 26 : 22;
     offsetsRef.current = buildOffsets(entries, heightsRef.current, vp.width, gap, offsetsRef.current);
     offsetsVersionRef.current += 1;
   }, [entries, streamingTailOnly]);
@@ -246,7 +248,7 @@ export function Chat({
 
     if (firstChanged < n) {
       const vp = viewportRef.current;
-      const gap = vp.width >= 900 ? 22 : 18;
+      const gap = vp.width >= 900 ? 26 : 22;
       patchOffsetsFrom(offsets, entries, heights, vp.width, gap, firstChanged);
       const total = offsets[n]!;
       const nextTop = Math.round(offsets[sliceRange.start]!);
@@ -401,17 +403,20 @@ export function Chat({
           ) : null}
         </div>
       </div>
-      <div className="v3-col v3-bottom">
-        {heldLong ? (
-          <div className="v3-held" role="status" data-v3-held="" data-cut="">
-            <Icon name="triangle-alert" />
-            <span>{heldMessage}</span>
-            <button type="button" onClick={onRetryHeld}>
-              Retry
-            </button>
-          </div>
-        ) : null}
-        <Composer onSend={onSendWords} canUpload addRef={bindAddRef} />
+      <div className="v3-foot">
+        {liveAgent !== null ? <LiveBar agent={liveAgent} extra={runningAgents.length - 1} /> : null}
+        <div className="v3-col v3-bottom">
+          {heldLong ? (
+            <div className="v3-held" role="status" data-v3-held="" data-cut="">
+              <Icon name="triangle-alert" />
+              <span>{heldMessage}</span>
+              <button type="button" onClick={onRetryHeld}>
+                Retry
+              </button>
+            </div>
+          ) : null}
+          <Composer onSend={onSendWords} canUpload addRef={bindAddRef} />
+        </div>
       </div>
       {lightbox !== null ? (
         <Suspense fallback={null}>
@@ -425,8 +430,25 @@ export function Chat({
 function Empty({ connected }: { readonly connected: boolean }) {
   return (
     <div className="v3-empty" data-v3-empty="">
-      <b>LALALA</b>
       <p>{connected ? "One chat. Ask for anything." : "Not connected to T3 Code yet. Settings, Connection."}</p>
+    </div>
+  );
+}
+
+function LiveBar({ agent, extra }: { readonly agent: AgentRun; readonly extra: number }) {
+  const now = useSecondTick(true);
+  const elapsed = formatElapsed(agent.startedAt, now);
+  const label = agent.step ? `${agent.title} · ${agent.step}` : agent.title;
+  return (
+    <div className="v3-live-wrap">
+      <button type="button" className="v3-col v3-live-line" data-v3-live="" onClick={() => showAgent(agent.id)}>
+        <i className="v3-sq" aria-hidden="true" />
+        <span className="v3-live-title">
+          <StreamerText text={extra > 0 ? `${label} (+${extra})` : label} />
+        </span>
+        <time>{elapsed}</time>
+        <Icon name="chevron-right" />
+      </button>
     </div>
   );
 }
@@ -445,25 +467,26 @@ const Entry = memo(function Entry({
       return <AssistantMessage entry={entry} />;
     case "agent":
       return <AgentLine agent={entry.agent} />;
-    case "result": {
-      const bar = (
-        <div className="v3-ref v3-ref-result" data-cut="" data-v3-ref="result" data-outcome={entry.outcome ?? undefined}>
-          <i className="v3-dot" />
-          <b>{entry.label}</b>
-          <span>
-            <StreamerText text={entry.text} />
-          </span>
-          <time>{clock(entry.at)}</time>
-        </div>
-      );
-      if (!entry.audio || entry.audio.length === 0) return bar;
+    case "result":
       return (
-        <div className="v3-result-wrap">
-          {bar}
-          <AudioList entryId={entry.id} clips={entry.audio} />
+        <div className="v3-m v3-res">
+          <button
+            type="button"
+            className="v3-ref v3-ref-result"
+            data-v3-ref="result"
+            data-outcome={entry.outcome ?? undefined}
+            onClick={() => (entry.threadId ? showAgent(entry.threadId) : openTab("agents"))}
+          >
+            <i className="v3-sq" aria-hidden="true" />
+            <span>
+              <StreamerText text={entry.text} />
+            </span>
+            <Icon name="chevron-right" />
+          </button>
+          {entry.audio && entry.audio.length > 0 ? <AudioList entryId={entry.id} clips={entry.audio} /> : null}
+          <span className="v3-meta">{clock(entry.at)}</span>
         </div>
       );
-    }
     case "call":
       return (
         <div className="v3-divider v3-callrec" data-v3-divider="call">
@@ -590,9 +613,6 @@ function UserMessage({
 function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind: "assistant" }> }) {
   return (
     <div className="v3-m v3-ai" data-v3-message="assistant" data-streaming={entry.streaming ? "" : undefined}>
-      <div className="v3-who">
-        LALALA <span className="v3-meta">{clock(entry.at)}</span>
-      </div>
       {entry.text !== "" ? (
         <p>
           <StreamerText text={entry.text} />
@@ -605,43 +625,37 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
           key={card.id}
           type="button"
           className="v3-ref v3-ref-card"
-          data-cut=""
           data-v3-ref="card"
           onClick={() => showCard(card.id)}
         >
-          <i className="v3-dot" />
-          <b>Card</b>
+          <i className="v3-sq" aria-hidden="true" />
           <span>{card.title}</span>
-          <i className="v3-go">
-            Open<em> on canvas</em>
-          </i>
-          <Icon name="arrow-up-right" />
+          <Icon name="chevron-right" />
         </button>
       ))}
+      <span className="v3-meta">{clock(entry.at)}</span>
     </div>
   );
 }
 
 function AgentLine({ agent }: { readonly agent: AgentRun }) {
-  const running = agent.status === "running" || agent.status === "waiting";
-  const now = useSecondTick(running);
-  const time = running ? formatElapsed(agent.startedAt, now) : agent.status === "completed" ? "done" : agent.status;
+  const at = Date.parse(agent.completedAt ?? agent.updatedAt ?? agent.startedAt);
   return (
-    <button
-      type="button"
-      className="v3-ref v3-ref-agent"
-      data-cut=""
-      data-v3-ref="agent"
-      data-status={agent.status}
-      onClick={() => showAgent(agent.id)}
-    >
-      <i className="v3-dot" />
-      <b>Agent</b>
-      <span>
-        <StreamerText text={agent.step ? `${agent.title} · ${agent.step}` : agent.title} />
-      </span>
-      <time>{time}</time>
-      <Icon name="chevron-right" />
-    </button>
+    <div className="v3-m v3-res">
+      <button
+        type="button"
+        className="v3-ref v3-ref-agent"
+        data-v3-ref="agent"
+        data-status={agent.status}
+        onClick={() => showAgent(agent.id)}
+      >
+        <i className="v3-sq" aria-hidden="true" />
+        <span>
+          <StreamerText text={agent.step ? `${agent.title} · ${agent.step}` : agent.title} />
+        </span>
+        <Icon name="chevron-right" />
+      </button>
+      <span className="v3-meta">{Number.isFinite(at) ? clock(at) : ""}</span>
+    </div>
   );
 }

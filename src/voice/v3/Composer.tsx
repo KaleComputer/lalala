@@ -51,16 +51,16 @@ export const Composer = memo(function Composer(props: {
 
   // CSS `field-sizing: content` resizes natively without JS reflows where supported.
   const sizesItself = useRef(typeof CSS !== "undefined" && CSS.supports("field-sizing", "content"));
-  // Single-line scrollHeight ceiling (measured once on mount; fallback 56px matches 44px field + 22.4px line).
-  const singleLineMaxRef = useRef(56);
+  // Single-line scrollHeight ceiling (measured once on mount; fallback 46px matches 36px field + 22px line).
+  const singleLineMaxRef = useRef(46);
 
   useLayoutEffect(() => {
     const field = fieldRef.current;
     if (!field) return;
     const style = getComputedStyle(field);
-    const lh = Number.parseFloat(style.lineHeight) || 22.4;
-    const padY = (Number.parseFloat(style.paddingTop) || 11) + (Number.parseFloat(style.paddingBottom) || 11);
-    singleLineMaxRef.current = Math.max(48, Math.round(lh * 1.45 + padY));
+    const lh = Number.parseFloat(style.lineHeight) || 22;
+    const padY = (Number.parseFloat(style.paddingTop) || 7) + (Number.parseFloat(style.paddingBottom) || 7);
+    singleLineMaxRef.current = Math.max(40, Math.round(lh * 1.45 + padY));
   }, []);
 
   // Keep `data-grown` in sync when attachments are added or removed.
@@ -221,97 +221,105 @@ export const Composer = memo(function Composer(props: {
       ref={formRef}
       className="v3-composer"
       data-v3-composer=""
-      data-cut=""
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      {picked.length > 0 ? (
-        <div className="v3-atts" data-v3-attachments="">
-          {picked.map((item) =>
-            item.kind === "image" ? (
-              <div key={item.id} className="v3-att" data-v3-attachment="image">
-                <img src={item.url} alt="" width={52} height={52} />
-                <button
-                  type="button"
-                  className="v3-att-x"
-                  aria-label="Remove picture"
-                  onClick={() => {
-                    free(item);
-                    setPicked((current) => current.filter((other) => other.id !== item.id));
-                  }}
-                >
-                  <Icon name="x" />
-                </button>
-              </div>
-            ) : (
-              <div
-                key={item.id}
-                className="v3-att v3-att-file"
-                data-v3-attachment="file"
-                data-failed={item.error === null ? undefined : ""}
-                title={item.name}
-              >
-                <Icon name="file-text" size={18} />
-                <span>{item.name}</span>
-                {item.ref === null && item.error === null ? (
-                  <i className="v3-att-progress" style={{ transform: `scaleX(${item.progress})` }} />
-                ) : null}
-                <button
-                  type="button"
-                  className="v3-att-x"
-                  aria-label="Remove file"
-                  onClick={() => {
-                    free(item);
-                    setPicked((current) => current.filter((other) => other.id !== item.id));
-                  }}
-                >
-                  <Icon name="x" />
-                </button>
-              </div>
-            ),
-          )}
-        </div>
-      ) : null}
-      <textarea
-        ref={fieldRef}
-        className="v3-field"
-        rows={1}
-        placeholder="Message lalala"
-        aria-label="Message lalala"
-        enterKeyHint="send"
-        onInput={(event) => syncField(event.currentTarget)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || coarse()) return;
-          event.preventDefault();
-          submit();
-        }}
-        onPaste={(event) => {
-          const pasted = [...event.clipboardData.files];
-          if (pasted.length === 0) return;
-          event.preventDefault();
-          void add(pasted);
-        }}
-      />
       <button
         type="button"
         className="v3-plus"
+        data-cut=""
+        data-v3-plus=""
         aria-label="Attach pictures or files"
         onClick={() => fileRef.current?.click()}
       >
         <Icon name="plus" />
       </button>
-      <button
-        type="submit"
-        className="v3-send"
-        data-cut=""
-        data-ready={ready ? "" : undefined}
-        aria-label="Send"
-        disabled={!ready}
-      >
-        <Icon name="arrow-up" />
-      </button>
+      <div className="v3-composer-box" data-cut="" data-v3-composer-box="">
+        {picked.length > 0 ? (
+          <div className="v3-atts" data-v3-attachments="">
+            {picked.map((item) =>
+              item.kind === "image" ? (
+                <div key={item.id} className="v3-att" data-v3-attachment="image">
+                  <img src={item.url} alt="" width={52} height={52} />
+                  <button
+                    type="button"
+                    className="v3-att-x"
+                    aria-label="Remove picture"
+                    onClick={() => {
+                      free(item);
+                      setPicked((current) => current.filter((other) => other.id !== item.id));
+                    }}
+                  >
+                    <Icon name="x" />
+                  </button>
+                </div>
+              ) : (
+                <div
+                  key={item.id}
+                  className="v3-att v3-att-file"
+                  data-v3-attachment="file"
+                  data-failed={item.error === null ? undefined : ""}
+                  title={item.name}
+                >
+                  <Icon name="file-text" size={18} />
+                  <span>{item.name}</span>
+                  {item.ref === null && item.error === null ? (
+                    <i className="v3-att-progress" style={{ transform: `scaleX(${item.progress})` }} />
+                  ) : null}
+                  <button
+                    type="button"
+                    className="v3-att-x"
+                    aria-label="Remove file"
+                    onClick={() => {
+                      free(item);
+                      setPicked((current) => current.filter((other) => other.id !== item.id));
+                    }}
+                  >
+                    <Icon name="x" />
+                  </button>
+                </div>
+              ),
+            )}
+          </div>
+        ) : null}
+        <textarea
+          ref={fieldRef}
+          className="v3-field"
+          rows={1}
+          placeholder="Message lalala"
+          aria-label="Message lalala"
+          enterKeyHint="send"
+          onInput={(event) => syncField(event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || coarse()) return;
+            event.preventDefault();
+            submit();
+          }}
+          onPaste={(event) => {
+            const pasted = [...event.clipboardData.files];
+            if (pasted.length === 0) return;
+            event.preventDefault();
+            void add(pasted);
+          }}
+        />
+        <button
+          type="submit"
+          className="v3-send"
+          data-cut=""
+          data-ready={ready ? "" : undefined}
+          aria-label="Send"
+          disabled={!ready}
+        >
+          <Icon name="arrow-up" />
+        </button>
+        {problem !== null ? (
+          <p className="v3-problem" role="status">
+            {problem}
+          </p>
+        ) : null}
+      </div>
       <input
         ref={fileRef}
         type="file"
@@ -324,11 +332,6 @@ export const Composer = memo(function Composer(props: {
           void add(chosen);
         }}
       />
-      {problem !== null ? (
-        <p className="v3-problem" role="status">
-          {problem}
-        </p>
-      ) : null}
     </form>
   );
 });

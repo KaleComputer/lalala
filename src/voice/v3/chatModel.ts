@@ -41,6 +41,7 @@ export type ChatEntry =
       readonly text: string;
       readonly outcome: string | null;
       readonly audio?: ReadonlyArray<AudioClip>;
+      readonly threadId?: string | null;
     }
   | {
       readonly kind: "call";
@@ -66,7 +67,12 @@ export type PendingWords = {
   readonly recording: unknown;
 };
 
-type Trigger = { readonly kind?: string; readonly outcome?: string | null; readonly lead?: string };
+type Trigger = {
+  readonly kind?: string;
+  readonly outcome?: string | null;
+  readonly lead?: string;
+  readonly threadId?: string | null;
+};
 
 const epoch = (iso: string | null | undefined) => {
   const value = iso ? Date.parse(iso) : Number.NaN;
@@ -251,6 +257,7 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
         text: lead,
         outcome: trigger.outcome ?? null,
         ...(audio.length > 0 ? { audio } : {}),
+        ...(trigger.threadId ? { threadId: trigger.threadId } : {}),
       };
     } else {
       const text = item.text.trim();
@@ -269,6 +276,7 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
         label: "Agent",
         text: trigger.lead ?? "",
         outcome: trigger.outcome ?? null,
+        ...(trigger.threadId ? { threadId: trigger.threadId } : {}),
       };
     }
   } else if (item.type === "assistant_message") {
@@ -427,8 +435,11 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
     if (userAts !== null && entry.kind === "user") userAts.push(entry.at);
   }
 
+  // Running agents live in the pinned live line above the composer rather than duplicating in the stream.
   for (let i = 0; i < input.agents.length; i += 1) {
-    const entry = getAgentEntry(input.agents[i]!);
+    const agent = input.agents[i]!;
+    if (agent.status === "running") continue;
+    const entry = getAgentEntry(agent);
     if (entry.at < prevAt) sorted = false;
     prevAt = entry.at;
     entries.push(entry);
