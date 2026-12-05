@@ -1,11 +1,10 @@
 /**
- * v3's one chat, as a list: the brain thread's rows (the bridge's), the user's words still in the
- * outbox, the agents the brain started, finished calls, compactions and the "new since you left"
- * line, in time order. Pure (no React, no DOM) with structural-sharing caches so streaming frames
+ * v3's one chat, as a list: the user's words and the brain's replies (the bridge's rows), the user's
+ * words still in the outbox, finished calls, compactions and the "new since you left" line, in time
+ * order. Agents and outside wakes are not in it: they live in the Agents tab. Pure (no React, no DOM) with structural-sharing caches so streaming frames
  * only allocate for the single changed row and React.memo skips every unchanged message.
  */
 import type { ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
-import type { AgentRun } from "../agents/model";
 import { type AudioClip, EMPTY_AUDIO, replyAudio } from "../audioTags";
 import { chatReplyText } from "../chatText";
 
@@ -32,17 +31,6 @@ export type ChatEntry =
       readonly cards: ReadonlyArray<CardRef>;
       readonly audio: ReadonlyArray<AudioClip>;
     }
-  | { readonly kind: "agent"; readonly id: string; readonly at: number; readonly agent: AgentRun }
-  | {
-      readonly kind: "result";
-      readonly id: string;
-      readonly at: number;
-      readonly label: string;
-      readonly text: string;
-      readonly outcome: string | null;
-      readonly audio?: ReadonlyArray<AudioClip>;
-      readonly threadId?: string | null;
-    }
   | {
       readonly kind: "call";
       readonly id: string;
@@ -67,12 +55,7 @@ export type PendingWords = {
   readonly recording: unknown;
 };
 
-type Trigger = {
-  readonly kind?: string;
-  readonly outcome?: string | null;
-  readonly lead?: string;
-  readonly threadId?: string | null;
-};
+type Trigger = { readonly kind?: string };
 
 const epoch = (iso: string | null | undefined) => {
   const value = iso ? Date.parse(iso) : Number.NaN;
@@ -158,12 +141,6 @@ export function replyCards(text: string): ReadonlyArray<CardRef> {
   return seen.size === 0 ? EMPTY_CARDS : [...seen.values()];
 }
 
-const TRIGGER_LABEL: Record<string, string> = {
-  delegated: "Agent",
-  message: "Message",
-  scheduled: "Scheduled",
-};
-
 // Fast 24-hour HH:MM formatter cached by minute bucket (avoids Intl/toLocaleTimeString per row).
 const clockCache = new Map<number, string>();
 export function formatClock(at: number): string {
@@ -220,7 +197,6 @@ type ParsedRow = {
 };
 
 const rowCache = new WeakMap<OrchestrationV2ProjectedTurnItem, ParsedRow>();
-const agentCache = new WeakMap<AgentRun, Extract<ChatEntry, { kind: "agent" }>>();
 const callCache = new WeakMap<CallRecord, { readonly turns: number; readonly entry: Extract<ChatEntry, { kind: "call" }> }>();
 const heldCache = new WeakMap<
   PendingWords,
@@ -246,38 +222,14 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
 
   if (item.type === "user_message") {
     messageId = item.messageId ?? null;
-    if (trigger !== null && trigger.kind !== "session") {
-      const audio = replyAudio(item.text);
-      const lead = chatReplyText(trigger.lead ?? "", false);
-      entry = {
-        kind: "result",
-        id: item.id,
-        at,
-        label: TRIGGER_LABEL[trigger.kind ?? ""] ?? "Result",
-        text: lead,
-        outcome: trigger.outcome ?? null,
-        ...(audio.length > 0 ? { audio } : {}),
-        ...(trigger.threadId ? { threadId: trigger.threadId } : {}),
-      };
-    } else {
+    // An outside wake (an agent's result, a message, a schedule) is the Agents tab's, not the chat's.
+    if (trigger === null || trigger.kind === "session") {
       const text = item.text.trim();
       const attachments = item.attachments ?? EMPTY_ATTACHMENTS;
       // `/compact` is the compaction's own message: its row shows instead.
       if (!/^\/compact\b/.test(text) && (text !== "" || attachments.length > 0)) {
         entry = { kind: "user", id: item.id, at, text, attachments, pending: null };
       }
-    }
-  } else if (item.type === "notification") {
-    if (trigger !== null && trigger.kind === "delegated") {
-      entry = {
-        kind: "result",
-        id: item.id,
-        at,
-        label: "Agent",
-        text: trigger.lead ?? "",
-        outcome: trigger.outcome ?? null,
-        ...(trigger.threadId ? { threadId: trigger.threadId } : {}),
-      };
     }
   } else if (item.type === "assistant_message") {
     if (item.parentItemId === null) {
@@ -298,15 +250,6 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
   const res: ParsedRow = { at, messageId, entry };
   rowCache.set(row, res);
   return res;
-}
-
-function getAgentEntry(agent: AgentRun): Extract<ChatEntry, { kind: "agent" }> {
-  let cached = agentCache.get(agent);
-  if (cached === undefined) {
-    cached = { kind: "agent", id: `agent:${agent.id}`, at: epoch(agent.startedAt), agent };
-    agentCache.set(agent, cached);
-  }
-  return cached;
 }
 
 function getCallEntry(call: CallRecord, turns: number): Extract<ChatEntry, { kind: "call" }> {
@@ -354,7 +297,6 @@ export type ChatInput = {
   readonly held: ReadonlyArray<PendingWords>;
   /** Held words that waited past a normal send (the outbox shows them as held, not sending). */
   readonly heldLong: boolean;
-  readonly agents: ReadonlyArray<AgentRun>;
   readonly calls: ReadonlyArray<CallRecord>;
   readonly compacting: boolean;
   /** When the user last had the chat open (ms), for the "new since you left" line; null: no line. */
@@ -379,7 +321,6 @@ function tryTailStreamingFastPath(input: ChatInput): ChatEntry[] | null {
     prevOut.length === 0 ||
     input.held !== prev.held ||
     input.heldLong !== prev.heldLong ||
-    input.agents !== prev.agents ||
     input.calls !== prev.calls ||
     input.compacting !== prev.compacting ||
     input.lastSeenAt !== prev.lastSeenAt
@@ -435,16 +376,6 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
     if (userAts !== null && entry.kind === "user") userAts.push(entry.at);
   }
 
-  // Running agents live in the pinned live line above the composer rather than duplicating in the stream.
-  for (let i = 0; i < input.agents.length; i += 1) {
-    const agent = input.agents[i]!;
-    if (agent.status === "running") continue;
-    const entry = getAgentEntry(agent);
-    if (entry.at < prevAt) sorted = false;
-    prevAt = entry.at;
-    entries.push(entry);
-  }
-
   if (hasCalls && userAts !== null) {
     for (let i = 0; i < input.calls.length; i += 1) {
       const call = input.calls[i]!;
@@ -493,7 +424,7 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
         userSince = true;
         break;
       }
-      if (entry.kind === "assistant" || entry.kind === "result" || entry.kind === "agent") {
+      if (entry.kind === "assistant") {
         index = i;
         break;
       }

@@ -1,7 +1,7 @@
 // lalala v3, phase 3: the bottom tabs, the Canvas tab, the Agents tab and every feature reachable, on
 // a phone (393 × 852 and 360 × 800) and a desktop (1440 × 900).
 // - Three equal tabs (CHAT, CANVAS, AGENTS) under a red tick rail, the open one cyan with a 2 px cyan
-//   bar on top, a live agent badge.
+//   bar on top, a badge with the agents waiting on you.
 // - Chat loads no canvas code. A green card line opens the Canvas tab (loaded then) and shows the card;
 //   the top bar has the row of canvases (new, rename, switch, delete work), the cards are today's,
 //   the map is in the corner; leaving the tab removes the stage and its cards and keeps the open
@@ -67,7 +67,7 @@ async function openChat(chrome, server) {
   await chrome.page(seedSource({ turns: 20 }));
   await chrome.page(fleetSource());
   await chrome.until(`document.querySelectorAll("[data-v3-message]").length > 3`, "the seeded messages");
-  await chrome.until(`document.querySelector("[data-v3-badge]")?.textContent === "3"`, "the fleet fixture");
+  await chrome.until(`document.querySelector("[data-v3-badge]")?.textContent === "2"`, "the fleet fixture");
 }
 
 const overflowOf = (chrome) =>
@@ -102,7 +102,7 @@ async function nav(chrome, size) {
   check(Math.max(...tabs.widths) - Math.min(...tabs.widths) <= 1, `tabs equal (${tabs.widths.join(" / ")} px)`);
   check(/repeating-linear-gradient/.test(tabs.rail), "a red tick rail over the tabs");
   check(tabs.on === "chat" && tabs.onColor === CYAN && tabs.bar?.bg === CYAN && tabs.bar?.h === "2px", `open tab cyan with a 2 px cyan bar (${JSON.stringify(tabs.bar)})`);
-  check(tabs.badge === "3", `live agent badge on AGENTS (${tabs.badge})`);
+  check(tabs.badge === "2", `AGENTS badge counts only the agents waiting on you (${tabs.badge})`);
   check(size.mobile ? tabs.bottom <= 1 : tabs.bottom >= 0, `tabs at the very bottom (${tabs.bottom} px)`);
 }
 

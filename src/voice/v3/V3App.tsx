@@ -24,9 +24,10 @@ const SettingsSheet = lazy(() => import("./SettingsSheet"));
 const CallRuntime = lazy(() => import("./CallRuntime"));
 const Menu = lazy(() => import("./Menu"));
 
-const selectWorking = (state: BridgeState) => {
+/** Agents waiting on the user (input, an approval or a secret): the Agents tab's only badge. */
+const selectNeedsYou = (state: BridgeState) => {
   let count = 0;
-  for (const agent of state.agents) if (agent.status === "running") count += 1;
+  for (const agent of state.agents) if (agent.status === "waiting") count += 1;
   return count;
 };
 const selectConnected = (state: BridgeState) => state.connected;
@@ -62,7 +63,7 @@ export function V3App() {
   const sendSubscribedRef = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const working = useFrameBridge(selectWorking);
+  const needsYou = useFrameBridge(selectNeedsYou);
   const brainThreadId = useFrameBridge(selectBrainId);
   const model = useBrainModel();
   const live = callState.live || startOnReady;
@@ -215,7 +216,7 @@ export function V3App() {
         </Suspense>
         </ErrorBoundary>
       ) : null}
-      <BottomNav tab={tab} working={working} />
+      <BottomNav tab={tab} needsYou={needsYou} />
       {settingsAt !== null ? (
         <ErrorBoundary what="Settings">
           <Suspense fallback={null}>
@@ -412,7 +413,7 @@ const TABS: ReadonlyArray<{ readonly id: Tab; readonly icon: IconName; readonly 
   { id: "agents", icon: "network", label: "Agents" },
 ];
 
-const BottomNav = memo(function BottomNav({ tab, working }: { readonly tab: Tab; readonly working: number }) {
+const BottomNav = memo(function BottomNav({ tab, needsYou }: { readonly tab: Tab; readonly needsYou: number }) {
   return (
     <nav className="v3-nav" data-v3-nav="" aria-label="lalala">
       {TABS.map((item) => (
@@ -426,9 +427,9 @@ const BottomNav = memo(function BottomNav({ tab, working }: { readonly tab: Tab;
         >
           <Icon name={item.icon} />
           <span>{item.label}</span>
-          {item.id === "agents" && working > 0 ? (
+          {item.id === "agents" && needsYou > 0 ? (
             <b className="v3-badge" data-v3-badge="">
-              {working}
+              {needsYou}
             </b>
           ) : null}
         </button>

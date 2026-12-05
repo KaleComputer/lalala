@@ -3,9 +3,9 @@
 // the "…" menu (Compact chat, Reset chat, Settings) and the yellow CALL of matching height; the
 // stream has no sender or type labels, dim mono times below every item, right-aligned yellow-cut
 // user plates (pictures as fixed-size thumbnails that open full), bare left-aligned assistant
-// replies with grouped borderless card lines and one time below, borderless standalone result
-// lines in reading sans, a pinned live line above the composer only while an agent is running,
-// a standalone cut + button matching the cut composer box height, an even 1px tick rail above
+// replies with grouped borderless card lines and one time below, no agent, result or live lines
+// in the chat (agents are the Agents tab's; its badge counts only the agents waiting on you), a
+// standalone cut + button matching the cut composer box height, an even 1px tick rail above
 // the bottom nav, and a composer that grows to about 40% and sends to the outbox without a call.
 // Starts its own lalala (temp cards and state, its own port) and a headless, muted Chrome; the
 // brain thread is a fixture in the page (scripts/v3/fixture.mjs), the real event stream blocked.
@@ -143,11 +143,6 @@ async function run(server, size) {
       const cardTitle = cardBtn.querySelector("span");
       const aiMetas = [...aiCardMsg.querySelectorAll(".v3-meta")];
       const aiTimeRect = aiMetas[0]?.getBoundingClientRect();
-      const resBtn = document.querySelector("[data-v3-ref='result']");
-      const resWrap = resBtn?.closest(".v3-res");
-      const resTitle = resBtn?.querySelector("span");
-      const resTime = resWrap?.querySelector(".v3-meta");
-      const resTimeRect = resTime?.getBoundingClientRect();
       const plateStyle = getComputedStyle(mePlate);
       const plateLine = getComputedStyle(mePlate, "::after").backgroundColor;
       const streamLabels = [...document.querySelectorAll(".v3-msgs b, .v3-msgs .v3-who, .v3-msgs .v3-go")].map((el) => el.textContent.trim().toUpperCase());
@@ -156,7 +151,8 @@ async function run(server, size) {
         whoCount: document.querySelectorAll(".v3-msgs .v3-who").length,
         streamLabels,
         refTexts,
-        runningInStream: document.querySelectorAll(".v3-msgs [data-v3-ref='agent'][data-status='running']").length,
+        agentRows: document.querySelectorAll("[data-v3-ref='agent'], [data-v3-ref='result'], [data-v3-live]").length,
+        landingInChat: (document.querySelector(".v3-msgs")?.textContent ?? "").includes("Landing page fix is merged"),
         meRight: list.right - me.right,
         meLeft: me.left - list.left,
         meTimeBelow: meTimeRect ? meTimeRect.top >= me.bottom - 1 : false,
@@ -175,41 +171,29 @@ async function run(server, size) {
         cardSqOutline: cardSq && getComputedStyle(cardSq).outlineColor,
         cardBorderless: getComputedStyle(cardBtn).backgroundColor === "rgba(0, 0, 0, 0)" && getComputedStyle(cardBtn).clipPath === "none",
         cardChevron: !!cardBtn.querySelector("svg.v3-icon"),
-        resTitleText: resTitle?.textContent,
-        resTitleFont: resTitle && getComputedStyle(resTitle).fontFamily,
-        resBorderless: resBtn ? getComputedStyle(resBtn).backgroundColor === "rgba(0, 0, 0, 0)" && getComputedStyle(resBtn).clipPath === "none" : false,
-        resChevron: !!resBtn?.querySelector("svg.v3-icon"),
-        resTimeBelow: resBtn && resTimeRect ? resTimeRect.top >= resBtn.getBoundingClientRect().bottom - 1 : false,
-        resTimeMono: resTime ? /Geist Mono/i.test(getComputedStyle(resTime).fontFamily) : false,
       };
     })()`);
     const forbiddenLabel = (s) => /^(LALALA|CARD|OPEN|AGENT)$/i.test(s);
     const hasForbiddenRefWord = messages.refTexts.some((t) => /\b(CARD|OPEN ON CANVAS|AGENT)\b/i.test(t));
     check(messages.whoCount === 0 && !messages.streamLabels.some(forbiddenLabel) && !hasForbiddenRefWord, `zero .v3-who / LALALA / CARD / OPEN / AGENT labels in stream (${JSON.stringify(messages.streamLabels)})`);
-    check(messages.runningInStream === 0, "running agent is not duplicated inside chat stream");
+    check(messages.agentRows === 0 && !messages.landingInChat, "no agent, result or live lines in the chat (they are the Agents tab's)");
     check(messages.meRight < 40 && messages.meLeft > 30 && messages.meTimeBelow && messages.meTimeMono, `user plate right-aligned with mono time below (${Math.round(messages.meLeft)} / ${Math.round(messages.meRight)} px)`);
     check(isCut8(messages.plateCut) && /255,\s*225,\s*53|srgb 1 0\.88/.test(messages.plateLine), `user plate uses 8px TL+BR cut and yellow outline (${messages.plateLine})`);
     check(messages.aiLeft < 40 && messages.cardBelowText && messages.aiMetaCount === 1 && messages.aiTimeBelowCard && messages.aiTimeMono, "assistant bare left-aligned with grouped card line and ONE mono time below both");
     check(!/\[|\]/.test(messages.aiText), `brain's tags never show ("${messages.aiText.slice(0, 50)}…")`);
     const isGeistSans = (f) => typeof f === "string" && /Geist/i.test(f) && !/Geist Mono/i.test(f);
     check(messages.cardTitleText === "Speech bench results" && isGeistSans(messages.cardTitleFont) && messages.cardSqBg === "rgba(0, 0, 0, 0)" && messages.cardSqOutline === "rgb(61, 255, 143)" && messages.cardBorderless && messages.cardChevron, `borderless grouped card line in Geist sans with hollow green square (${messages.cardTitleText})`);
-    check(messages.resTitleText === "Landing page fix is merged" && isGeistSans(messages.resTitleFont) && messages.resBorderless && messages.resChevron && messages.resTimeBelow && messages.resTimeMono, `borderless result row in Geist sans with mono time below (${messages.resTitleText})`);
     check(await chrome.page(`!!document.querySelector("[data-v3-divider='call']") && /call/i.test(document.querySelector("[data-v3-divider='call']").textContent)`), "call line");
     check(await chrome.page(`!!document.querySelector("[data-v3-divider='since']")`), "new since you left line");
     check(await chrome.page(`!!document.querySelector("[data-v3-ask] input[type=password]")`), "secret ask (yellow, needs you)");
     check(await chrome.page(`!!document.querySelector("[data-v3-message='assistant'][data-streaming] .v3-caret") && !/\\[/.test(document.querySelector("[data-v3-message='assistant'][data-streaming] p").textContent)`), "streaming reply with cyan cursor, half tag held back");
 
-    // ── shared 8px cuts, composer geometry (+ === composer box), even 1px tick rail, pinned live line ──
+    // ── shared 8px cuts, composer geometry (+ === composer box), even 1px tick rail ──
     const chromeGeom = await chrome.page(`(() => {
       const plus = document.querySelector("[data-v3-plus]");
       const frame = document.querySelector("[data-v3-composer-frame]");
       const box = document.querySelector("[data-v3-composer-box]");
       const send = document.querySelector("[data-v3-composer] .v3-send");
-      const live = document.querySelector("[data-v3-live]");
-      const liveWrap = live?.closest(".v3-live-wrap");
-      const liveSq = live?.querySelector(".v3-sq");
-      const liveTitle = live?.querySelector(".v3-live-title");
-      const liveTime = live?.querySelector("time");
       const nav = document.querySelector("[data-v3-nav]");
       const rail = nav ? getComputedStyle(nav, "::before") : null;
       const boxSurface = box ? getComputedStyle(box, "::before") : null;
@@ -222,7 +206,6 @@ async function run(server, size) {
       };
       const pr = plus?.getBoundingClientRect();
       const br = box?.getBoundingClientRect();
-      const lr = live?.getBoundingClientRect();
       return {
         plusCut: cutOf(plus),
         boxCut: cutOf(box),
@@ -233,15 +216,6 @@ async function run(server, size) {
         boxH: br?.height ?? 0,
         plusTop: pr?.top ?? 0,
         boxTop: br?.top ?? 0,
-        liveAboveComposer: lr && br ? lr.bottom <= br.top + 1 : false,
-        liveBg: liveWrap && getComputedStyle(liveWrap).backgroundColor,
-        liveSqBg: liveSq && getComputedStyle(liveSq).backgroundColor,
-        liveTitleText: liveTitle?.textContent ?? "",
-        liveTitleFont: liveTitle && getComputedStyle(liveTitle).fontFamily,
-        liveTimeText: liveTime?.textContent ?? "",
-        liveTimeColor: liveTime && getComputedStyle(liveTime).color,
-        liveTimeFont: liveTime && getComputedStyle(liveTime).fontFamily,
-        liveChevron: !!live?.querySelector("svg.v3-icon"),
         railBg: rail?.backgroundImage ?? "",
         railTop: rail?.top ?? "",
       };
@@ -249,35 +223,24 @@ async function run(server, size) {
     check(isCut8(chromeGeom.plusCut) && isCut8(chromeGeom.boxCut) && isCut8(chromeGeom.sendCut), "standalone +, composer box, and send button all use 8px TL+BR cut");
     check(chromeGeom.frameBrackets && /repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "composer box carries the bar-box chrome (side brackets, scanlines, tick rail)");
     check(Math.abs(chromeGeom.plusH - chromeGeom.boxH) <= 1 && Math.abs(chromeGeom.plusTop - chromeGeom.boxTop) <= 1, `+ matches composer box height and top (${chromeGeom.plusH.toFixed(1)} vs ${chromeGeom.boxH.toFixed(1)} px, top ${chromeGeom.plusTop.toFixed(1)} vs ${chromeGeom.boxTop.toFixed(1)})`);
-    check(
-      chromeGeom.liveAboveComposer &&
-        chromeGeom.liveBg === "rgb(7, 6, 6)" &&
-        chromeGeom.liveSqBg === "rgb(38, 243, 236)" &&
-        chromeGeom.liveTitleText.includes("Pricing page") &&
-        isGeistSans(chromeGeom.liveTitleFont) &&
-        /^\d+s|\d+m/.test(chromeGeom.liveTimeText) &&
-        chromeGeom.liveTimeColor === "rgb(38, 243, 236)" &&
-        /Geist Mono/i.test(chromeGeom.liveTimeFont ?? "") &&
-        chromeGeom.liveChevron,
-      `pinned live line above composer with opaque bg, cyan sq, Geist title, cyan mono time, chevron (${chromeGeom.liveTitleText} · ${chromeGeom.liveTimeText})`,
-    );
     check(/repeating-linear-gradient/.test(chromeGeom.railBg) && /1px/.test(chromeGeom.railBg) && chromeGeom.railTop.startsWith("-"), `even 1px tick rail above bottom nav (top ${chromeGeom.railTop})`);
 
-    // Pinned live line disappears when no agent is running, and returns when one runs.
+    // The Agents badge: only the agents waiting on you (a running one is no badge).
+    check(!(await chrome.page(`!!document.querySelector("[data-v3-badge]")`)), "no Agents badge while agents only run");
     await chrome.page(`(async () => {
       const { applyBridgeEvent, bridgeState } = await import("/src/t3/bridge.ts");
       const s = bridgeState();
       window.__savedAgents = s.agents;
-      applyBridgeEvent({ type: "hello", connected: s.connected, error: null, workspaceRoot: s.workspaceRoot, shell: s.shell, rows: s.rows, context: null, asks: s.asks, agents: [], inbox: { items: [], digestAt: null } });
+      applyBridgeEvent({ type: "hello", connected: s.connected, error: null, workspaceRoot: s.workspaceRoot, shell: s.shell, rows: s.rows, context: null, asks: s.asks, agents: s.agents.map((a) => ({ ...a, status: "waiting" })), inbox: { items: [], digestAt: null } });
     })()`);
-    await chrome.until(`!document.querySelector("[data-v3-live]")`, "pinned live line disappearing when idle");
-    check(true, "pinned live line disappears when no agent is running");
+    await chrome.until(`document.querySelector("[data-v3-badge]")?.textContent === "1"`, "the Agents badge for an agent waiting on you");
+    check(await chrome.page(`!document.querySelector("[data-v3-ref='agent'], [data-v3-live]")`), "a waiting agent stays out of the chat too");
     await chrome.page(`(async () => {
       const { applyBridgeEvent, bridgeState } = await import("/src/t3/bridge.ts");
       const s = bridgeState();
       applyBridgeEvent({ type: "hello", connected: s.connected, error: null, workspaceRoot: s.workspaceRoot, shell: s.shell, rows: s.rows, context: null, asks: s.asks, agents: window.__savedAgents, inbox: { items: [], digestAt: null } });
     })()`);
-    await chrome.until(`!!document.querySelector("[data-v3-live]")`, "pinned live line returning");
+    await chrome.until(`!document.querySelector("[data-v3-badge]")`, "the Agents badge going when nothing waits");
 
     // ── pictures: fixed boxes, a tap opens the full one ──
     const thumb = await chrome.page(`(() => { const t = [...document.querySelectorAll("[data-v3-thumb]")].at(-1); const r = t.getBoundingClientRect(); return { w: r.width, h: r.height, ratio: getComputedStyle(t).aspectRatio }; })()`);
@@ -330,10 +293,6 @@ async function run(server, size) {
     const loaded = sent.speech.filter((path) => NOT_ON_CHAT.some((pattern) => pattern.test(path)));
     check(!sent.live && loaded.length === 0, `no call started, no speech, canvas or settings code loaded${loaded.length ? ` (${loaded.join(", ")})` : ""}`);
 
-    // ── clicking the pinned live line switches to Agents ──
-    await chrome.click("[data-v3-live]");
-    await chrome.until(`document.querySelector("[data-v3-tab='agents']").hasAttribute("data-on")`, "Agents tab from pinned live line");
-    check(true, "clicking [data-v3-live] switches to Agents tab");
   } finally {
     await chrome.close();
   }

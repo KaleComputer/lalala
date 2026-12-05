@@ -9,12 +9,10 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 
 import type { ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
-import type { AgentRun } from "../agents/model";
 import { isAudioPath } from "../audioTags";
 import { StreamerText } from "../streamerMode";
 import type { VoiceFileRef } from "../VoiceInput";
@@ -25,7 +23,7 @@ import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { chatThumbUrl, findLocalFallbackUrl, retainLocalImageUrl, warmImageUrl } from "./imageCache";
 import Lightbox from "./Lightbox";
-import { openTab, showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
+import { showCard, useCalls, useFrameBridge, useSince } from "./stores";
 import {
   buildOffsets,
   computeRange,
@@ -38,46 +36,7 @@ import {
 const SecretAskCard = lazy(() => import("./SecretAskCard"));
 
 const selectRows = (state: BridgeState) => state.rows;
-const selectAgents = (state: BridgeState) => state.agents;
 const selectAsks = (state: BridgeState) => state.asks;
-
-// One shared 1-second timer across all running AgentLine rows (0 timers when idle).
-let tickNow = Date.now();
-let tickTimer = 0;
-const tickListeners = new Set<() => void>();
-const subscribeTick = (listener: () => void) => {
-  tickListeners.add(listener);
-  if (tickTimer === 0) {
-    tickNow = Date.now();
-    tickTimer = window.setInterval(() => {
-      tickNow = Date.now();
-      for (const fn of tickListeners) fn();
-    }, 1_000);
-  }
-  return () => {
-    tickListeners.delete(listener);
-    if (tickListeners.size === 0 && tickTimer !== 0) {
-      window.clearInterval(tickTimer);
-      tickTimer = 0;
-    }
-  };
-};
-const noopSubscribe = () => () => {};
-const getTickNow = () => tickNow;
-const useSecondTick = (enabled: boolean) =>
-  useSyncExternalStore(enabled ? subscribeTick : noopSubscribe, getTickNow, getTickNow);
-
-const formatElapsed = (startedAt: string, endMs: number): string => {
-  const start = Date.parse(startedAt);
-  if (!Number.isFinite(start) || !Number.isFinite(endMs)) return "0s";
-  const totalSec = Math.max(0, Math.floor((endMs - start) / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  if (mins < 60) return `${mins}m ${String(secs).padStart(2, "0")}s`;
-  const hours = Math.floor(mins / 60);
-  return `${hours}h ${String(mins % 60).padStart(2, "0")}m`;
-};
 
 const clock = formatClock;
 // Near the bottom (px): new messages keep the list at its end; further up, the user is reading.
@@ -87,7 +46,8 @@ const EMPTY_RANGE: VersionedRange = { start: 0, end: 0, topPad: 0, bottomPad: 0,
 
 /**
  * v3's one chat with the brain thread: the brain's replies as bare text under its name, the user's
- * words on plates, a tappable line for each card and agent, the calls as lines, and the composer.
+ * words on plates, a tappable line for each card, the calls as lines, and the composer. Agents are
+ * the Agents tab's, not the chat's.
  * Virtualized with variable-height measurement + scroll anchoring so histories of any length keep
  * a small, constant DOM and scroll smoothly at 60fps.
  */
@@ -109,27 +69,23 @@ export const Chat = memo(function Chat({
   readonly onRetryHeld: () => void;
 }) {
   const rows = useFrameBridge(selectRows);
-  const agents = useFrameBridge(selectAgents);
   const asks = useFrameBridge(selectAsks);
   const held = useChatPending();
   const calls = useCalls();
   const since = useSince();
   const heldLong = held.length > 0 && heldMessage !== null;
-  const runningAgents = useMemo(() => agents.filter((agent) => agent.status === "running"), [agents]);
-  const liveAgent = runningAgents[0] ?? null;
   const entries = useMemo(
     () =>
       chatEntries({
         rows,
         held,
         heldLong,
-        agents,
         calls,
         compacting,
         lastSeenAt: since,
         now: Date.now(),
       }),
-    [rows, held, heldLong, agents, calls, compacting, since],
+    [rows, held, heldLong, calls, compacting, since],
   );
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -422,7 +378,6 @@ export const Chat = memo(function Chat({
         </div>
       </div>
       <div className="v3-foot">
-        {liveAgent !== null ? <LiveBar agent={liveAgent} extra={runningAgents.length - 1} /> : null}
         <div className="v3-col v3-bottom">
           {heldLong ? (
             <div className="v3-held" role="status" data-v3-held="" data-cut="">
@@ -449,24 +404,6 @@ function Empty({ connected }: { readonly connected: boolean }) {
   );
 }
 
-function LiveBar({ agent, extra }: { readonly agent: AgentRun; readonly extra: number }) {
-  const now = useSecondTick(true);
-  const elapsed = formatElapsed(agent.startedAt, now);
-  const label = agent.step ? `${agent.title} · ${agent.step}` : agent.title;
-  return (
-    <div className="v3-live-wrap">
-      <button type="button" className="v3-col v3-live-line" data-v3-live="" onClick={() => showAgent(agent.id)}>
-        <i className="v3-sq" aria-hidden="true" />
-        <span className="v3-live-title">
-          <StreamerText text={extra > 0 ? `${label} (+${extra})` : label} />
-        </span>
-        <time>{elapsed}</time>
-        <Icon name="chevron-right" />
-      </button>
-    </div>
-  );
-}
-
 const Entry = memo(function Entry({
   entry,
   onOpen,
@@ -479,28 +416,6 @@ const Entry = memo(function Entry({
       return <UserMessage entry={entry} onOpen={onOpen} />;
     case "assistant":
       return <AssistantMessage entry={entry} />;
-    case "agent":
-      return <AgentLine agent={entry.agent} />;
-    case "result":
-      return (
-        <div className="v3-m v3-res">
-          <button
-            type="button"
-            className="v3-ref v3-ref-result"
-            data-v3-ref="result"
-            data-outcome={entry.outcome ?? undefined}
-            onClick={() => (entry.threadId ? showAgent(entry.threadId) : openTab("agents"))}
-          >
-            <i className="v3-sq" aria-hidden="true" />
-            <span>
-              <StreamerText text={entry.text} />
-            </span>
-            <Icon name="chevron-right" />
-          </button>
-          {entry.audio && entry.audio.length > 0 ? <AudioList entryId={entry.id} clips={entry.audio} /> : null}
-          <span className="v3-meta">{clock(entry.at)}</span>
-        </div>
-      );
     case "call":
       return (
         <div className="v3-divider v3-callrec" data-v3-divider="call">
@@ -697,28 +612,6 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
         </button>
       ))}
       <span className="v3-meta">{clock(entry.at)}</span>
-    </div>
-  );
-}
-
-function AgentLine({ agent }: { readonly agent: AgentRun }) {
-  const at = Date.parse(agent.completedAt ?? agent.updatedAt ?? agent.startedAt);
-  return (
-    <div className="v3-m v3-res">
-      <button
-        type="button"
-        className="v3-ref v3-ref-agent"
-        data-v3-ref="agent"
-        data-status={agent.status}
-        onClick={() => showAgent(agent.id)}
-      >
-        <i className="v3-sq" aria-hidden="true" />
-        <span>
-          <StreamerText text={agent.step ? `${agent.title} · ${agent.step}` : agent.title} />
-        </span>
-        <Icon name="chevron-right" />
-      </button>
-      <span className="v3-meta">{Number.isFinite(at) ? clock(at) : ""}</span>
     </div>
   );
 }

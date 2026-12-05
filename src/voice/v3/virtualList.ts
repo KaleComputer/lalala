@@ -32,10 +32,6 @@ export function estimateEntryHeight(entry: ChatEntry, viewportWidth: number, gap
     case "compaction":
     case "since":
       return 14 + gap;
-    case "agent":
-      return 48 + gap;
-    case "result":
-      return 48 + (entry.audio?.length ? entry.audio.length * 60 + 6 : 0) + gap;
     case "user": {
       const desktop = viewportWidth >= 900;
       const colW = Math.min(760, Math.max(280, viewportWidth)) - (desktop ? 0 : 32);
