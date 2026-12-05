@@ -571,6 +571,7 @@ async function roomStates(server) {
     await noteIs("error", 180_000);
     const tag = await chrome.page(`(() => { const b = document.querySelector("[data-v3-room] [data-lalala-note='error'] [data-lalala-tag]"); return { tag: b?.querySelector("span")?.textContent ?? "", hint: b?.querySelector("small")?.textContent ?? "" }; })()`);
     check(tag.tag.length > 0 && tag.hint.length > 0, `error: the tag and its hint (${tag.tag} · ${tag.hint})`);
+    await chrome.until(`document.querySelector("[data-v3-char]")?.dataset.mode === "glitch"`, "Character A glitch", 5_000);
     const mode = await chrome.page(`document.querySelector("[data-v3-char]")?.dataset.mode`);
     check(mode === "glitch", `error: Character A glitches (${mode})`);
     await sleep(500);
