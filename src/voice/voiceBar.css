@@ -1847,6 +1847,75 @@
   }
 }
 
+/* Full-screen v3 call view: drop the device bar's frame, brackets, tick rail, fill and hue filter
+   across all looks so the full-width waveforms float directly on the minimal call backdrop. */
+:root[data-v3-page] [data-v3] [data-lalala-presence][data-lalala-room="call"] {
+  & .fr-bk,
+  & .fr-rail,
+  & .fr-in::after {
+    display: none;
+  }
+  & .fr-body {
+    padding: 0;
+    background: none;
+    clip-path: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  & .fr-in {
+    background: none;
+    clip-path: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    overflow: visible;
+  }
+  & .bar-line {
+    overflow: visible;
+  }
+  & .bar-wash {
+    inset: -36px 0;
+    background: radial-gradient(
+      ellipse 46% 38% at 50% 50%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 16%, transparent) 0%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 7%, transparent) 52%,
+      transparent 100%
+    );
+  }
+  & .lalala-voice {
+    background: radial-gradient(
+      ellipse 40% 34% at 50% 50%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 40%, transparent) 0%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 16%, transparent) 48%,
+      transparent 100%
+    );
+  }
+  & .fr-wv {
+    left: 0;
+    right: 0;
+    filter: none;
+  }
+  & [data-lalala-note] {
+    left: 0;
+    right: 0;
+    clip-path: none;
+    --lalala-note-cut: 0px;
+  }
+  & [data-lalala-note="paused"] {
+    background: none;
+  }
+  & [data-lalala-note="models"] {
+    padding: 0 18px;
+  }
+  & [data-lalala-defrag] span {
+    background: transparent;
+    padding-left: 14px;
+  }
+  & [data-lalala-defrag] canvas {
+    margin-right: 14px;
+  }
+}
+
 /* Reduced motion: nothing slides, rises, sweeps or materializes; things just appear. */
 @media (prefers-reduced-motion: reduce) {
   [data-lalala-presence] .fr[data-look~="draw"] .fr-body::before,

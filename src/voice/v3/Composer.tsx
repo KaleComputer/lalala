@@ -496,7 +496,8 @@ export const Composer = memo(function Composer(props: {
       >
         <Icon name="plus" />
       </button>
-      <div ref={boxRef} className="v3-composer-box" data-cut="" data-v3-composer-box="">
+      <div className="v3-composer-frame" data-v3-composer-frame="">
+        <div ref={boxRef} className="v3-composer-box" data-cut="" data-v3-composer-box="">
         {picked.length > 0 ? (
           <div className="v3-atts" data-v3-attachments="">
             {picked.map((item) =>
@@ -570,6 +571,7 @@ export const Composer = memo(function Composer(props: {
             {problem}
           </p>
         ) : null}
+        </div>
       </div>
       <input
         ref={fileRef}

@@ -1,19 +1,21 @@
-// The call's character, drawn as text: Character A, the brand mark turning in 3D (the page loader's
-// maths in extras/asciiLogo.ts). It draws at 25 frames a second at most and stops while the page is
-// hidden; reduced motion draws still frames. Plain DOM, no React: one text node per frame. (The
-// voice itself is the device bar's room, VoiceRoom.)
-import { LOGO, logoText } from "../../extras/asciiLogo";
+// The call's character, drawn as text: Character A, the brand mark rendered once from the ASCII
+// projector (extras/asciiLogo.ts) and spun continuously on the compositor via CSS transform, paused
+// when the page is hidden. Only error/glitch states mutate text glyphs at a low cadence; reduced
+// motion keeps still frames. Plain DOM, no React.
+import { logoText } from "../../extras/asciiLogo";
 
-const TAU = Math.PI * 2;
-/** How quickly the mark settles at its still angle once lalala listens (ms to cover ~63%). */
-const SETTLE_MS = 220;
-/** Close enough to the still angle to stop drawing. */
-const SETTLED = 0.003;
+/** Slight 3D turn for the base ASCII frame so bevel shading reads clearly as CSS rotates it. */
+const BASE_ANGLE = 0.2;
+/** Cadence (ms) for tearing glyphs during error/glitch states. */
+const GLITCH_MS = 85;
+
+let cachedBase: string | null = null;
+const baseFrame = () => (cachedBase ??= logoText(BASE_ANGLE, null));
 
 export type CharacterMode = "spin" | "rest" | "glitch";
 
 export type Driver = {
-  /** Something it reads changed (a new mode, the page shown again): draw again if it stopped. */
+  /** Something it reads changed (a new mode, the page shown again): sync state and glitch loop. */
   readonly wake: () => void;
   readonly stop: () => void;
 };
@@ -22,76 +24,66 @@ const reducedMotion = () =>
   typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
- * Character A in `target`: turns while lalala speaks, thinks or connects; eases to the still angle
- * and stops drawing while it listens; turns torn up (rows slipped sideways, glyphs corrupted) on an
- * error. `mode` is read each frame.
+ * Character A in `target`: draws the static ASCII mark once while CSS handles the continuous
+ * compositor spin across every state, pausing when the tab is hidden (`data-hidden`). Tears up
+ * glyphs only in `glitch` mode.
  */
 export function runCharacter(target: HTMLElement, mode: () => CharacterMode): Driver {
-  let angle = LOGO.rest;
-  let frame = 0;
-  let last = 0;
-  let drawnAt = -Infinity;
+  let timer = 0;
   let seed = 1;
   let stopped = false;
 
-  const draw = (now: CharacterMode) => {
-    target.textContent = logoText(angle, now === "glitch" ? seed++ : null);
-    target.dataset.mode = now;
+  const clearTimer = () => {
+    if (timer === 0) return;
+    window.clearInterval(timer);
+    timer = 0;
   };
-  const tick = (time: number) => {
-    frame = 0;
-    if (stopped || document.hidden) {
-      last = 0;
-      return;
-    }
-    if (time - drawnAt < LOGO.frameMs) {
-      frame = requestAnimationFrame(tick);
-      return;
-    }
-    const now = mode();
-    const dt = last === 0 ? LOGO.frameMs : Math.min(200, time - last);
-    last = time;
-    drawnAt = time;
-    if (now === "rest") {
-      const still = LOGO.rest + TAU * Math.round((angle - LOGO.rest) / TAU);
-      const left = still - angle;
-      if (Math.abs(left) < SETTLED) {
-        // At rest: the last frame stays, nothing draws until the mode changes.
-        angle = still;
-        draw(now);
-        last = 0;
-        return;
-      }
-      angle += left * Math.min(1, dt / SETTLE_MS);
-    } else {
-      angle += LOGO.spin * dt * (now === "glitch" ? 0.5 : 1);
-    }
-    draw(now);
-    frame = requestAnimationFrame(tick);
-  };
-  const wake = () => {
+
+  const sync = () => {
     if (stopped) return;
-    if (reducedMotion()) {
-      // Still frames: the rest angle, torn up on an error.
-      const now = mode();
-      angle = LOGO.rest;
-      target.textContent = logoText(angle, now === "glitch" ? 7 : null);
-      target.dataset.mode = now;
+    const hidden = document.hidden;
+    target.toggleAttribute("data-hidden", hidden);
+    const now = mode();
+    target.dataset.mode = now;
+
+    if (now !== "glitch") {
+      clearTimer();
+      const base = baseFrame();
+      if (target.textContent !== base) target.textContent = base;
       return;
     }
-    if (frame === 0 && !document.hidden) frame = requestAnimationFrame(tick);
+
+    if (reducedMotion()) {
+      clearTimer();
+      target.textContent = logoText(BASE_ANGLE, 7);
+      return;
+    }
+
+    if (hidden) {
+      clearTimer();
+      return;
+    }
+
+    if (timer === 0) {
+      target.textContent = logoText(BASE_ANGLE, seed++);
+      timer = window.setInterval(() => {
+        if (stopped || document.hidden || mode() !== "glitch") {
+          clearTimer();
+          return;
+        }
+        target.textContent = logoText(BASE_ANGLE, seed++);
+      }, GLITCH_MS);
+    }
   };
-  const onVisibility = () => wake();
+
+  const onVisibility = () => sync();
   document.addEventListener("visibilitychange", onVisibility);
-  target.textContent = logoText(angle, null);
-  target.dataset.mode = mode();
-  wake();
+  sync();
   return {
-    wake,
+    wake: sync,
     stop() {
       stopped = true;
-      cancelAnimationFrame(frame);
-      frame = 0;
+      clearTimer();
       document.removeEventListener("visibilitychange", onVisibility);
     },
   };

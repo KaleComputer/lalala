@@ -19,7 +19,14 @@ import {
   topicSoundUrl,
 } from "./settingsStore";
 import { HEARD_EVENT } from "./heardEvent";
-import { setOnAir } from "./onAir";
+import {
+  activeCaptionAt,
+  finishOnAir,
+  measureSpeechBounds,
+  setOnAirState,
+  wordSpans,
+  type WordSpan,
+} from "./onAir";
 
 const TTS_SAMPLE_RATE = 24_000;
 const FIRST_CHUNK_S = 0.05; // start quickly
@@ -71,10 +78,25 @@ type QueuedSentence = {
   readonly queuedAt: number;
   started: boolean;
   readonly chunks: Float32Array<ArrayBuffer>[];
+  speechStartS: number;
+  speechTrailS: number;
   done: boolean;
   failed: boolean;
   wake: (() => void) | null;
 };
+
+type AiringSpan = {
+  readonly sentence: QueuedSentence;
+  readonly text: string;
+  startAt: number;
+  endAt: number;
+  readonly speechStartS: number;
+  readonly speechTrailS: number;
+  readonly words: ReadonlyArray<WordSpan>;
+  playedS: number;
+};
+
+const CAPTION_SYNC_MS = 40;
 
 /** The bar's UPDATE label listens for this (VoiceBar); `detail` is how long it shows, in ms. */
 export const TOPIC_EVENT = "lalala:topic";
@@ -125,6 +147,9 @@ export class SpeechPlayer {
   private current: string | null = null;
   /** This run's sentences and when each stops being heard (performance time), until reported. */
   private airing: Array<{ readonly text: string; until: number }> = [];
+  /** Scheduled sentence windows on AudioContext.currentTime for playback-synced caption tracking. */
+  private timeline: AiringSpan[] = [];
+  private captionTimer: number | null = null;
   /** Sentences spoken in the last few seconds, to recognise our own words coming back. */
   // Kept until 15 s after each sentence's audio ends: a long reply is scheduled well ahead of being
   // heard, so its echo comes back long after the sentence was queued (2 Nov: Tim's 120-point reply cut itself off).
@@ -230,11 +255,32 @@ export class SpeechPlayer {
 
   /** Stops watching the context (the call ended). */
   dispose(): void {
+    this.stopCaptionSync();
     this.stopFollowingSettings();
     this.stopMetering();
     this.context.removeEventListener("statechange", this.onContextState);
     if (this.resumeTimer !== null) window.clearTimeout(this.resumeTimer);
     this.resumeTimer = null;
+  }
+
+  private startCaptionSync(): void {
+    this.syncCaption();
+    if (this.captionTimer !== null) return;
+    this.captionTimer = window.setInterval(() => this.syncCaption(), CAPTION_SYNC_MS);
+  }
+
+  private stopCaptionSync(): void {
+    if (this.captionTimer === null) return;
+    window.clearInterval(this.captionTimer);
+    this.captionTimer = null;
+  }
+
+  private syncCaption(): void {
+    if (!this.running || this.held !== null || (this.context.state as string) !== "running") return;
+    const hit = activeCaptionAt(this.timeline, this.context.currentTime);
+    if (hit === null) return;
+    this.current = hit.state.current;
+    setOnAirState(hit.state);
   }
 
   private readonly onContextState = (): void => {
@@ -323,6 +369,8 @@ export class SpeechPlayer {
       queuedAt: performance.now(),
       started: false,
       chunks: [],
+      speechStartS: 0,
+      speechTrailS: 0,
       done: false,
       failed: false,
       wake: null,
@@ -362,6 +410,14 @@ export class SpeechPlayer {
     this.pieces.clear();
     this.playhead = 0;
     this.held = [];
+    const holdingSentences = new Set(pending.map((piece) => piece.sentence));
+    for (const span of this.timeline) {
+      if (!holdingSentences.has(span.sentence)) continue;
+      if (span.startAt < Infinity) {
+        span.playedS = Math.max(0, Math.min(span.endAt - span.startAt, now - span.startAt));
+      }
+      span.startAt = Infinity;
+    }
     for (const piece of pending) {
       const from = Math.floor(Math.max(0, now - piece.startAt) * this.rateOf(piece.index));
       if (piece.samples.length - from < 240) continue;
@@ -398,15 +454,31 @@ export class SpeechPlayer {
       });
     }
     const wasRunning = this.running;
+    const hit = activeCaptionAt(this.timeline, this.context.currentTime);
+    if (hit !== null) this.current = hit.state.current;
     const cut = this.current;
+    const timelineRest =
+      hit !== null
+        ? this.timeline.slice(hit.index + 1).map((span) => span.text)
+        : this.timeline.filter((span) => span.endAt > this.context.currentTime).map((span) => span.text);
     // What had already played out before the stop was heard; the rest wasn't.
     const now = performance.now();
     reportHeard(this.airing.filter(({ text, until }) => until <= now && text !== cut).map(({ text }) => text));
     this.airing = [];
-    const unheard = [
+    this.stopCaptionSync();
+    this.timeline = [];
+    finishOnAir();
+    const seen = new Set<string>();
+    const unheard: string[] = [];
+    for (const text of [
       ...(cut === null ? [] : [cut]),
+      ...timelineRest,
       ...this.queue.map((sentence) => sentence.text),
-    ];
+    ]) {
+      if (seen.has(text)) continue;
+      seen.add(text);
+      unheard.push(text);
+    }
     this.current = null;
     this.endsAt = 0;
     this.generation += 1;
@@ -481,6 +553,9 @@ export class SpeechPlayer {
           ]),
         ),
       });
+      const bounds = measureSpeechBounds(output, this.context.sampleRate);
+      sentence.speechStartS = bounds.speechStartS;
+      sentence.speechTrailS = bounds.speechTrailS;
       this.chunk(sentence, output);
       notify();
     } catch (error) {
@@ -521,8 +596,7 @@ export class SpeechPlayer {
             this.recent.push(heard);
             this.airing.push(heard);
             announced = true;
-            this.current = sentence.text;
-            setOnAir(sentence.text);
+            this.current ??= sentence.text;
             voiceLog("voice", "say", {
               text: sentence.text,
               voice: replyVoice(),
@@ -578,6 +652,9 @@ export class SpeechPlayer {
     });
     if (cause === "finished") reportHeard(this.airing.map(({ text }) => text));
     this.airing = [];
+    this.stopCaptionSync();
+    this.timeline = [];
+    finishOnAir();
     this.current = null;
     this.setRunning(false);
   }
@@ -644,6 +721,17 @@ export class SpeechPlayer {
     this.playhead = 0;
     let replayedS = 0;
     const first = pending[0]!;
+    const rescheduling = new Set(pending.map((piece) => piece.sentence));
+    for (const span of this.timeline) {
+      if (!rescheduling.has(span.sentence)) continue;
+      span.playedS =
+        fromSentenceStart && span.sentence === first.sentence
+          ? 0
+          : span.startAt < Infinity
+            ? Math.max(0, Math.min(span.endAt - span.startAt, now - span.startAt))
+            : span.playedS;
+      span.startAt = Infinity;
+    }
     if (fromSentenceStart) {
       for (let index = 0; index < first.index; index += 1) {
         const chunk = first.sentence.chunks[index]!;
@@ -755,6 +843,28 @@ export class SpeechPlayer {
     this.pieces.add(piece);
     source.start(startAt);
     this.playhead = piece.endAt;
+    if (index >= 0) {
+      let span = this.timeline.find((entry) => entry.sentence === sentence);
+      if (span === undefined) {
+        span = {
+          sentence,
+          text: sentence.text.trim(),
+          startAt: piece.startAt,
+          endAt: piece.endAt,
+          speechStartS: sentence.speechStartS,
+          speechTrailS: sentence.speechTrailS,
+          words: wordSpans(sentence.text),
+          playedS: 0,
+        };
+        this.timeline.push(span);
+      } else if (span.startAt === Infinity) {
+        span.startAt = piece.startAt - span.playedS;
+        span.endAt = piece.endAt;
+      } else {
+        span.endAt = Math.max(span.endAt, piece.endAt);
+      }
+      this.startCaptionSync();
+    }
     this.endsAt = Math.max(
       this.endsAt,
       performance.now() + (piece.endAt - this.context.currentTime) * 1000,

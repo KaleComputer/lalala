@@ -18,6 +18,7 @@ import {
   retainLocalImageUrl,
 } from "../../src/voice/v3/imageCache.ts";
 import { computeIosViewportState } from "../../src/voice/v3/iosViewport.ts";
+import { activeCaptionAt, measureSpeechBounds, wordIndexAt, wordSpans } from "../../src/voice/onAir.ts";
 
 test("the user's words lose the rules link and the page's tags", () => {
   assert.equal(
@@ -456,4 +457,59 @@ test("iosViewport: detects software keyboard resize, tracks visual offset, and i
     heightPx: null,
     offsetTopPx: 0,
   });
+});
+
+test("onAir: multi-sentence caption and word highlight track AudioContext clock, never jumping ahead when scheduled early", () => {
+  const s1 = "First sentence plays now.";
+  const s2 = "Second sentence follows right after.";
+  const s3 = "Third finishes it.";
+  const spans1 = wordSpans(s1);
+  assert.equal(spans1.map((w) => w.token).join(""), s1);
+  assert.equal(spans1.length, 4);
+  assert.equal(wordIndexAt(spans1, 0), 0);
+  assert.equal(wordIndexAt(spans1, 0.99), 3);
+
+  // Leading and trailing silence are trimmed cleanly from PCM bounds.
+  const pcm = new Float32Array(24_000); // 1.0 s at 24 kHz
+  for (let i = 2_400; i < 21_600; i += 1) pcm[i] = 0.25; // active 0.1 s .. 0.9 s
+  const bounds = measureSpeechBounds(pcm, 24_000);
+  assert.ok(Math.abs(bounds.speechStartS - 0.1) < 0.005);
+  assert.ok(Math.abs(bounds.speechTrailS - 0.1) < 0.005);
+
+  // All 3 sentences are scheduled ahead onto AudioContext at t=0.1..7.5 s.
+  const timeline = [
+    { text: s1, startAt: 1.0, endAt: 3.0, speechStartS: 0.1, speechTrailS: 0.1, words: wordSpans(s1) },
+    { text: s2, startAt: 3.0, endAt: 5.5, speechStartS: 0.1, speechTrailS: 0.1, words: wordSpans(s2) },
+    { text: s3, startAt: 5.5, endAt: 7.0, speechStartS: 0.05, speechTrailS: 0.05, words: wordSpans(s3) },
+  ];
+
+  // Topic chime before sentence 1 starts: nothing shown yet.
+  assert.equal(activeCaptionAt(timeline, 0.5), null);
+
+  // Early in sentence 1: sentence 1 is current, previous is null (never jumped ahead to sentence 2!).
+  const t1Start = activeCaptionAt(timeline, 1.15);
+  assert.equal(t1Start?.state.previous, null);
+  assert.equal(t1Start?.state.current, s1);
+  assert.equal(t1Start?.state.wordIndex, 0);
+  assert.equal(t1Start?.state.active, true);
+
+  // Mid-way through sentence 1: word index advances monotonically within sentence 1.
+  const t1Mid = activeCaptionAt(timeline, 2.0);
+  const t1End = activeCaptionAt(timeline, 2.85);
+  assert.equal(t1Mid?.state.current, s1);
+  assert.equal(t1End?.state.current, s1);
+  assert.ok(t1Mid.state.wordIndex > t1Start.state.wordIndex);
+  assert.ok(t1End.state.wordIndex >= t1Mid.state.wordIndex);
+
+  // Sentence 2 begins at t=3.0: sentence 1 becomes previous (dim), sentence 2 starts at word 0.
+  const t2Start = activeCaptionAt(timeline, 3.05);
+  assert.equal(t2Start?.state.previous, s1);
+  assert.equal(t2Start?.state.current, s2);
+  assert.equal(t2Start?.state.wordIndex, 0);
+
+  // Sentence 3 begins at t=5.5: sentence 2 becomes previous, sentence 3 tracks to its last word.
+  const t3End = activeCaptionAt(timeline, 6.9);
+  assert.equal(t3End?.state.previous, s2);
+  assert.equal(t3End?.state.current, s3);
+  assert.equal(t3End?.state.wordIndex, 2);
 });

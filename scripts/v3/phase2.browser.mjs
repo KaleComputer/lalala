@@ -22,8 +22,8 @@ import { NOT_ON_CHAT, launchChrome, sleep, startServer } from "./lib.mjs";
 const root = NodePath.resolve(import.meta.dirname, "../..");
 const SHOTS = process.env.LALALA_V3_SHOTS ?? "/tmp/lalala-v3-shots";
 const SIZES = [
-  { name: "phone", width: 393, height: 852, mobile: true, shot: "phase2-phone.png", timer: 46, rows: 9 },
-  { name: "desktop", width: 1440, height: 900, mobile: false, shot: "phase2-desk.png", timer: 56, rows: 11 },
+  { name: "phone", width: 393, height: 852, mobile: true, shot: "phase2-phone.png", timer: 10, rows: 9 },
+  { name: "desktop", width: 1440, height: 900, mobile: false, shot: "phase2-desk.png", timer: 10, rows: 11 },
   { name: "small phone", width: 360, height: 800, mobile: true, quick: true },
 ];
 const CYAN = "rgb(38, 243, 236)";
@@ -132,21 +132,24 @@ async function run(server, size) {
         const s = getComputedStyle(node);
         return s.boxShadow !== "none" || s.textShadow !== "none" || s.filter !== "none" || (s.backdropFilter && s.backdropFilter !== "none");
       }).length;
-      const animated = own.filter((node) => getComputedStyle(node).animationName !== "none").length;
+      const animated = own.filter((node) => !node.matches("[data-v3-char]") && getComputedStyle(node).animationName !== "none").length;
+      const charEl = el.querySelector("[data-v3-char]");
+      const charStyle = charEl ? getComputedStyle(charEl) : null;
       const brackets = ["tl", "tr", "bl", "br"].filter((corner) => el.querySelector(".v3-brk." + corner)).length;
       return {
         full: Math.round(r.width) === innerWidth && Math.round(r.height) === innerHeight && r.top === 0 && r.left === 0,
         wine: /rgb\\(28, 10, 16\\).*rgb\\(16, 4, 7\\).*rgb\\(6, 3, 3\\)/.test(style.backgroundImage),
         scan: /repeating-linear-gradient/.test(scan.backgroundImage) && /1px.*3px/.test(scan.backgroundImage),
         bad, animated, brackets,
+        charSpin: charStyle?.animationName === "v3-char-spin" && charStyle?.animationPlayState === "running",
         overflow: document.documentElement.scrollWidth - innerWidth,
-        name: el.querySelector(".v3-who-name")?.textContent,
+        name: el.querySelector(".v3-who-name")?.textContent ?? null,
       };
     })()`);
     check(screen.full, "the call covers the whole screen");
     check(screen.wine && screen.scan, `wine gradient (#1c0a10 → #100407 → #060303) under 1px/3px scanlines`);
-    check(screen.bad === 0 && screen.animated === 0, `no shadow, filter, blur or CSS animation on v3's own parts of the call (${screen.bad}, ${screen.animated})`);
-    check(screen.brackets === 4 && screen.name === "LALALA", "Character A in four corner brackets, LALALA under it");
+    check(screen.bad === 0 && screen.animated === 0 && screen.charSpin, `no shadow/filter/blur; only Character A spins on compositor (${screen.bad}, ${screen.animated}, spin=${screen.charSpin})`);
+    check(screen.brackets === 0 && screen.name === null, "Character A has no corner brackets and no LALALA label");
     check(screen.overflow <= 0, `no sideways overflow (${screen.overflow})`);
 
     // ── connecting, then listening ──
@@ -204,10 +207,10 @@ async function run(server, size) {
       const el = document.querySelector("[data-v3-call-timer]");
       const s = getComputedStyle(el);
       const st = getComputedStyle(document.querySelector("[data-v3-call-state]"));
-      return { text: el.textContent, size: s.fontSize, color: s.color, nums: s.fontVariantNumeric, stateColor: st.color };
+      return { text: el.textContent, size: s.fontSize, stateSize: st.fontSize, color: s.color, nums: s.fontVariantNumeric, stateColor: st.color };
     })()`);
     check(/^\d\d:\d\d$/.test(timer.text), `timer MM:SS (${timer.text})`);
-    check(timer.size === `${size.timer}px` && timer.color === CYAN && /tabular-nums/.test(timer.nums), `timer ${timer.size}, cyan, tabular (${timer.color}, ${timer.nums})`);
+    check(timer.size === `${size.timer}px` && timer.size === timer.stateSize && timer.color === CYAN && /tabular-nums/.test(timer.nums), `timer ${timer.size} matches state (${timer.stateSize}), cyan, tabular (${timer.color}, ${timer.nums})`);
     check(timer.stateColor === CYAN, "state in cyan");
     await sleep(2_100);
     const later = await chrome.page(`document.querySelector("[data-v3-call-timer]").textContent`);
@@ -217,41 +220,69 @@ async function run(server, size) {
       const el = document.querySelector("[data-v3-incall] [data-v3-room]");
       const presence = el?.querySelector("[data-lalala-presence][data-lalala-room='call']");
       const canvas = presence?.querySelector(".fr-wv canvas[data-light]");
+      const body = presence?.querySelector(".fr-body");
+      const inner = presence?.querySelector(".fr-in");
+      const bk = presence?.querySelector(".fr-bk");
+      const rail = presence?.querySelector(".fr-rail");
+      const washEl = presence?.querySelector("[data-wash]");
+      const voiceEl = presence?.querySelector("[data-wash] .lalala-voice");
+      const liveRect = el?.closest(".v3-live")?.getBoundingClientRect();
+      const washRect = washEl?.getBoundingClientRect();
+      const washBg = washEl ? getComputedStyle(washEl).backgroundImage : "";
+      const voiceBg = voiceEl ? getComputedStyle(voiceEl).backgroundImage : "";
       const r = canvas?.getBoundingClientRect();
       return {
         presence: !!presence,
-        canvas: !!canvas && r.width > 200 && r.height > 60 && canvas.width > 0,
+        canvas: !!canvas && Math.abs(r.width - innerWidth) <= 2 && r.height >= 160 && canvas.width > 0,
+        canvasSize: r ? Math.round(r.width) + "x" + Math.round(r.height) : null,
+        boxless:
+          !!body &&
+          !!inner &&
+          getComputedStyle(body).backgroundColor === "rgba(0, 0, 0, 0)" &&
+          getComputedStyle(body).clipPath === "none" &&
+          getComputedStyle(inner).backgroundColor === "rgba(0, 0, 0, 0)" &&
+          getComputedStyle(bk).display === "none" &&
+          getComputedStyle(rail).display === "none",
+        washInside:
+          !!washRect &&
+          !!liveRect &&
+          washRect.top >= liveRect.top - 1 &&
+          washRect.bottom <= liveRect.bottom + 1 &&
+          /radial-gradient\\((?:ellipse\\s+)?\\d+%\\s+\\d+%/.test(washBg) &&
+          /radial-gradient\\((?:ellipse\\s+)?\\d+%\\s+\\d+%/.test(voiceBg),
         frame: presence?.querySelector(".fr")?.dataset.state ?? null,
-        wash: !!presence?.querySelector("[data-wash] .lalala-voice"),
+        wash: !!voiceEl,
         ascii: /[#!]{3}/.test(el?.textContent ?? ""),
       };
     })()`);
-    check(room.presence && room.canvas && room.wash, `the device bar's room: Presence's frame, its wave canvas and the listening wash (${JSON.stringify(room)})`);
+    check(room.presence && room.canvas && room.wash && room.boxless && room.washInside, `full-width boxless wave canvas (${room.canvasSize}), contained soft-fade wash (${JSON.stringify(room)})`);
     check(room.frame === "listening", `Presence's frame follows the call (${room.frame})`);
     check(!room.ascii && !(await chrome.page(`!!document.querySelector("[data-v3-wave]")`)), "no ASCII imitation of the wave");
 
-    // ── Character A: rests while listening ──
-    await sleep(1_200);
-    const resting = await frames("[data-v3-char]", 1_000);
-    const restMode = await chrome.page(`document.querySelector("[data-v3-char]").dataset.mode`);
-    check(restMode === "rest" && resting === 0, `listening: Character A rests and stops drawing (${restMode}, ${resting} frames in 1 s)`);
+    // ── Character A: always spins slowly on compositor, zero DOM text mutations, pauses when hidden ──
+    await sleep(600);
+    const listenMut = await frames("[data-v3-char]", 800);
+    const listenChar = await chrome.page(`(() => { const el = document.querySelector("[data-v3-char]"); const s = getComputedStyle(el); return { mode: el.dataset.mode, anim: s.animationName, state: s.animationPlayState }; })()`);
+    check(listenChar.mode === "rest" && listenChar.anim === "v3-char-spin" && listenChar.state === "running" && listenMut === 0, `listening: Character A spins on compositor with 0 DOM mutations (${JSON.stringify(listenChar)}, ${listenMut})`);
     const lines = await chrome.page(`document.querySelector("[data-v3-char]").textContent.split("\\n").filter(Boolean)`);
     check(lines.length >= 20 && lines.every((line) => line.length <= 44) && lines.join("").replace(/\s/g, "").length > 200, `Character A is the mark as text (${lines.length} rows)`);
 
-    // ── thinking: it turns, ≤ 25 fps; hidden, it stops ──
+    // ── thinking: still spinning on compositor, 0 DOM mutations; hidden pauses it ──
     await bridge({ type: "active", value: true });
     await waitState("THINKING");
-    const turning = await frames("[data-v3-char]", 2_000);
-    check(turning >= 20 && turning <= 52, `thinking: Character A turns at ≤ 25 fps (${turning} frames in 2 s)`);
+    const thinkMut = await frames("[data-v3-char]", 800);
+    const thinkAnim = await chrome.page(`(() => { const s = getComputedStyle(document.querySelector("[data-v3-char]")); return { anim: s.animationName, state: s.animationPlayState }; })()`);
+    check(thinkAnim.anim === "v3-char-spin" && thinkAnim.state === "running" && thinkMut === 0, `thinking: Character A spins on compositor with 0 DOM mutations (${JSON.stringify(thinkAnim)}, ${thinkMut})`);
     await hidden(true);
     await sleep(150);
-    const whileHidden = await frames("[data-v3-char]", 1_000);
+    const pausedState = await chrome.page(`getComputedStyle(document.querySelector("[data-v3-char]")).animationPlayState`);
     await hidden(false);
-    const back = await frames("[data-v3-char]", 800);
-    check(whileHidden === 0, `hidden page: Character A stops (${whileHidden} frames)`);
-    check(back > 0, `shown again: it turns again (${back} frames)`);
+    await sleep(100);
+    const resumedState = await chrome.page(`getComputedStyle(document.querySelector("[data-v3-char]")).animationPlayState`);
+    check(pausedState === "paused", `hidden page: Character A spin pauses (${pausedState})`);
+    check(resumedState === "running", `shown again: Character A spin resumes (${resumedState})`);
 
-    // ── speaking: the last sentence, a tap stops the reply ──
+    // ── speaking: caption syncs to actual audio clock (sentence 1 first, word highlight advances, then sentence 2) ──
     const now = new Date().toISOString();
     await bridge({
       type: "row",
@@ -259,17 +290,47 @@ async function run(server, size) {
     });
     await bridge({ type: "active", value: false });
     await waitState("SPEAKING", 60_000);
-    const speakingMode = await chrome.page(`document.querySelector("[data-v3-char]").dataset.mode`);
-    check(speakingMode === "spin", `speaking: Character A turns (${speakingMode})`);
-    await chrome.until(`/bench is done|small model|memory|names|this device/.test(document.querySelector("[data-v3-said]")?.textContent ?? "")`, "the spoken sentence", 10_000);
-    await chrome.until(`!!document.querySelector("[data-v3-said] em")`, "the previous sentence", 20_000).catch(() => {});
-    const said = await chrome.page(`(() => {
+    const speakingMode = await chrome.page(`(() => { const el = document.querySelector("[data-v3-char]"); const s = getComputedStyle(el); return { mode: el.dataset.mode, state: s.animationPlayState }; })()`);
+    check(speakingMode.mode === "spin" && speakingMode.state === "running", `speaking: Character A spins on compositor (${JSON.stringify(speakingMode)})`);
+    await chrome.until(`!!document.querySelector("[data-v3-said] [data-v3-word='now']")`, "live word highlight in caption", 10_000);
+    const firstCaption = await chrome.page(`(() => {
       const el = document.querySelector("[data-v3-said]");
       const em = el.querySelector("em");
-      return { text: el.textContent, color: getComputedStyle(el).color, previous: em ? getComputedStyle(em).color : null };
+      const nowWord = el.querySelector("[data-v3-word='now']");
+      return {
+        text: el.textContent,
+        em: em?.textContent ?? null,
+        word: nowWord?.textContent.trim() ?? null,
+        wordIndex: Number(el.dataset.wordIndex ?? -1),
+        wordColor: nowWord ? getComputedStyle(nowWord).color : null,
+      };
     })()`);
-    check(said.color === "rgb(245, 238, 226)", `the sentence being said, warm white (${said.text.slice(0, 60)}…)`);
-    check(said.previous === null || said.previous !== said.color, `the one before it dim (${said.previous})`);
+    check(
+      /The bench is done\./.test(firstCaption.text) && firstCaption.em === null && firstCaption.wordColor === CYAN,
+      `sentence 1 highlights first without jumping ahead to sentence 2 (${JSON.stringify(firstCaption)})`,
+    );
+    // Wait for sentence 2 to actually begin playing: sentence 1 is replaced cleanly by sentence 2 alone (no previous line).
+    await chrome.until(`/small model/.test(document.querySelector("[data-v3-said]")?.textContent ?? "")`, "sentence 2 playing after sentence 1", 20_000);
+    const secondA = await chrome.page(`(() => {
+      const el = document.querySelector("[data-v3-said]");
+      const em = el.querySelector("em");
+      const nowWord = el.querySelector("[data-v3-word='now']");
+      return {
+        text: el.textContent,
+        color: getComputedStyle(el).color,
+        hasPrev: !!em || /The bench is done/.test(el.textContent ?? ""),
+        word: nowWord?.textContent.trim() ?? null,
+        wordIndex: Number(el.dataset.wordIndex ?? -1),
+      };
+    })()`);
+    await sleep(900);
+    const secondB = await chrome.page(`(() => {
+      const el = document.querySelector("[data-v3-said]");
+      return { text: el.textContent, wordIndex: Number(el.dataset.wordIndex ?? -1) };
+    })()`);
+    check(secondA.color === "rgb(245, 238, 226)", `the sentence being said, warm white (${secondA.text.slice(0, 60)}…)`);
+    check(!secondA.hasPrev, `only the current sentence shows, no previous line (${secondA.text.slice(0, 60)}…)`);
+    check(secondB.wordIndex > secondA.wordIndex || secondB.text !== secondA.text, `caption word highlight advances with audio (${secondA.wordIndex} → ${secondB.wordIndex})`);
     if ((await state()) === "SPEAKING") await chrome.screenshot(NodePath.join(SHOTS, size.shot));
     if ((await state()) === "SPEAKING") {
       await chrome.click("[data-v3-said]");
@@ -608,7 +669,7 @@ async function hearingState(server) {
   try {
     await page.chrome.click("[data-v3-call]");
     await page.waitState("HEARING", LISTENING_MS);
-    await sleep(400);
+    await page.chrome.until(`Number(document.querySelector("[data-v3-room] .lalala-voice")?.style.opacity || 0) > 0.05`, "hearing wash active", 6_000).catch(() => {});
     const wash = await page.chrome.page(`Number(document.querySelector("[data-v3-room] .lalala-voice")?.style.opacity || 0)`);
     check(wash > 0, `hearing: the user's voice fills the wash (${wash})`);
     await page.shot("hearing", "the user's voice in the room");

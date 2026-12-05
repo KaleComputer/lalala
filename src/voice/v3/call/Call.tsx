@@ -1,11 +1,11 @@
 // The call, v3: full screen (Character A, the state, the timer, the wave, the last sentence and three
 // controls) or the strip above the tabs while the user looks at something else. Loaded on the first
 // call with the speech code, never with the chat.
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { activeSpeech } from "../../browserSpeech/browser";
 import { narrowbandCall } from "../../callRoute";
-import { onAir, subscribeOnAir } from "../../onAir";
+import { onAir, subscribeOnAir, wordSpans } from "../../onAir";
 import { replyVoice, setMicDeviceId, speechModelName, useMicDeviceId } from "../../settingsStore";
 import { micLabel, subscribeMicLabel } from "../../speech";
 import { SIGNED_OUT_TEXT } from "../../voiceErrors";
@@ -232,22 +232,33 @@ const plain = (text: string) => text.replace(/ /g, " ");
 
 // ── the full screen ──
 
-/** The sentence being said under the room, the one before it dim; a tap while it speaks stops the reply. */
+/** The sentence being said under the wave, tracking the live word on the audio clock; a tap stops the reply. */
 function Said({ engine, state }: { readonly engine: VoiceEngine; readonly state: CallState }) {
   const said = useSyncExternalStore(subscribeOnAir, onAir, onAir);
   const speaking = state === "SPEAKING";
+  const words = useMemo(() => (said.current ? wordSpans(said.current) : []), [said.current]);
+  const track = speaking && said.active && said.wordIndex >= 0 && words.length > 0;
   return (
     <button
       type="button"
       className="v3-said"
       data-v3-said=""
       data-kind="said"
+      data-word-index={track ? said.wordIndex : undefined}
       aria-label={speaking ? "Stop the reply" : undefined}
       disabled={!speaking}
       onClick={speaking ? engine.stopReply : undefined}
     >
-      {said.previous ? <em>{said.previous} </em> : null}
-      {said.current ?? ""}
+      {track
+        ? words.map((item, index) => (
+            <span
+              key={index}
+              data-v3-word={index < said.wordIndex ? "past" : index === said.wordIndex ? "now" : "next"}
+            >
+              {item.token}
+            </span>
+          ))
+        : (said.current ?? "")}
     </button>
   );
 }
@@ -328,14 +339,7 @@ export function CallScreen({
       </header>
 
       <div className="v3-who">
-        <div className="v3-lock">
-          <i className="v3-brk tl" />
-          <i className="v3-brk tr" />
-          <i className="v3-brk bl" />
-          <i className="v3-brk br" />
-          <pre ref={character} className="v3-char" data-v3-char="" aria-hidden="true" />
-        </div>
-        <div className="v3-who-name">LALALA</div>
+        <pre ref={character} className="v3-char" data-v3-char="" aria-hidden="true" />
         <div className="v3-who-state" data-v3-call-state="" role="status">
           {state}
         </div>

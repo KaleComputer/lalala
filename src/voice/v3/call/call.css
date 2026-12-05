@@ -1,7 +1,7 @@
 /* lalala v3's call: full screen over everything, wine-dark, top lighter than bottom, under static 1 px
-   red scanlines every 3 px; Character A in four thin red corner brackets, the state and timer in cyan,
-   the voice as a cyan band of glyphs, three cut-corner controls. Nothing blurs, glows or casts a
-   shadow; the scanlines never move. Colours come from the look's tokens (Paper and T3 dress it too). */
+   red scanlines every 3 px; Character A slowly turning on the compositor, the state and timer in cyan,
+   full-width flowing waveforms without a bar container, three cut-corner controls. Colours come from
+   the look's tokens (Paper and T3 dress it too). */
 
 [data-v3] {
   --v3-call-top: #1c0a10;
@@ -60,65 +60,41 @@
 }
 
 /* ── Character A ── */
+@keyframes v3-char-spin {
+  from {
+    transform: perspective(520px) rotateY(0deg);
+  }
+  to {
+    transform: perspective(520px) rotateY(360deg);
+  }
+}
 .v3-who {
   flex: none;
+  margin-top: -18px;
   display: flex;
   flex-direction: column;
   align-items: center;
 }
-.v3-lock {
-  position: relative;
-  padding: 14px 20px;
-}
-.v3-brk {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  border: 0 solid var(--v3-line);
-}
-.v3-brk.tl {
-  left: 0;
-  top: 0;
-  border-width: 1px 0 0 1px;
-}
-.v3-brk.tr {
-  right: 0;
-  top: 0;
-  border-width: 1px 1px 0 0;
-}
-.v3-brk.bl {
-  left: 0;
-  bottom: 0;
-  border-width: 0 0 1px 1px;
-}
-.v3-brk.br {
-  right: 0;
-  bottom: 0;
-  border-width: 0 1px 1px 0;
-}
 .v3-char {
   margin: 0;
   font: 400 8px/1 var(--v3-fm);
-  /* One glyph per ch, whatever its box inherits (the chat's name line spaces its letters): 44 columns
-     fill the 44ch box exactly, so the mark sits centred in its brackets. */
+  /* One glyph per ch, whatever its box inherits: 44 columns fill the 44ch box cleanly. */
   letter-spacing: 0;
   color: var(--v3-ink);
   white-space: pre;
-  /* 44 × 24 glyphs, held at their size so a frame never moves anything around it. */
+  /* 44 × 24 glyphs, held at their size so frames never shift layout. */
   width: 44ch;
   height: 24em;
   overflow: hidden;
   contain: strict;
+  transform-origin: 50% 50%;
+  animation: v3-char-spin 14s linear infinite;
 }
-.v3-who-name {
-  margin-top: 10px;
-  font: 700 15px/1 var(--v3-fd);
-  letter-spacing: 0.3em;
-  text-indent: 0.3em;
-  color: var(--v3-ink);
+.v3-char[data-hidden] {
+  animation-play-state: paused;
 }
 .v3-who-state {
-  margin-top: 9px;
+  margin-top: 10px;
   font: 400 10px/1 var(--v3-fm);
   letter-spacing: 0.12em;
   color: var(--v3-cyan);
@@ -130,9 +106,9 @@
   color: var(--v3-yellow);
 }
 .v3-timer {
-  margin-top: 22px;
-  font: 500 46px/1 var(--v3-fd);
-  letter-spacing: 0.06em;
+  margin-top: 6px;
+  font: 400 10px/1 var(--v3-fm);
+  letter-spacing: 0.12em;
   color: var(--v3-cyan);
   font-variant-numeric: tabular-nums;
 }
@@ -146,13 +122,14 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 20px;
-  padding: 0 22px;
+  gap: 18px;
+  padding: 0;
   overflow: hidden;
 }
 .v3-said {
   max-width: 30em;
   min-height: 1.4em;
+  padding: 0 22px;
   text-align: center;
   font: 400 17px/1.4 var(--v3-fs);
   color: var(--v3-ink);
@@ -165,9 +142,14 @@
 .v3-said:disabled {
   cursor: default;
 }
-.v3-said em {
-  font-style: normal;
-  color: var(--v3-ink-faint);
+.v3-said [data-v3-word="past"] {
+  color: var(--v3-ink);
+}
+.v3-said [data-v3-word="now"] {
+  color: var(--v3-cyan);
+}
+.v3-said [data-v3-word="next"] {
+  color: var(--v3-ink-dim);
 }
 
 /* ── the three controls ── */
@@ -371,9 +353,6 @@
   .v3-char {
     font-size: 10px;
   }
-  .v3-timer {
-    font-size: 56px;
-  }
   .v3-said {
     font-size: 20px;
   }
@@ -411,28 +390,36 @@
   }
 }
 
-/* Short phones (and a phone's keyboard): the mark gets smaller before anything is cut. */
+/* Short phones (and a phone's keyboard): the mark and wave shrink before anything is cut. */
 @media (max-height: 760px) {
   .v3-char {
     font-size: 6.5px;
   }
-  .v3-timer {
-    margin-top: 14px;
-    font-size: 40px;
-  }
   .v3-live {
     gap: 12px;
   }
+  .v3-room [data-lalala-presence][data-lalala-room="call"] {
+    --bar-row: 96px;
+    --bar-wave: 168px;
+  }
+  .v3-room[data-v3-room="call"] {
+    padding-block: 36px;
+  }
 }
 
-/* ── the device bar's room (VoiceRoom: Presence's frame, its wave, the wash, the notes, the defrag), as it
-   is on the bar, placed in the call and in the strip: only where it sits and how tall changes. The bar's
-   call timer, tabs, rail and START plate stay out (the call has its own timer and controls). ── */
+@media (prefers-reduced-motion: reduce) {
+  .v3-char {
+    animation: none;
+  }
+}
+
+/* ── the voice room (VoiceRoom): full-bleed edge-to-edge waveforms in the full call screen without
+   the device bar's box/frame, and compact inside the minimized strip. ── */
 .v3-room {
   flex: none;
   width: 100%;
-  max-width: 780px;
-  padding: 0 12px;
+  max-width: none;
+  padding: 0;
 }
 .v3-room [data-lalala-presence] .bar {
   position: relative;
@@ -450,12 +437,13 @@
   --rl-end: 8px;
 }
 .v3-room [data-lalala-presence][data-lalala-room="call"] {
-  --bar-row: 60px;
-  --bar-wave: 128px;
+  --bar-row: 120px;
+  --bar-wave: 216px;
+  --cut: 0px;
 }
-/* The wave reaches above and below its row: the room keeps that space so nothing overlaps it. */
+/* Full-screen call wave reaches above and below its row: keep that room so nothing overlaps it. */
 .v3-room[data-v3-room="call"] {
-  padding-block: 34px;
+  padding-block: 48px;
 }
 .v3-strip-room {
   flex: 1;
@@ -477,10 +465,10 @@
 }
 @media (min-width: 900px) {
   .v3-room [data-lalala-presence][data-lalala-room="call"] {
-    --bar-row: 68px;
-    --bar-wave: 150px;
+    --bar-row: 140px;
+    --bar-wave: 248px;
   }
   .v3-room[data-v3-room="call"] {
-    padding-block: 40px;
+    padding-block: 54px;
   }
 }

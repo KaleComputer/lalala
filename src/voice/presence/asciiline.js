@@ -73,8 +73,8 @@ void main() {
   float t = uState.x;
   float amp;
   if (uMode < 0.5) {
-    // Two sines travelling at different speeds: a calm, always-changing waveform.
-    float w = 0.62 * sin(u * span * 0.21 - t * 3.0) + 0.38 * sin(u * span * 0.53 + t * 1.9);
+    // Two sines travelling left to right at different speeds: a calm, always-changing waveform.
+    float w = 0.62 * sin(u * span * 0.21 - t * 3.0) + 0.38 * sin(u * span * 0.53 - t * 1.9);
     amp = 0.18 + 0.82 * abs(w);
   } else if (uMode < 1.5) {
     // A bright head sweeping left to right every 2.2 s, a fading trail behind it.

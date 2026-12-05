@@ -202,6 +202,7 @@ async function run(server, size) {
     // ── shared 8px cuts, composer geometry (+ === composer box), even 1px tick rail, pinned live line ──
     const chromeGeom = await chrome.page(`(() => {
       const plus = document.querySelector("[data-v3-plus]");
+      const frame = document.querySelector("[data-v3-composer-frame]");
       const box = document.querySelector("[data-v3-composer-box]");
       const send = document.querySelector("[data-v3-composer] .v3-send");
       const live = document.querySelector("[data-v3-live]");
@@ -211,6 +212,9 @@ async function run(server, size) {
       const liveTime = live?.querySelector("time");
       const nav = document.querySelector("[data-v3-nav]");
       const rail = nav ? getComputedStyle(nav, "::before") : null;
+      const boxSurface = box ? getComputedStyle(box, "::before") : null;
+      const frameL = frame ? getComputedStyle(frame, "::before") : null;
+      const frameR = frame ? getComputedStyle(frame, "::after") : null;
       const cutOf = (el) => {
         if (!el) return null;
         const s = getComputedStyle(el);
@@ -223,6 +227,8 @@ async function run(server, size) {
         plusCut: cutOf(plus),
         boxCut: cutOf(box),
         sendCut: cutOf(send),
+        boxSurfaceBg: boxSurface?.backgroundImage ?? "",
+        frameBrackets: frameL?.width === "4px" && frameR?.width === "4px" && frameL?.borderLeftWidth === "1px" && frameR?.borderRightWidth === "1px",
         plusH: pr?.height ?? 0,
         boxH: br?.height ?? 0,
         plusTop: pr?.top ?? 0,
@@ -241,6 +247,7 @@ async function run(server, size) {
       };
     })()`);
     check(isCut8(chromeGeom.plusCut) && isCut8(chromeGeom.boxCut) && isCut8(chromeGeom.sendCut), "standalone +, composer box, and send button all use 8px TL+BR cut");
+    check(chromeGeom.frameBrackets && /repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "composer box carries the bar-box chrome (side brackets, scanlines, tick rail)");
     check(Math.abs(chromeGeom.plusH - chromeGeom.boxH) <= 1 && Math.abs(chromeGeom.plusTop - chromeGeom.boxTop) <= 1, `+ matches composer box height and top (${chromeGeom.plusH.toFixed(1)} vs ${chromeGeom.boxH.toFixed(1)} px, top ${chromeGeom.plusTop.toFixed(1)} vs ${chromeGeom.boxTop.toFixed(1)})`);
     check(
       chromeGeom.liveAboveComposer &&

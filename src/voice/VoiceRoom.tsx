@@ -149,6 +149,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
   const readAnalysis = useEffectEvent(() => props.analysis?.() ?? null);
   const hearing = useEffectEvent(() => props.state === "hearing");
   const speaking = useEffectEvent(() => props.state === "speaking");
+  const isCall = props.variant === "call";
   const isStrip = props.variant === "strip";
   const compacting = useEffectEvent(() => props.compacting?.active === true);
   const fill = useEffectEvent(() => downloadFill(props.models));
@@ -217,6 +218,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
     const light = createCallWave(canvas, {
       reduced,
       lightweight: isStrip,
+      fullBleed: isCall,
       wash: root.querySelector("[data-wash]"),
       // A look may hide the wave for some states (voiceBar.css decides; the cyberpunk look while connecting
       // and with no signal), and the compacting defrag covers it: then the wave draws nothing at all. Read once
@@ -238,6 +240,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
         return {
           look: frame.look,
           audio: frame.audio,
+          hearing: hearing(),
           reading: false,
           open: compacting() || hiddenFor.hidden,
         };
@@ -273,7 +276,7 @@ export function VoiceRoom(props: VoiceRoomProps) {
     const tick = () => {
       handle = 0;
       handleIsRaf = false;
-      if (stopped) return;
+      if (stopped || document.hidden) return;
       const isSpeaking = speaking();
       const isHearing = hearing();
       // The minimized strip sits behind typing in Chat: skip audio FFT reads unless voice is active.
@@ -322,15 +325,21 @@ export function VoiceRoom(props: VoiceRoomProps) {
       }
     };
     wakeRef.current = () => {
-      if (stopped) return;
+      if (stopped || document.hidden) return;
       cancelPending();
       handleIsRaf = true;
       handle = window.requestAnimationFrame(tick);
     };
+    const onVisibility = () => {
+      if (document.hidden) cancelPending();
+      else wakeRef.current?.();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     tick();
     return () => {
       stopped = true;
       wakeRef.current = null;
+      document.removeEventListener("visibilitychange", onVisibility);
       cancelPending();
       talk?.removeEventListener("click", onTalk);
       light.dispose();
