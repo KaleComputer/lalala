@@ -197,13 +197,13 @@
 
 /* ── top bar ── */
 .v3-top {
-  height: 54px;
+  height: 56px;
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 0 10px;
+  gap: 10px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--v3-line);
 }
 .v3-brand {
@@ -223,95 +223,111 @@
 .v3-top-r {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex: none;
 }
-.v3-act,
-.v3-call {
-  height: 40px;
-  padding: 0 8px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  white-space: nowrap;
-  font: 600 9px/1 var(--v3-fd);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+.v3-ib {
+  width: 48px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--v3-red);
+  font-size: 18px;
+  background: var(--v3-surface);
   --cut-tl: var(--v3-cut);
   --cut-br: var(--v3-cut);
-}
-.v3-act {
-  min-width: 54px;
-  color: var(--v3-hud-ink);
-  background: var(--v3-surface);
   --cut-line: var(--v3-line);
 }
-.v3-act .v3-icon {
-  color: var(--v3-red);
-  font-size: 14px;
-}
-.v3-act[data-hot] {
-  background: color-mix(in srgb, var(--v3-red) 20%, var(--v3-surface));
-  color: var(--v3-ink);
-  --cut-line: var(--v3-red);
-}
 .v3-call {
-  min-width: 58px;
+  height: 44px;
+  min-width: 100px;
+  padding: 0 14px 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   background: var(--v3-yellow);
   color: var(--v3-on-yellow);
-  font-weight: 700;
+  font: 700 12px/1 var(--v3-fd);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
   --cut-line: transparent;
 }
 .v3-call .v3-icon {
-  font-size: 14px;
+  font-size: 15px;
   stroke-width: 2.2;
 }
 .v3-call[data-live] {
-  background: color-mix(in srgb, var(--v3-cyan) 12%, var(--v3-surface));
-  color: var(--v3-cyan);
-  --cut-line: var(--v3-cyan);
+  background: var(--v3-red);
+  color: var(--v3-deep);
 }
-@keyframes v3-live-bar {
-  0%, 100% { transform: scaleY(0.35); }
-  50% { transform: scaleY(1); }
-}
-.v3-live-wave {
-  height: 14px;
-  display: inline-flex;
+.v3-chip {
+  height: 44px;
+  padding: 0 12px;
+  display: none;
   align-items: center;
-  gap: 2.5px;
-}
-.v3-live-wave i {
-  display: block;
-  width: 2px;
-  height: 12px;
-  background: currentColor;
-  transform-origin: center;
-  animation: v3-live-bar 1.1s ease-in-out infinite;
-}
-.v3-live-wave i:nth-child(2) {
-  height: 14px;
-  animation-delay: -0.35s;
-}
-.v3-live-wave i:nth-child(3) {
-  height: 10px;
-  animation-delay: -0.7s;
-}
-.v3-call[data-starting] .v3-live-wave i {
-  animation-duration: 1.8s;
-}
-.v3-top-note {
-  flex: none;
-  padding: 6px 14px;
-  border-bottom: 1px solid var(--v3-line-soft);
+  gap: 8px;
   background: var(--v3-surface);
+  color: var(--v3-hud-ink);
+  font: 600 11px/1 var(--v3-fd);
+  letter-spacing: var(--v3-track);
+  text-transform: uppercase;
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: var(--v3-line);
+}
+.v3-chip .v3-icon {
   color: var(--v3-red);
-  font: 400 10px/1.2 var(--v3-fm);
+  font-size: 14px;
+}
+
+/* ── the "…" menu ── */
+.v3-menu-wrap {
+  position: relative;
+}
+.v3-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: -60px;
+  width: min(288px, calc(100vw - 20px));
+  padding: 6px;
+  background: var(--v3-surface);
+  --cut-br: var(--v3-cut-l);
+  --cut-line: var(--v3-line);
+}
+.v3-menu button {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 10px;
+  font-size: 14.5px;
+  text-align: left;
+  color: var(--v3-ink);
+}
+.v3-menu button + button {
+  border-top: 1px solid color-mix(in srgb, var(--v3-red) 12%, transparent);
+}
+.v3-menu button:hover,
+.v3-menu button[data-hot] {
+  background: color-mix(in srgb, var(--v3-red) 9%, transparent);
+}
+.v3-menu .v3-icon {
+  color: var(--v3-red);
+  font-size: 16px;
+}
+.v3-menu small {
+  margin-left: auto;
+  font: 400 9.5px/1 var(--v3-fm);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  text-align: center;
+  color: var(--v3-ink-faint);
+  white-space: nowrap;
 }
 
 /* ── chat ── */
@@ -896,25 +912,14 @@
 /* ── desktop: chat in a 760 px column, the tabs a bar under it ── */
 @media (min-width: 900px) {
   .v3-top {
-    height: 58px;
+    height: 60px;
     padding: 0 20px;
-    gap: 12px;
   }
-  .v3-top-r {
-    gap: 8px;
+  .v3-chip {
+    display: flex;
   }
-  .v3-act,
-  .v3-call {
-    height: 38px;
-    min-width: 0;
-    padding: 0 12px;
-    flex-direction: row;
-    gap: 7px;
-    font-size: 10.5px;
-    letter-spacing: var(--v3-track);
-  }
-  .v3-call {
-    padding: 0 13px 0 11px;
+  .v3-menu {
+    right: 0;
   }
   .v3-msgs {
     padding: 24px 0 4px;
@@ -965,8 +970,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .v3-caret,
-  .v3-compaction[data-running] span::after,
-  .v3-live-wave i {
+  .v3-compaction[data-running] span::after {
     animation: none;
   }
 }

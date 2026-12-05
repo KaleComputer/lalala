@@ -95,6 +95,7 @@ export function CanvasRow() {
           className="v3-cvtab v3-cvplus"
           data-v3-canvas-more=""
           aria-label="Canvases: new, rename, templates, tidy, delete"
+          title="Canvas actions"
           aria-expanded={panel !== null}
           onClick={() => setPanel((open) => (open === null ? "menu" : null))}
         >
@@ -126,52 +127,64 @@ export function CanvasRow() {
               <button
                 type="button"
                 data-v3-canvas-action="new"
+                aria-label="New canvas"
+                title="New canvas"
                 onClick={() => {
                   api.create();
                   setPanel("rename");
                 }}
               >
                 <Icon name="plus" />
-                <span>New canvas</span>
               </button>
               {current ? (
                 <>
-                  <button type="button" data-v3-canvas-action="rename" onClick={() => setPanel("rename")}>
+                  <button
+                    type="button"
+                    data-v3-canvas-action="rename"
+                    aria-label="Rename canvas"
+                    title="Rename canvas"
+                    onClick={() => setPanel("rename")}
+                  >
                     <Icon name="pencil" />
-                    <span>Rename</span>
-                    <small>
-                      <StreamerText text={current.name} />
-                    </small>
                   </button>
-                  <button type="button" data-v3-canvas-action="template" onClick={() => setPanel("templates")}>
-                    <Icon name="layout-dashboard" />
-                    <span>Add a template card</span>
+                  <button
+                    type="button"
+                    data-v3-canvas-action="template"
+                    aria-label="Add a template card"
+                    title="Add a template card"
+                    onClick={() => setPanel("templates")}
+                  >
+                    <Icon name="file-text" />
                   </button>
                   <button
                     type="button"
                     data-v3-canvas-action="starter"
+                    aria-label="Starter"
+                    title="Starter"
                     onClick={() => {
                       api.openStarter?.();
                       close();
                     }}
                   >
-                    <Icon name="chevron-right" />
-                    <span>Starter</span>
+                    <Icon name="sparkles" />
                   </button>
                   <button
                     type="button"
                     data-v3-canvas-action="tidy"
+                    aria-label="Tidy"
+                    title="Tidy"
                     onClick={() => {
                       api.tidy();
                       close();
                     }}
                   >
-                    <Icon name="fold-vertical" />
-                    <span>Tidy</span>
+                    <Icon name="layout-grid" />
                   </button>
                   <button
                     type="button"
                     data-v3-canvas-action="settle"
+                    aria-label="Settle: archive finished threads"
+                    title="Settle: archive finished threads"
                     disabled={!connected || settling}
                     onClick={() => {
                       setSettling(true);
@@ -179,13 +192,17 @@ export function CanvasRow() {
                       void settleBrainThread("user").finally(() => setSettling(false));
                     }}
                   >
-                    <Icon name="check" />
-                    <span>Settle</span>
-                    <small>Archive finished threads</small>
+                    <Icon name="archive" />
                   </button>
-                  <button type="button" data-v3-canvas-action="delete" data-danger="" onClick={() => setPanel("delete")}>
+                  <button
+                    type="button"
+                    data-v3-canvas-action="delete"
+                    data-danger=""
+                    aria-label="Delete canvas"
+                    title="Delete canvas"
+                    onClick={() => setPanel("delete")}
+                  >
                     <Icon name="trash-2" />
-                    <span>Delete canvas</span>
                   </button>
                 </>
               ) : null}
@@ -210,7 +227,7 @@ export function CanvasRow() {
                 data-v3-canvas-name=""
                 onFocus={(event) => event.currentTarget.select()}
               />
-              <button type="submit" aria-label="Save name">
+              <button type="submit" aria-label="Save name" title="Save name">
                 <Icon name="check" />
               </button>
             </form>
@@ -232,9 +249,8 @@ export function CanvasRow() {
                   <small>{template.description}</small>
                 </button>
               ))}
-              <button type="button" onClick={() => setPanel("menu")}>
-                <Icon name="chevron-down" />
-                <span>Back</span>
+              <button type="button" className="v3-cvback" onClick={() => setPanel("menu")} aria-label="Back" title="Back">
+                <Icon name="arrow-left" />
               </button>
             </>
           ) : null}
@@ -244,13 +260,15 @@ export function CanvasRow() {
                 Delete the canvas “<StreamerText text={current.name} />” and its layout? Its cards stay in the code.
               </p>
               <div className="v3-cvconfirm-row">
-                <button type="button" onClick={() => setPanel("menu")}>
-                  <span>Cancel</span>
+                <button type="button" onClick={() => setPanel("menu")} aria-label="Cancel" title="Cancel">
+                  <Icon name="x" />
                 </button>
                 <button
                   type="button"
                   data-danger=""
                   data-v3-canvas-action="delete-confirm"
+                  aria-label="Delete"
+                  title="Delete"
                   data-agent-confirm={`Deletes the canvas “${current.name}” and its layout; its cards stay in the code`}
                   onClick={() => {
                     api.remove(current.id);
@@ -258,7 +276,6 @@ export function CanvasRow() {
                   }}
                 >
                   <Icon name="trash-2" />
-                  <span>Delete</span>
                 </button>
               </div>
             </>

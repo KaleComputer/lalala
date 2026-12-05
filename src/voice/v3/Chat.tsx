@@ -388,8 +388,8 @@ export const Chat = memo(function Chat({
             <div className="v3-held" role="status" data-v3-held="" data-cut="">
               <Icon name="triangle-alert" />
               <span>{heldMessage}</span>
-              <button type="button" onClick={onRetryHeld}>
-                Retry
+              <button type="button" onClick={onRetryHeld} aria-label="Retry" title="Retry">
+                <Icon name="rotate-cw" />
               </button>
             </div>
           ) : null}

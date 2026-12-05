@@ -113,9 +113,15 @@ export function AgentThread({
   return (
     <section className="v3-thread" data-v3-thread={id}>
       <header className="v3-thread-head">
-        <button type="button" className="v3-thread-back" data-v3-thread-back="" onClick={onBack} aria-label="Back to the agents">
-          <Icon name="chevron-right" />
-          <span>Agents</span>
+        <button
+          type="button"
+          className="v3-thread-back"
+          data-v3-thread-back=""
+          onClick={onBack}
+          aria-label="Back to the agents"
+          title="Back to the agents"
+        >
+          <Icon name="arrow-left" />
         </button>
         <div className="v3-thread-title">
           <p>
@@ -131,7 +137,7 @@ export function AgentThread({
           ) : null}
         </div>
         {run?.link ? (
-          <a className="v3-thread-open" href={run.link} target="_blank" rel="noopener" title="Open in T3 Code">
+          <a className="v3-thread-open" href={run.link} target="_blank" rel="noopener" title="Open in T3 Code" aria-label="Open in T3 Code">
             <Icon name="arrow-up-right" />
           </a>
         ) : null}
@@ -166,7 +172,7 @@ export function AgentThread({
             aria-label="Message this agent"
             data-v3-thread-input=""
           />
-          <button type="submit" disabled={draft.trim() === "" || sending} aria-label="Send" data-v3-thread-send="">
+          <button type="submit" disabled={draft.trim() === "" || sending} aria-label="Send" title="Send" data-v3-thread-send="">
             <Icon name="arrow-up" />
           </button>
         </form>

@@ -413,9 +413,16 @@ function Factories({ onSend, desk }: { readonly onSend: (text: string) => boolea
             <span>{factory.name}</span>
           </button>
         ))}
-        <button type="button" className="v3-fact-b v3-fact-new" data-cut="" data-v3-factory-new="" onClick={() => setEditing("new")}>
+        <button
+          type="button"
+          className="v3-fact-b v3-fact-new"
+          data-cut=""
+          data-v3-factory-new=""
+          aria-label="New factory"
+          title="New factory"
+          onClick={() => setEditing("new")}
+        >
           <Icon name="plus" />
-          <span>New</span>
         </button>
       </div>
       {problem !== null ? <p className="v3-problem">{problem}</p> : null}
@@ -486,7 +493,7 @@ function FactoryDialog({
         <header>
           <Icon name="factory" />
           <b>{current ? "Change factory" : "New factory"}</b>
-          <button type="button" className="v3-dialog-x" aria-label="Close" onClick={onClose}>
+          <button type="button" className="v3-dialog-x" aria-label="Close" title="Close" onClick={onClose}>
             <Icon name="x" />
           </button>
         </header>
@@ -527,6 +534,8 @@ function FactoryDialog({
               data-cut=""
               data-v3-factory-delete=""
               data-hot={confirm ? "" : undefined}
+              aria-label={confirm ? "Tap again to delete" : "Delete factory"}
+              title={confirm ? "Tap again to delete" : "Delete factory"}
               onClick={() => {
                 if (!confirm) return setConfirm(true);
                 onSave(removeFactory(list, current.id));
@@ -534,12 +543,18 @@ function FactoryDialog({
               }}
             >
               <Icon name="trash-2" />
-              {confirm ? "Tap again" : "Delete"}
             </button>
           ) : null}
-          <button type="submit" className="v3-dialog-save" data-cut="" disabled={!ok} data-v3-factory-save="">
+          <button
+            type="submit"
+            className="v3-dialog-save"
+            data-cut=""
+            disabled={!ok}
+            data-v3-factory-save=""
+            aria-label="Save factory"
+            title="Save factory"
+          >
             <Icon name="check" />
-            Save
           </button>
         </div>
         {list.length > 0 ? (
@@ -562,9 +577,8 @@ function FactoryDialog({
               ))}
               {current ? (
                 <li>
-                  <button type="button" onClick={() => onEdit("new")}>
+                  <button type="button" onClick={() => onEdit("new")} aria-label="New factory" title="New factory">
                     <Icon name="plus" />
-                    <span>New factory</span>
                   </button>
                 </li>
               ) : null}

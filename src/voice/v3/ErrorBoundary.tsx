@@ -3,6 +3,8 @@
 // on an uncaught render error).
 import { Component, type ReactNode } from "react";
 
+import { Icon } from "./Icon";
+
 type Props = {
   /** What broke, for the line ("Settings couldn't load."). */
   readonly what: string;
@@ -42,8 +44,14 @@ export class ErrorBoundary extends Component<Props, { readonly error: unknown }>
         }}
       >
         <span>{this.props.what} couldn't load.</span>
-        <button type="button" onClick={() => location.reload()} style={{ padding: "6px 12px" }}>
-          Reload
+        <button
+          type="button"
+          onClick={() => location.reload()}
+          aria-label="Reload"
+          title="Reload"
+          style={{ display: "grid", placeItems: "center", width: 32, height: 32, font: "inherit", fontSize: 16 }}
+        >
+          <Icon name="rotate-cw" />
         </button>
       </div>
     );

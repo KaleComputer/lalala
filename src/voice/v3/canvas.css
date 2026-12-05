@@ -133,6 +133,26 @@
 .v3-cvpanel [data-danger] {
   color: var(--v3-red);
 }
+/* The menu: a row of icon buttons (names on hover and for screen readers, none on the buttons). */
+.v3-cvpanel[data-v3-canvas-panel="menu"] {
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.v3-cvpanel[data-v3-canvas-panel="menu"] > button,
+.v3-cvpanel > .v3-cvback {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  grid-template-columns: none;
+  place-items: center;
+  padding: 0;
+}
+.v3-cvpanel[data-v3-canvas-panel="menu"] > button .v3-icon {
+  font-size: 18px;
+}
 .v3-cvrename {
   display: flex;
   gap: 6px;
@@ -168,9 +188,10 @@
   gap: 6px;
 }
 .v3-cvconfirm-row button {
-  display: flex;
-  gap: 8px;
-  padding: 0 14px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
   outline: 1px solid var(--v3-line);
   outline-offset: -1px;
 }

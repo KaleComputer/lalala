@@ -4,6 +4,7 @@ import type { BridgeState } from "../../t3/bridge";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
 import type { VoiceFileRef } from "../VoiceInput";
 import type { CallActions, CallRuntimeState } from "./CallRuntime";
+import { callClock } from "./callFormat";
 import { Chat } from "./Chat";
 import { hasStoredOutbox, hasStoredRecordings, holdTypedWords } from "./chatOutbox";
 import type { ChatSendStatus } from "./chatSend";
@@ -16,11 +17,12 @@ import "../extras/cutFrame.css";
 import "./v3.css";
 
 // Loaded on first use, never with the chat: canvas, agents (tree and factories), call engine +
-// screen, and settings.
+// view, menu and settings.
 const CanvasTab = lazy(() => import("./CanvasTab"));
 const AgentsTab = lazy(() => import("./AgentsTab"));
 const SettingsSheet = lazy(() => import("./SettingsSheet"));
 const CallRuntime = lazy(() => import("./CallRuntime"));
+const Menu = lazy(() => import("./Menu"));
 
 // Large screens: the Chat / Canvas / Agents switcher sits centered in the top bar, not at the bottom.
 const WIDE = "(min-width: 900px)";
@@ -181,6 +183,8 @@ export function V3App() {
       <TopBar
         live={live}
         starting={starting}
+        callStartedAt={callStartedAt}
+        model={model}
         onCall={startOrOpenCall}
         onCompact={compactNow}
         tab={tab}
@@ -315,9 +319,31 @@ function useCallStart(live: boolean): number | null {
   return startedAt;
 }
 
+const CallButtonLabel = memo(function CallButtonLabel({
+  live,
+  starting,
+  callStartedAt,
+}: {
+  readonly live: boolean;
+  readonly starting: boolean;
+  readonly callStartedAt: number | null;
+}) {
+  const [now, setNow] = useState(Date.now);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the CALL button's call time ticks once a second (a browser timer)
+  useEffect(() => {
+    if (!live || starting) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [live, starting]);
+  return <span>{live ? (starting ? "…" : callClock(now - (callStartedAt ?? now))) : "Call"}</span>;
+});
+
 const TopBar = memo(function TopBar({
   live,
   starting,
+  callStartedAt,
+  model,
   onCall,
   onCompact,
   tab,
@@ -325,151 +351,74 @@ const TopBar = memo(function TopBar({
 }: {
   readonly live: boolean;
   readonly starting: boolean;
+  readonly callStartedAt: number | null;
+  readonly model: string | null;
   readonly onCall: () => void;
   readonly onCompact: () => Promise<boolean>;
   readonly tab: Tab;
   /** Large screens: the Chat / Canvas / Agents switcher, centered in the bar. */
   readonly nav: ReactNode;
 }) {
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const resetBtnRef = useRef<HTMLButtonElement>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reset confirmation disarms after 4 s, Escape, or outside tap
-  useEffect(() => {
-    if (!confirmReset) return;
-    const timer = window.setTimeout(() => setConfirmReset(false), 4_000);
-    const onDown = (event: PointerEvent) => {
-      if (resetBtnRef.current && !resetBtnRef.current.contains(event.target as Node)) setConfirmReset(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setConfirmReset(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [confirmReset]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear brief top-bar error notices after 3 s
-  useEffect(() => {
-    if (problem === null) return;
-    const timer = window.setTimeout(() => setProblem(null), 3_000);
-    return () => window.clearTimeout(timer);
-  }, [problem]);
-
-  const runCompact = async () => {
-    setConfirmReset(false);
-    setProblem(null);
-    openTab("chat");
-    if (!(await onCompact())) setProblem("Nothing to compact yet");
-  };
-
-  const runReset = async () => {
-    setProblem(null);
-    if (!confirmReset) {
-      setConfirmReset(true);
-      return;
-    }
-    const response = await fetch("/__lalala/t3/reset", { method: "POST" }).catch(() => null);
-    setConfirmReset(false);
-    if (response?.ok) {
-      openTab("chat");
-    } else {
-      const body = (await response?.json().catch(() => ({}))) as { error?: string } | undefined;
-      setProblem(body?.error ?? "Couldn't reach lalala");
-    }
-  };
+  const [menu, setMenu] = useState(false);
 
   return (
-    <>
-      <header className="v3-top" data-v3-top="" data-tab={tab}>
-        {tab === "canvas" ? (
-          // The Canvas tab's row of canvases (CanvasRow, with the canvas's code) goes here.
-          <div className="v3-top-l" ref={setCanvasRowHost} data-v3-canvas-row-host="" />
-        ) : (
-          <div className="v3-brand" aria-label="lalala">
-            <Mark size={24} />
-          </div>
-        )}
-        {nav}
-        <div className="v3-top-r">
-          {tab === "chat" ? (
-            <>
-              <button
-                type="button"
-                className="v3-act"
-                data-cut=""
-                data-v3-compact=""
-                title="Compact chat (keeps a summary)"
-                onClick={() => void runCompact()}
-              >
-                <Icon name="fold-vertical" />
-                <span>Compact</span>
-              </button>
-              <button
-                ref={resetBtnRef}
-                type="button"
-                className="v3-act"
-                data-cut=""
-                data-v3-reset=""
-                data-hot={confirmReset ? "" : undefined}
-                title={confirmReset ? "Tap again to start clean (old chat stays in T3)" : "Reset chat"}
-                onClick={() => void runReset()}
-              >
-                <Icon name="rotate-ccw" />
-                <span>{confirmReset ? "Confirm" : "Reset"}</span>
-              </button>
-            </>
+    <header className="v3-top" data-v3-top="" data-tab={tab}>
+      {tab === "canvas" ? (
+        // The Canvas tab's row of canvases (CanvasRow, with the canvas's code) goes here.
+        <div className="v3-top-l" ref={setCanvasRowHost} data-v3-canvas-row-host="" />
+      ) : (
+        <div className="v3-brand" aria-label="lalala">
+          <Mark size={26} />
+        </div>
+      )}
+      {nav}
+      <div className="v3-top-r">
+        <button
+          type="button"
+          className="v3-chip"
+          data-cut=""
+          data-v3-model=""
+          onClick={() => openVoiceSettings("Voice brain")}
+          title="Voice brain settings"
+        >
+          <Icon name="cpu" />
+          <span>{model ?? "Model"}</span>
+          <Icon name="chevron-down" />
+        </button>
+        <div className="v3-menu-wrap">
+          <button
+            type="button"
+            className="v3-ib"
+            data-cut=""
+            data-v3-menu-button=""
+            aria-label="More"
+            aria-expanded={menu}
+            onClick={() => setMenu((open) => !open)}
+          >
+            <Icon name="ellipsis" />
+          </button>
+          {menu ? (
+            <ErrorBoundary what="The menu">
+              <Suspense fallback={null}>
+                <Menu onCompact={onCompact} onClose={() => setMenu(false)} />
+              </Suspense>
+            </ErrorBoundary>
           ) : null}
-          <button
-            type="button"
-            className="v3-act"
-            data-cut=""
-            data-v3-settings=""
-            onClick={() => openVoiceSettings("")}
-          >
-            <Icon name="settings" />
-            <span>Settings</span>
-          </button>
-          <button
-            type="button"
-            className="v3-call"
-            data-cut=""
-            data-v3-call=""
-            data-live={live ? "" : undefined}
-            data-starting={live && starting ? "" : undefined}
-            aria-label={live ? "Back to the call" : "Start a call (Ctrl+Option+V)"}
-            title={live ? "Back to the call" : "Start a call (Ctrl+Option+V)"}
-            onClick={onCall}
-          >
-            {live ? (
-              <>
-                <span className="v3-live-wave" data-v3-live-wave="" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span>In call</span>
-              </>
-            ) : (
-              <>
-                <Icon name="phone" />
-                <span>Call</span>
-              </>
-            )}
-          </button>
         </div>
-      </header>
-      {problem !== null ? (
-        <div className="v3-top-note" role="status" data-v3-top-note="">
-          {problem}
-        </div>
-      ) : null}
-    </>
+        <button
+          type="button"
+          className="v3-call"
+          data-cut=""
+          data-v3-call=""
+          data-live={live ? "" : undefined}
+          aria-label={live ? "Open the call" : "Start a call (Ctrl+Option+V)"}
+          onClick={onCall}
+        >
+          <Icon name="phone" />
+          <CallButtonLabel live={live} starting={starting} callStartedAt={callStartedAt} />
+        </button>
+      </div>
+    </header>
   );
 });
 

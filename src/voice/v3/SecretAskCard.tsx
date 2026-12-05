@@ -46,11 +46,18 @@ export function SecretAskCard({ ask }: { readonly ask: SecretAsk }) {
           aria-label={ask.label}
           onChange={(event) => setValue(event.target.value)}
         />
-        <button type="submit" disabled={busy || value === ""}>
-          Save
+        <button type="submit" disabled={busy || value === ""} aria-label="Save" title="Save">
+          <Icon name="check" />
         </button>
-        <button type="button" className="v3-ask-decline" disabled={busy} onClick={() => void send(true)}>
-          Decline
+        <button
+          type="button"
+          className="v3-ask-decline"
+          disabled={busy}
+          onClick={() => void send(true)}
+          aria-label="Decline"
+          title="Decline"
+        >
+          <Icon name="x" />
         </button>
       </div>
       {problem !== null ? <p className="v3-problem">{problem}</p> : null}
