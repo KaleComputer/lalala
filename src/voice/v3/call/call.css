@@ -1,0 +1,458 @@
+/* lalala v3's call: full screen over everything, wine-dark, top lighter than bottom, under static 1 px
+   red scanlines every 3 px; Character A in four thin red corner brackets, the state and timer in cyan,
+   the voice as a cyan band of glyphs, three cut-corner controls. Nothing blurs, glows or casts a
+   shadow; the scanlines never move. Colours come from the look's tokens (Paper and T3 dress it too). */
+
+[data-v3] {
+  --v3-call-top: #1c0a10;
+  --v3-call-mid: #100407;
+  --v3-call-bottom: #060303;
+  --v3-scan: color-mix(in srgb, var(--v3-red) 5%, transparent);
+}
+:root[data-lala-look="paper"] [data-v3] {
+  --v3-call-top: #fbf3e4;
+  --v3-call-mid: #f6eddc;
+  --v3-call-bottom: #efe2c8;
+  --v3-scan: rgba(122, 88, 56, 0.05);
+}
+:root[data-lala-look="t3"] [data-v3] {
+  --v3-call-top: #18181b;
+  --v3-call-mid: #111113;
+  --v3-call-bottom: #0b0b0d;
+  --v3-scan: rgba(255, 255, 255, 0.025);
+}
+
+.v3-incall {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  background: linear-gradient(180deg, var(--v3-call-top) 0%, var(--v3-call-mid) 46%, var(--v3-call-bottom) 100%);
+  color: var(--v3-ink);
+}
+.v3-incall::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to bottom, var(--v3-scan) 0 1px, transparent 1px 3px);
+  pointer-events: none;
+}
+.v3-incall > * {
+  position: relative;
+}
+
+.v3-incall-top {
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 14px 0;
+}
+.v3-incall-top .v3-ib {
+  background: none;
+  font-size: 19px;
+}
+
+/* ── Character A ── */
+.v3-who {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.v3-lock {
+  position: relative;
+  padding: 14px 20px;
+}
+.v3-brk {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 0 solid var(--v3-line);
+}
+.v3-brk.tl {
+  left: 0;
+  top: 0;
+  border-width: 1px 0 0 1px;
+}
+.v3-brk.tr {
+  right: 0;
+  top: 0;
+  border-width: 1px 1px 0 0;
+}
+.v3-brk.bl {
+  left: 0;
+  bottom: 0;
+  border-width: 0 0 1px 1px;
+}
+.v3-brk.br {
+  right: 0;
+  bottom: 0;
+  border-width: 0 1px 1px 0;
+}
+.v3-char {
+  margin: 0;
+  font: 400 8px/1 var(--v3-fm);
+  color: var(--v3-ink);
+  white-space: pre;
+  /* 44 × 24 glyphs, held at their size so a frame never moves anything around it. */
+  width: 44ch;
+  height: 24em;
+  overflow: hidden;
+  contain: strict;
+}
+.v3-who-name {
+  margin-top: 10px;
+  font: 700 15px/1 var(--v3-fd);
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+  color: var(--v3-ink);
+}
+.v3-who-state {
+  margin-top: 9px;
+  font: 400 10px/1 var(--v3-fm);
+  letter-spacing: 0.12em;
+  color: var(--v3-cyan);
+}
+.v3-incall[data-state="ERROR"] .v3-who-state,
+.v3-incall[data-state="RECONNECTING"] .v3-who-state {
+  color: var(--v3-red);
+}
+.v3-timer {
+  margin-top: 22px;
+  font: 500 46px/1 var(--v3-fd);
+  letter-spacing: 0.06em;
+  color: var(--v3-cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── the wave and the last sentence ── */
+.v3-live {
+  flex: 1;
+  min-height: 0;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 0 22px;
+  overflow: hidden;
+}
+.v3-wave {
+  flex: none;
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font: 400 9px/1 var(--v3-fm);
+  color: var(--v3-cyan);
+  white-space: pre;
+  contain: content;
+}
+.v3-said {
+  max-width: 30em;
+  min-height: 1.4em;
+  text-align: center;
+  font: 400 17px/1.4 var(--v3-fs);
+  color: var(--v3-ink);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+.v3-said:disabled {
+  cursor: default;
+}
+.v3-said em {
+  font-style: normal;
+  color: var(--v3-ink-faint);
+}
+.v3-notice {
+  font: 400 11px/1.5 var(--v3-fm);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--v3-hud-ink);
+}
+.v3-notice[data-kind="error"] {
+  color: var(--v3-red);
+}
+.v3-notice[data-kind="held"],
+.v3-notice[data-kind="paused"] {
+  color: var(--v3-yellow);
+}
+.v3-notice[data-kind="models"] {
+  color: var(--v3-cyan);
+}
+
+/* ── the three controls ── */
+.v3-ctl {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 34px;
+  padding: 12px 0 16px;
+}
+.v3-ctl > div {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-width: 78px;
+  font: 600 10.5px/1 var(--v3-fd);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--v3-hud-ink);
+}
+.v3-ctl > div > span {
+  max-width: 110px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+.v3-ctl button {
+  width: 78px;
+  height: 78px;
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  color: var(--v3-red);
+  background: var(--v3-surface);
+  --cut-tl: 18px;
+  --cut-br: 18px;
+  --cut-line: var(--v3-line);
+}
+:root:is([data-lala-look="paper"], [data-lala-look="t3"]) .v3-ctl button {
+  --cut-tl: var(--v3-cut-l);
+  --cut-br: var(--v3-cut-l);
+}
+.v3-ctl .v3-route {
+  background: var(--v3-ink);
+  color: var(--v3-on-ink);
+  --cut-line: transparent;
+}
+.v3-ctl .v3-end {
+  background: var(--v3-red);
+  color: var(--v3-deep);
+  --cut-line: transparent;
+}
+.v3-ctl .v3-end .v3-icon {
+  stroke-width: 2.2;
+}
+.v3-ctl .v3-mute[data-on] {
+  background: color-mix(in srgb, var(--v3-red) 22%, var(--v3-surface));
+  color: var(--v3-ink);
+  --cut-line: var(--v3-red);
+  --cut-bw: 2px;
+}
+
+/* The microphone picker, over the route button. */
+.v3-route-pick {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  z-index: 2;
+  width: min(290px, calc(100vw - 28px));
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: var(--v3-surface);
+  color: var(--v3-ink);
+  text-transform: none;
+  letter-spacing: 0;
+  --cut-tl: var(--v3-cut-m);
+  --cut-br: var(--v3-cut-m);
+  --cut-line: var(--v3-line);
+}
+.v3-route-pick p,
+.v3-route-pick small {
+  padding: 8px 10px 6px;
+  font: 400 9.5px/1 var(--v3-fm);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--v3-ink-faint);
+}
+.v3-ctl .v3-route-pick button {
+  width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  background: none;
+  color: var(--v3-ink);
+  font: 400 14px/1.2 var(--v3-fs);
+  text-align: left;
+  --cut-tl: 0px;
+  --cut-br: 0px;
+  --cut-line: transparent;
+}
+.v3-route-pick button + button {
+  border-top: 1px solid var(--v3-line-soft);
+}
+.v3-ctl .v3-route-pick button .v3-icon {
+  font-size: 16px;
+  color: var(--v3-red);
+}
+.v3-route-pick button span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v3-ctl .v3-route-pick button[data-on] {
+  background: color-mix(in srgb, var(--v3-cyan) 7%, transparent);
+}
+.v3-ctl .v3-route-pick button[data-on] .v3-icon:last-child {
+  color: var(--v3-cyan);
+}
+
+/* ── footer: one line on a phone, the corner readouts on a desktop ── */
+.v3-incall-foot {
+  flex: none;
+  margin: 0;
+  padding: 0 0 14px;
+  font: 400 9.5px/1 var(--v3-fm);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--v3-ink-faint);
+}
+.v3-hud {
+  display: none;
+}
+
+/* ── the strip: the call while the user is on a tab ── */
+.v3-strip {
+  flex: none;
+  margin: 0 10px 8px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 0;
+  background: var(--v3-surface);
+  --cut-tl: 9px;
+  --cut-br: 9px;
+  --cut-line: color-mix(in srgb, var(--v3-cyan) 45%, transparent);
+}
+.v3-strip-open {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 0 12px;
+  text-align: left;
+}
+.v3-strip time {
+  flex: none;
+  font: 600 14px/1 var(--v3-fd);
+  letter-spacing: 0.08em;
+  color: var(--v3-cyan);
+  font-variant-numeric: tabular-nums;
+}
+.v3-strip-wave {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font: 400 7px/1 var(--v3-fm);
+  color: var(--v3-cyan);
+  white-space: pre;
+  contain: content;
+}
+.v3-strip-mute,
+.v3-strip-end {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  color: var(--v3-red);
+  outline: 1px solid var(--v3-line);
+  outline-offset: -1px;
+}
+.v3-strip-mute[data-on] {
+  background: color-mix(in srgb, var(--v3-red) 22%, transparent);
+  color: var(--v3-ink);
+  outline-color: var(--v3-red);
+}
+.v3-strip-end {
+  background: var(--v3-red);
+  color: var(--v3-deep);
+  outline: 0;
+}
+
+@media (min-width: 900px) {
+  .v3-incall-top {
+    padding: 14px 20px 0;
+  }
+  .v3-char {
+    font-size: 10px;
+  }
+  .v3-timer {
+    font-size: 56px;
+  }
+  .v3-wave {
+    font-size: 11px;
+  }
+  .v3-said {
+    font-size: 20px;
+  }
+  .v3-ctl {
+    gap: 46px;
+    padding-bottom: 26px;
+  }
+  .v3-incall-foot {
+    display: none;
+  }
+  .v3-hud {
+    position: absolute;
+    bottom: 26px;
+    display: grid;
+    gap: 7px;
+    font: 400 9.5px/1 var(--v3-fm);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--v3-ink-faint);
+  }
+  .v3-hud.l {
+    left: 34px;
+  }
+  .v3-hud.r {
+    right: 34px;
+    text-align: right;
+  }
+  .v3-hud b {
+    font-weight: 400;
+    color: var(--v3-ink-dim);
+  }
+  .v3-strip {
+    width: 420px;
+    margin: 0 auto 8px;
+  }
+}
+
+/* Short phones (and a phone's keyboard): the mark gets smaller before anything is cut. */
+@media (max-height: 760px) {
+  .v3-char {
+    font-size: 6.5px;
+  }
+  .v3-timer {
+    margin-top: 14px;
+    font-size: 40px;
+  }
+  .v3-live {
+    gap: 12px;
+  }
+}

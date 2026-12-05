@@ -19,6 +19,7 @@ import {
   topicSoundUrl,
 } from "./settingsStore";
 import { HEARD_EVENT } from "./heardEvent";
+import { setOnAir } from "./onAir";
 
 const TTS_SAMPLE_RATE = 24_000;
 const FIRST_CHUNK_S = 0.05; // start quickly
@@ -521,6 +522,7 @@ export class SpeechPlayer {
             this.airing.push(heard);
             announced = true;
             this.current = sentence.text;
+            setOnAir(sentence.text);
             voiceLog("voice", "say", {
               text: sentence.text,
               voice: replyVoice(),

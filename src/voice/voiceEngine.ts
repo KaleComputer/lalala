@@ -46,6 +46,7 @@ import {
   takeAboutCards,
   takeFocus,
 } from "./follow";
+import { clearOnAir } from "./onAir";
 import { settleBrainThread } from "./settleThread";
 import { isBackchannelOnly } from "./backchannel";
 import type { VoicePhase, VoiceSession } from "./speech";
@@ -217,6 +218,18 @@ export type VoiceEngine = {
   ) => boolean;
   /** Starts the call, or ends it (what the bar's main button does). */
   readonly toggleCall: () => void;
+  /** Starts the call; a live one goes on (v3's CALL). */
+  readonly startCall: () => void;
+  /** Ends the call at once, even while a reply plays or the call is still connecting (v3's End). */
+  readonly endCall: () => void;
+  /** Stops the reply playing now; the call goes on. */
+  readonly stopReply: () => void;
+  /** Brings a mic the platform paused back (the paused call's tap). */
+  readonly revive: () => void;
+  /** Opens the microphone picked in settings now, mid-call (v3's audio route picker). */
+  readonly switchMic: () => void;
+  /** The user's mic is muted for this call. */
+  readonly muted: boolean;
   /** Sends `/compact` to the brain thread now (the "…" menu's Compact chat). */
   readonly compactNow: () => Promise<boolean>;
   /** Tries the held words again now, without starting a call (v3's held banner). */
@@ -271,6 +284,7 @@ export function useVoiceEngine({
   useEffect(() => () => window.clearTimeout(micRetryRef.current), []);
   // A tap while the mic opens would start a second session that nothing ever stops (13 Nov).
   const startingRef = useRef(false);
+  const endedWhileLoadingRef = useRef(false);
   const sessionStartedAtRef = useRef(0);
   // When the user's last words went to the thread (performance time), for the log's reply timings.
   const sentAtRef = useRef(0);
@@ -891,6 +905,20 @@ export function useVoiceEngine({
     return () => window.clearTimeout(timer);
   }, [oldestHeldAt]);
 
+  // Ends the call whatever it is doing (v3's End; the bar's tap ends it once nothing plays).
+  const hangUp = useEffectEvent((why: string) => {
+    window.clearTimeout(micRetryRef.current);
+    // Still loading the call's code: it never opens the mic.
+    if (startingRef.current && sessionRef.current === null) endedWhileLoadingRef.current = true;
+    const current = sessionRef.current;
+    if (current === null) return;
+    current.stop();
+    sessionRef.current = null;
+    setMuted(false);
+    forgetSpoken();
+    endVoiceLogSession(why);
+  });
+
   const toggle = useEffectEvent(async (quiet = false) => {
     if (startingRef.current) return;
     // A call started by hand ends auto start's wait for a tap.
@@ -908,18 +936,16 @@ export function useVoiceEngine({
       return;
     }
     if (current?.active) {
-      current.stop();
-      sessionRef.current = null;
-      setMuted(false);
-      forgetSpoken();
-      endVoiceLogSession("mic off (tap)");
+      hangUp("mic off (tap)");
       return;
     }
     window.clearTimeout(micRetryRef.current);
+    clearOnAir();
     // A quiet retry keeps the message up until the call really starts.
     if (!quiet) setError(null);
     // The call's code loads on the first call (v3's chat opens without it); a second tap meanwhile waits.
     startingRef.current = true;
+    endedWhileLoadingRef.current = false;
     setStarting(true);
     let VoiceSessionClass: typeof VoiceSession;
     let sampleRate: number;
@@ -932,6 +958,12 @@ export function useVoiceEngine({
       startingRef.current = false;
       setStarting(false);
       setError(voiceErrorText(cause));
+      return;
+    }
+    // Ended (v3's End) before the call's code was there: no mic opens.
+    if (endedWhileLoadingRef.current) {
+      startingRef.current = false;
+      setStarting(false);
       return;
     }
     const session = new VoiceSessionClass({
@@ -1483,6 +1515,19 @@ export function useVoiceEngine({
     bar,
     sendWords: (text, images, files) => send(text, images, files),
     toggleCall: () => void toggle(),
+    startCall: () => {
+      if (!sessionRef.current?.active && !startingRef.current) void toggle();
+    },
+    endCall: () => hangUp("mic off (end)"),
+    stopReply: () => {
+      const current = sessionRef.current;
+      if (!current?.active) return;
+      current.stopSpeaking("tap");
+      setStoppedAt(Date.now());
+    },
+    revive: () => sessionRef.current?.revive(),
+    switchMic: () => sessionRef.current?.switchMic(),
+    muted,
     compactNow: () => compactIfDue("menu", true),
     retryHeld: () => {
       setNotSent(false);

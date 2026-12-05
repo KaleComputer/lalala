@@ -8,13 +8,26 @@ import { useVoiceEngine, type VoiceEngine } from "../voiceEngine";
 import { Chat } from "./Chat";
 import { Icon, type IconName } from "./Icon";
 import { Mark } from "./Mark";
-import { openTab, recordCall, type Tab, useFrameBridge, useShownAgent, useTab } from "./stores";
+import {
+  openTab,
+  recordCall,
+  setCallView,
+  type Tab,
+  useCallView,
+  useFrameBridge,
+  useShownAgent,
+  useTab,
+} from "./stores";
 import "../extras/cutFrame.css";
 import "./v3.css";
 
 // Loaded on first use, never with the chat: the canvas and its cards, and the settings sheet.
 const CanvasTab = lazy(() => import("./CanvasTab"));
 const SettingsSheet = lazy(() => import("./SettingsSheet"));
+// The call's screen and strip come with its speech code, on the first call.
+const loadCall = () => import("./call/Call");
+const CallScreen = lazy(() => loadCall().then((module) => ({ default: module.CallScreen })));
+const CallStrip = lazy(() => loadCall().then((module) => ({ default: module.CallStrip })));
 
 const selectAgents = (state: BridgeState) => state.agents;
 const selectConnected = (state: BridgeState) => state.connected;
@@ -31,6 +44,10 @@ export function V3App() {
   if (settingsAt !== null && !settingsUsed) setSettingsUsed(true);
   const agents = useFrameBridge(selectAgents);
   const working = agents.filter(isActiveAgent).length;
+  const model = useBrainModel();
+  const live = engine !== null && (engine.phase !== "off" || engine.starting);
+  const callStartedAt = useCallStart(live);
+  const view = useCallView();
 
   // The boot screen goes as soon as the chat is there: nothing else is waited for.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends index.html's boot screen (outside React) once the chat has mounted
@@ -40,7 +57,7 @@ export function V3App() {
 
   return (
     <div className="v3" data-v3="" data-tab={tab}>
-      <TopBar engine={engine} working={working} />
+      <TopBar engine={engine} working={working} model={model} callStartedAt={callStartedAt} />
       <main className="v3-main">
         {tab === "chat" ? <Chat engine={engine} /> : null}
         {tab === "canvas" ? (
@@ -50,6 +67,15 @@ export function V3App() {
         ) : null}
         {tab === "agents" ? <AgentsPanel /> : null}
       </main>
+      {live && engine !== null ? (
+        <Suspense fallback={null}>
+          {view === "full" ? (
+            <CallScreen engine={engine} startedAt={callStartedAt} model={model} />
+          ) : (
+            <CallStrip engine={engine} startedAt={callStartedAt} />
+          )}
+        </Suspense>
+      ) : null}
       <BottomNav tab={tab} working={working} />
       {settingsUsed ? (
         <Suspense fallback={null}>
@@ -121,20 +147,43 @@ function useBrainModel(): string | null {
 const pad = (value: number) => String(value).padStart(2, "0");
 const callClock = (ms: number) => `${pad(Math.floor(ms / 60_000))}:${pad(Math.floor(ms / 1000) % 60)}`;
 
-function TopBar({ engine, working }: { readonly engine: VoiceEngine | null; readonly working: number }) {
-  const model = useBrainModel();
+/**
+ * When the live call started (null out of one): records the call when it ends, and opens it full
+ * screen whenever one starts (CALL, Ctrl+Option+V or anything else).
+ */
+function useCallStart(live: boolean): number | null {
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times the call and records it when it ends; a new call opens full screen
+  useEffect(() => {
+    if (!live) return;
+    const at = Date.now();
+    setStartedAt(at);
+    setCallView("full");
+    return () => {
+      recordCall(at, Date.now());
+      setStartedAt(null);
+    };
+  }, [live]);
+  return startedAt;
+}
+
+function TopBar({
+  engine,
+  working,
+  model,
+  callStartedAt,
+}: {
+  readonly engine: VoiceEngine | null;
+  readonly working: number;
+  readonly model: string | null;
+  readonly callStartedAt: number | null;
+}) {
   const [menu, setMenu] = useState(false);
   const live = engine !== null && (engine.phase !== "off" || engine.starting);
-  const callStart = useRef<number | null>(null);
   const [now, setNow] = useState(Date.now);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times the call and records it when it ends (a browser timer)
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the CALL button's call time ticks once a second (a browser timer)
   useEffect(() => {
-    if (!live) {
-      if (callStart.current !== null) recordCall(callStart.current, Date.now());
-      callStart.current = null;
-      return;
-    }
-    callStart.current ??= Date.now();
+    if (!live) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, [live]);
@@ -185,11 +234,14 @@ function TopBar({ engine, working }: { readonly engine: VoiceEngine | null; read
           data-v3-call=""
           data-live={live ? "" : undefined}
           disabled={engine === null}
-          aria-label={live ? "End the call (Ctrl+Option+V)" : "Start a call (Ctrl+Option+V)"}
-          onClick={() => engine?.toggleCall()}
+          aria-label={live ? "Open the call" : "Start a call (Ctrl+Option+V)"}
+          onClick={() => {
+            setCallView("full");
+            if (!live) engine?.startCall();
+          }}
         >
-          <Icon name={live ? "phone-off" : "phone"} />
-          <span>{live ? (engine?.starting ? "…" : callClock(now - (callStart.current ?? now))) : "Call"}</span>
+          <Icon name="phone" />
+          <span>{live ? (engine?.starting ? "…" : callClock(now - (callStartedAt ?? now))) : "Call"}</span>
         </button>
       </div>
     </header>

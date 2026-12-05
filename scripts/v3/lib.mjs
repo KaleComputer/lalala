@@ -83,8 +83,11 @@ export async function startServer(root, { cards = CARD } = {}) {
   };
 }
 
-/** A headless, muted Chrome and a CDP session on its page. */
-export async function launchChrome() {
+/**
+ * A headless, muted Chrome and a CDP session on its page. `args`: more flags (a fake microphone for
+ * the call checks: --use-fake-ui-for-media-stream --use-fake-device-for-media-stream).
+ */
+export async function launchChrome({ args = [] } = {}) {
   const profile = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lalala-v3-chrome-"));
   const debugPort = await freePort(9300);
   const chrome = spawn(
@@ -98,6 +101,7 @@ export async function launchChrome() {
       "--no-default-browser-check",
       "--enable-precise-memory-info",
       "--js-flags=--expose-gc",
+      ...args,
       "about:blank",
     ],
     { stdio: "ignore" },
@@ -197,6 +201,7 @@ export const NOT_ON_CHAT = [
   /\/src\/voice\/realtimeStt\.ts/,
   /\/src\/voice\/player\.ts/,
   /\/src\/voice\/browserSpeech\//,
+  /\/src\/voice\/v3\/call\//,
   /\/src\/voice\/extras\/(CanvasSurface|CanvasCard|VoiceExtras|AppExtras|CanvasMap)\.tsx/,
 ];
 

@@ -533,6 +533,17 @@ export class VoiceSession {
     else this.checkMic();
   }
 
+  /**
+   * The user picked another microphone mid-call (v3's audio route button): opens it now instead of
+   * from the next call. A new device rebuilds the audio graph (routeRebuildCheck); muted, it waits for
+   * the unmute, which opens the picked one.
+   */
+  switchMic(): void {
+    if (this.context === null || this.stream === null || this.muted || this.reopening) return;
+    voiceLog("voice", "mic.switch", { from: this.micTrackLabel });
+    void this.reopenMic();
+  }
+
   /** Once a second in a call: a visible "running" context whose clock stands still is stuck, and kicked. */
   private readonly watchClock = (): void => {
     const context = this.context;

@@ -129,3 +129,9 @@ export function showAgent(id: string) {
   agentShown.set(id);
   openTab("agents");
 }
+
+// ── the call: full screen, or the strip above the tabs while the user looks at something else ──
+export type CallView = "full" | "strip";
+const callView = store<CallView>("full");
+export const useCallView = () => useSyncExternalStore(callView.subscribe, callView.get, callView.get);
+export const setCallView = (next: CallView) => callView.set(next);
