@@ -54,7 +54,10 @@ export function setStreamerMode(on: boolean) {
   } catch {
     return;
   }
+  // The cache first, then this page's listeners at once: syncStreamer (on the event) sees no change
+  // and would never tell them, so the settings switch and every StreamerText would stay stale.
   streamerCached = on;
+  for (const listener of streamerListeners) listener();
   window.dispatchEvent(new Event(EVENT));
 }
 

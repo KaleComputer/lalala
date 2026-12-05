@@ -135,3 +135,9 @@ export type CallView = "full" | "strip";
 const callView = store<CallView>("full");
 export const useCallView = () => useSyncExternalStore(callView.subscribe, callView.get, callView.get);
 export const setCallView = (next: CallView) => callView.set(next);
+
+// ── where the Canvas tab's own row goes: the top bar's left side, in place of the brand ──
+const canvasRowHost = store<HTMLElement | null>(null);
+export const useCanvasRowHost = () =>
+  useSyncExternalStore(canvasRowHost.subscribe, canvasRowHost.get, canvasRowHost.get);
+export const setCanvasRowHost = (host: HTMLElement | null) => canvasRowHost.set(host);

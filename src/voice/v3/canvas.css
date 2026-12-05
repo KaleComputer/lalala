@@ -9,11 +9,218 @@
 .v3-canvas [data-lalala-page] {
   height: 100% !important;
 }
-.v3-canvas-top {
-  position: absolute;
-  z-index: 30;
-  top: 8px;
-  left: 10px;
+
+/* The Canvas tab's own pieces (loaded with it): the row of canvases in the top bar, the "+" list and
+   the map in the corner. Square, flat, every colour a look token; the open canvas is cyan. */
+
+.v3-cvrow {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
+}
+.v3-cvtabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.v3-cvtabs::-webkit-scrollbar {
+  display: none;
+}
+.v3-cvtab {
+  flex: none;
+  height: 36px;
+  min-width: 40px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font: 600 11px/1 var(--v3-fd);
+  letter-spacing: var(--v3-track);
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--v3-red);
+  outline: 1px solid var(--v3-line);
+  outline-offset: -1px;
+}
+.v3-cvtab > span {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v3-cvtab[data-on] {
+  color: var(--v3-cyan);
+  outline-color: color-mix(in srgb, var(--v3-cyan) 60%, transparent);
+  background: color-mix(in srgb, var(--v3-cyan) 6%, var(--v3-bg));
+}
+.v3-cvtab .v3-icon {
+  font-size: 15px;
+}
+.v3-cvplus {
+  padding: 0;
+  color: color-mix(in srgb, var(--v3-red) 70%, var(--v3-bg));
+}
+.v3-cvfollow {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  color: var(--v3-red);
+  outline: 1px solid var(--v3-line);
+  outline-offset: -1px;
+}
+.v3-cvfollow[data-on] {
+  color: var(--v3-cyan);
+  outline-color: color-mix(in srgb, var(--v3-cyan) 60%, transparent);
+}
+
+/* The "+" list, hung under the row. */
+.v3-cvpanel {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 8px);
+  left: 0;
+  width: min(300px, calc(100vw - 28px));
+  max-height: min(70dvh, 520px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  background: var(--v3-deep);
+  --cut-tl: var(--v3-cut-m);
+  --cut-br: var(--v3-cut-m);
+  --cut-line: var(--v3-line);
+}
+.v3-cvpanel > button,
+.v3-cvconfirm-row button {
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 14px;
+  color: var(--v3-ink);
+}
+.v3-cvpanel > button .v3-icon {
+  color: var(--v3-red);
+  font-size: 16px;
+}
+.v3-cvpanel > button small {
+  grid-column: 2;
+  font: 400 10px/1.3 var(--v3-fm);
+  color: var(--v3-ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v3-cvpanel > button:hover,
+.v3-cvpanel > button:focus-visible {
+  background: color-mix(in srgb, var(--v3-red) 10%, transparent);
+}
+.v3-cvpanel > button:disabled {
+  opacity: 0.45;
+}
+.v3-cvpanel [data-danger] {
+  color: var(--v3-red);
+}
+.v3-cvrename {
+  display: flex;
+  gap: 6px;
+  padding: 2px;
+}
+.v3-cvrename input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 10px;
+  font-size: 16px;
+  color: var(--v3-ink);
+  background: var(--v3-surface);
+  outline: 1px solid var(--v3-line-soft);
+  outline-offset: -1px;
+}
+.v3-cvrename button {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  background: var(--v3-ink);
+  color: var(--v3-on-ink);
+}
+.v3-cvconfirm {
+  padding: 8px;
+  font-size: 14px;
+  color: var(--v3-ink-dim);
+}
+.v3-cvconfirm-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.v3-cvconfirm-row button {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px;
+  outline: 1px solid var(--v3-line);
+  outline-offset: -1px;
+}
+.v3-cvconfirm-row button[data-danger] {
+  background: var(--v3-red);
+  color: var(--v3-deep);
+  outline: 0;
+}
+
+/* The map (extras/CanvasMap draws into it): the corner, over the cards, above the tabs and strip. */
+.v3-map {
+  position: absolute;
+  z-index: 25;
+  right: 10px;
+  bottom: 10px;
+  width: 112px;
+  height: 76px;
+  padding: 4px;
+  background: var(--v3-surface);
+  outline: 1px solid var(--v3-line);
+  outline-offset: -1px;
+  /* The map's colours: the cards dim red, the view lit cyan (CanvasMap reads these). */
+  --hud: var(--v3-cyan);
+  --hud-3: color-mix(in srgb, var(--v3-red) 55%, transparent);
+  --hud-4: color-mix(in srgb, var(--v3-cyan) 14%, transparent);
+}
+.v3-map canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+.v3-map[data-loading]::after {
+  content: "loading " attr(data-loading);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 400 9px/1 var(--v3-fm);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--v3-ink-faint);
+  pointer-events: none;
+}
+@media (min-width: 900px) {
+  .v3-map {
+    width: 168px;
+    height: 112px;
+    right: 16px;
+    bottom: 16px;
+  }
 }

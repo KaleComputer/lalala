@@ -66,3 +66,187 @@ test("virtualList keeps rendered slice bounded across 1,000 entries and updates 
   assert.equal(offsets[1], prevRow0 + 40);
   assert.equal(offsets[1000], prevTotal + 40);
 });
+// ── the rest of v3's pure parts: the chat's list, fleets, factories, the call's
+// clock, route and wave. The app's modules load through scripts/v3/resolve.mjs (Vite's resolution).
+await import("./resolve.mjs");
+const { chatEntries, replyCards } = await import("../../src/voice/v3/chatModel.ts");
+const { groupFleets, splitTitle, tallyFleets, runTime, runClock, deskTree, phoneTree } = await import("../../src/voice/v3/fleets.ts");
+const factories = await import("../../src/voice/v3/factories.ts");
+const { callClock, callState, characterMode, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
+const { waveText } = await import("../../src/voice/v3/call/ascii.ts");
+
+const NOW = Date.parse("2026-12-05T12:00:00Z");
+const iso = (ms) => new Date(ms).toISOString();
+const row = (id, type, text, at, extra = {}) => ({
+  visibility: "local",
+  item: { id, type, text, streaming: false, parentItemId: null, startedAt: iso(at), updatedAt: iso(at), runId: `r-${id}`, ...extra },
+});
+const input = (over = {}) => ({ rows: [], held: [], heldLong: false, agents: [], calls: [], compacting: false, lastSeenAt: null, now: NOW, ...over });
+
+test("chat: the user's words and the brain's replies, in time order, tags gone, cards as lines", () => {
+  const entries = chatEntries(input({
+    rows: [
+      row("a1", "assistant_message", "[new topic] Done. [card id=\"bench\" title=\"Bench\"] [focus: notes#2]", NOW - 50_000),
+      row("u1", "user_message", "how is the bench?", NOW - 60_000, { messageId: "m1", attachments: [] }),
+      row("u2", "user_message", "/compact", NOW - 40_000, { attachments: [] }),
+      row("a2", "assistant_message", "...", NOW - 30_000),
+      row("a3", "assistant_message", "sub", NOW - 20_000, { parentItemId: "x" }),
+      row("c1", "compaction", "", NOW - 10_000),
+    ],
+  }));
+  const kinds = entries.map((entry) => entry.kind);
+  assert.deepEqual(kinds, ["day", "user", "assistant", "compaction"]);
+  assert.equal(entries[1].text, "how is the bench?");
+  assert.equal(entries[2].text, "Done.");
+  assert.deepEqual(entries[2].cards.map((card) => card.id), ["bench", "notes"]);
+  assert.equal(entries[0].label, "Today");
+});
+
+test("chat: outbox words not on the thread yet, at the end; held when they wait too long", () => {
+  const rows = [row("u1", "user_message", "sent", NOW - 5_000, { messageId: "m1", attachments: [] })];
+  const held = [
+    { id: "h1", messageId: "m1", text: "sent", at: NOW - 6_000, images: [], recording: null },
+    { id: "h2", messageId: "m2", text: "still going", at: NOW - 1_000, images: [], recording: null },
+  ];
+  const sending = chatEntries(input({ rows, held }));
+  assert.deepEqual(sending.filter((e) => e.kind === "user").map((e) => [e.text, e.pending]), [["sent", null], ["still going", "sending"]]);
+  const stuck = chatEntries(input({ rows, held, heldLong: true }));
+  assert.equal(stuck.at(-1).pending, "held");
+});
+
+test("chat: 'new since you left' before the first outside thing after the last visit; calls as lines", () => {
+  const rows = [
+    row("u1", "user_message", "before", NOW - 3_600_000, { messageId: "m1", attachments: [] }),
+    row("n1", "notification", "", NOW - 600_000, { trigger: { kind: "delegated", outcome: "completed", lead: "Fix merged" } }),
+    row("a1", "assistant_message", "Here it is.", NOW - 500_000),
+  ];
+  const entries = chatEntries(input({ rows, lastSeenAt: NOW - 1_800_000, calls: [{ id: "c", startedAt: NOW - 3_700_000, endedAt: NOW - 3_500_000 }] }));
+  const kinds = entries.map((e) => e.kind);
+  assert.equal(kinds[kinds.indexOf("since") + 1], "result");
+  const call = entries.find((e) => e.kind === "call");
+  assert.equal(call.turns, 1);
+  assert.equal(call.minutes, 3);
+  assert.deepEqual(replyCards("[about: speech-bench]").map((c) => c.title), ["speech bench"]);
+});
+
+const agent = (id, title, status, step = null, startedAgo = 60, doneAgo = null) => ({
+  id, title, status, step, startedAt: iso(NOW - startedAgo * 1000), completedAt: doneAgo === null ? null : iso(NOW - doneAgo * 1000), updatedAt: iso(NOW), link: null, card: null,
+});
+
+test("fleets: a job's agents group by their titles; an agent alone is a fleet of one", () => {
+  assert.deepEqual(splitTitle("Pricing page · builder"), { job: "Pricing page", part: "Builder" });
+  assert.deepEqual(splitTitle("PR review: reviewer 2"), { job: "PR review", part: "Reviewer 2" });
+  assert.deepEqual(splitTitle("speech-bench-tiny-model"), { job: "speech bench", part: "Tiny model" });
+  assert.deepEqual(splitTitle("Summary"), { job: null, part: "Summary" });
+  const fleets = groupFleets(
+    [
+      agent("b", "Pricing page · builder", "running", "editing the layout", 134),
+      agent("r", "Pricing page · reviewer", "waiting", "waits for the builder", 120),
+      agent("x", "Fix the login bug", "completed", null, 900, 300),
+      agent("p3", "PR review · reviewer 3", "waiting", "waiting", 31),
+      agent("p1", "PR review · reviewer 1", "running", "reading the diff", 48),
+    ],
+    [{ threadId: "p3", turnItemId: "k", thread: "PR review · reviewer 3", label: "a login", reason: "", placeholder: null, file: false }],
+  );
+  assert.deepEqual(fleets.map((f) => [f.name, f.state, f.runs.map((r) => r.title)]), [
+    ["PR review", "ask", ["Reviewer 1", "Reviewer 3"]],
+    ["Pricing page", "run", ["Builder", "Reviewer"]],
+    ["Fix the login bug", "done", ["Fix the login bug"]],
+  ]);
+  assert.equal(fleets[0].runs[1].step, "needs you: a login");
+  assert.deepEqual(tallyFleets(fleets), { working: 2, needsYou: 1, queued: 1, done: 1, failed: 0 });
+});
+
+test("fleets: a secret from a thread not in the list needs the user too; waiting on approval needs them", () => {
+  const fleets = groupFleets([agent("w", "Deploy", "waiting", "Waiting for approval")], [
+    { threadId: "gone", turnItemId: "k2", thread: "Staging secrets", label: "an API key", reason: "", placeholder: null, file: false },
+  ]);
+  assert.deepEqual(fleets.map((f) => [f.name, f.runs[0].state]).toSorted(), [["Deploy", "ask"], ["Staging secrets", "ask"]]);
+  assert.equal(fleets.find((f) => f.name === "Staging secrets").runs[0].step, "needs you: an API key");
+  assert.ok(fleets.every((f) => f.state === "ask"));
+  assert.deepEqual(groupFleets([], []), []);
+});
+
+test("fleets: tabular times, queued and done", () => {
+  const [fleet] = groupFleets([agent("a", "Job · one", "running", null, 134), agent("b", "Job · two", "completed", null, 600, 79), agent("c", "Job · three", "waiting", "queued", 5)], []);
+  const byTitle = Object.fromEntries(fleet.runs.map((run) => [run.title, runTime(run, NOW)]));
+  assert.deepEqual(byTitle, { One: "02:14", Two: "08:41", Three: "queued" });
+  assert.equal(runClock(3_725_000), "1:02:05");
+});
+
+test("fleets: the trees' wires are right-angled and join every fleet and agent", () => {
+  const desk = deskTree([{ runs: [1, 2] }, { runs: [1, 2, 3] }, { runs: [1] }], 1380);
+  assert.equal(desk.fleets.length, 3);
+  assert.deepEqual(desk.runs.map((runs) => runs.length), [2, 3, 1]);
+  assert.equal(desk.wires.length, 2 + 3 + 1 + 1 + 3);
+  for (const d of desk.wires) assert.match(d, /^M\d+(\.\d+)? \d+(\.\d+)?([HV]\d+(\.\d+)?)+$/);
+  const right = Math.max(...desk.runs.flat().map((box) => box.x + box.w));
+  assert.ok(right <= desk.width);
+  const phone = phoneTree(6, 369);
+  assert.equal(phone.more, 2);
+  assert.equal(phone.fleets.length, 5);
+  assert.ok(phone.fleets.every((box) => box.x + box.w <= 369));
+  for (const d of phone.wires) assert.match(d, /^M\d+(\.\d+)? \d+(\.\d+)?([HV]\d+(\.\d+)?)+$/);
+});
+
+const memory = () => {
+  const map = new Map();
+  return { getItem: (key) => map.get(key) ?? null, setItem: (key, value) => map.set(key, String(value)), map };
+};
+
+test("factories: three defaults, saved and read back per device, bad entries dropped", () => {
+  const store = memory();
+  assert.deepEqual(factories.readFactories(store).map((f) => f.name), ["Build + check", "PR review ×3", "Research scout"]);
+  assert.deepEqual(factories.readFactories(null).length, 3);
+  const mine = { id: factories.factoryId("Design review", ["design-review"]), name: "Design review", brief: "Check the screens", model: "Opus", count: 2, checker: "" };
+  assert.equal(mine.id, "design-review-2");
+  const list = factories.saveFactory(factories.readFactories(store), mine);
+  factories.writeFactories(store, list);
+  assert.equal(JSON.parse(store.map.get(factories.FACTORIES_KEY)).length, 4);
+  assert.deepEqual(factories.readFactories(store).at(-1), mine);
+  const changed = factories.saveFactory(list, { ...mine, count: 40 });
+  assert.equal(changed.length, 4);
+  factories.writeFactories(store, factories.removeFactory(changed, "build-check"));
+  assert.deepEqual(factories.readFactories(store).map((f) => f.id), ["pr-review-3", "research-scout", "design-review-2"]);
+  store.setItem(factories.FACTORIES_KEY, JSON.stringify([{ name: "" }, { name: "X", brief: "y", count: 99 }, 7]));
+  assert.deepEqual(factories.readFactories(store).map((f) => [f.name, f.count]), [["X", 12]]);
+  store.setItem(factories.FACTORIES_KEY, "{not json");
+  assert.equal(factories.readFactories(store).length, 3);
+  assert.equal(factories.factoryId("PR review ×3"), "pr-review-3");
+});
+
+test("factories: a recipe as the words sent to lalala", () => {
+  const brief = factories.factoryBrief({ id: "x", name: "Design review", brief: "Check the screens", model: "Opus 5.5", count: 2, checker: "one reviewer." });
+  assert.equal(brief, "Start a fleet from my “Design review” factory: Check the screens. 2 agents on Opus 5.5. Checked by one reviewer. Name each agent's thread “<job> · <part>” so they show as one fleet.");
+  assert.match(factories.factoryBrief({ ...factories.DEFAULT_FACTORIES[0], count: 1 }), /: Ask me what to build.*1 agent\. Checked by/);
+});
+
+test("call: the clock, the state in one word, the mark's mode, the audio route", () => {
+  assert.equal(callClock(0), "00:00");
+  assert.equal(callClock(-5), "00:00");
+  assert.equal(callClock(19_400), "00:19");
+  assert.equal(callClock(61 * 60_000 + 2_000), "61:02");
+  const engine = (bar, extra = {}) => ({ bar: { state: "idle", paused: false, reconnecting: false, ...bar }, starting: false, phase: "on", muted: false, ...extra });
+  assert.equal(callState(engine({ state: "speaking" })), "SPEAKING");
+  assert.equal(callState(engine({ state: "error", reconnecting: true })), "RECONNECTING");
+  assert.equal(callState(engine({}, { muted: true })), "MUTED");
+  assert.equal(callState(engine({}, { starting: true })), "CONNECTING");
+  assert.equal(characterMode("ERROR"), "glitch");
+  assert.equal(characterMode("LISTENING"), "rest");
+  assert.equal(characterMode("THINKING"), "spin");
+  assert.equal(shortMicName("AirPods Pro (Bluetooth) (05ac:200e)"), "AirPods Pro");
+  assert.deepEqual(routeOf("MacBook Pro Microphone (Built-in)", false), { icon: "volume-2", name: "Speaker" });
+  assert.equal(routeOf("AirPods Pro", false).icon, "bluetooth");
+  assert.equal(routeOf(null, false).name, "Audio");
+});
+
+test("call: the wave is a symmetric band of glyphs, flat when quiet", () => {
+  const quiet = waveText(new Float32Array(8), 5).split("\n");
+  assert.deepEqual(quiet, ["        ", "        ", "--------", "        ", "        "]);
+  const loud = waveText([0, 1, 2.5, 1, 0], 5).split("\n");
+  assert.equal(loud.length, 5);
+  assert.deepEqual(loud[0], loud[4]);
+  assert.deepEqual(loud[1], loud[3]);
+  assert.equal(loud[2][2], "#");
+  assert.ok(loud.every((line) => line.length === 5));
+});

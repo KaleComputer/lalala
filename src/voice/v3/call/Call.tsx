@@ -10,45 +10,14 @@ import { replyVoice, setMicDeviceId, speechModelName, useMicDeviceId } from "../
 import { micLabel, subscribeMicLabel } from "../../speech";
 import type { VoiceBarAnalysis } from "../../VoiceBar";
 import type { VoiceEngine } from "../../voiceEngine";
-import { Icon, type IconName } from "../Icon";
+import { Icon } from "../Icon";
 import { openTab, setCallView } from "../stores";
-import { type CharacterMode, runCharacter, runWave } from "./ascii";
+import { type CallState, callClock, callState, characterMode, type Route, routeOf, shortMicName } from "../callFormat";
+import { runCharacter, runWave } from "./ascii";
 import "./call.css";
 
-// ── what the call is doing, in one word ──
-
-export type CallState =
-  | "CONNECTING"
-  | "LISTENING"
-  | "HEARING"
-  | "THINKING"
-  | "SPEAKING"
-  | "MUTED"
-  | "PAUSED"
-  | "RECONNECTING"
-  | "ERROR";
-
-export function callState(engine: VoiceEngine): CallState {
-  const { bar } = engine;
-  if (bar.state === "error") return bar.reconnecting ? "RECONNECTING" : "ERROR";
-  if (bar.paused) return "PAUSED";
-  if (engine.starting || bar.state === "connecting" || engine.phase === "off") return "CONNECTING";
-  if (bar.state === "speaking") return "SPEAKING";
-  if (bar.state === "thinking" || bar.state === "transcribing") return "THINKING";
-  if (engine.muted) return "MUTED";
-  return bar.state === "hearing" ? "HEARING" : "LISTENING";
-}
-
-const characterMode = (state: CallState): CharacterMode =>
-  state === "ERROR" || state === "RECONNECTING"
-    ? "glitch"
-    : state === "SPEAKING" || state === "THINKING" || state === "CONNECTING"
-      ? "spin"
-      : "rest";
-
-const pad = (value: number) => String(value).padStart(2, "0");
-export const callClock = (ms: number) =>
-  `${pad(Math.floor(Math.max(0, ms) / 60_000))}:${pad(Math.floor(Math.max(0, ms) / 1000) % 60)}`;
+export { callClock, callState, routeOf, shortMicName } from "../callFormat";
+export type { CallState } from "../callFormat";
 
 /** The call's time, ticking once a second. */
 function useClock(startedAt: number | null): string {
@@ -104,31 +73,6 @@ const subscribeWide = (listener: () => void) => {
 };
 
 // ── the audio route ──
-
-type Route = { readonly icon: IconName; readonly name: string };
-
-const BLUETOOTH = /airpods|bluetooth|headset|hands-?free|buds|beats|\bbt\b|bose|sony wh|jabra/i;
-const BUILT_IN = /built-?in|macbook|iphone|ipad|internal|default|^microphone$|android/i;
-
-/** A microphone's name as the button says it: "AirPods Pro", not "AirPods Pro (Bluetooth) (05ac:…)". */
-export function shortMicName(label: string): string {
-  return (
-    label
-      .replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/gi, "")
-      .replace(/\s*\((bluetooth|built-in|usb|wireless)\)/gi, "")
-      .replace(/^default\s*-\s*/i, "")
-      .replace(/\s*microphone\b/i, "")
-      .replace(/\s+/g, " ")
-      .trim() || label
-  );
-}
-
-export function routeOf(label: string | null, narrow: boolean): Route {
-  if (label === null) return { icon: "volume-2", name: "Audio" };
-  if (narrow || BLUETOOTH.test(label)) return { icon: "bluetooth", name: shortMicName(label) };
-  if (BUILT_IN.test(label)) return { icon: "volume-2", name: "Speaker" };
-  return { icon: "mic", name: shortMicName(label) };
-}
 
 function useRoute(): { readonly label: string | null; readonly route: Route } {
   const label = useSyncExternalStore(subscribeMicLabel, micLabel, () => null);

@@ -212,6 +212,14 @@ html:has([data-v3]) body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The Canvas tab's row of canvases takes the brand's place (CanvasRow fills it). */
+.v3-top-l {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
 .v3-top-r {
   display: flex;
   align-items: center;

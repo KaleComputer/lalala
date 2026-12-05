@@ -54,3 +54,44 @@ export function beforeLoadSource() {
     } catch {}
   })();`;
 }
+
+/**
+ * Page-side source: the brain's agents as three fleets (one working with one queued, three reviewers
+ * of which one waits on a secret, three done) plus the secret that reviewer asks for.
+ */
+export function fleetSource() {
+  return `(async () => {
+    const { applyBridgeEvent, bridgeState } = await import("/src/t3/bridge.ts");
+    const now = Date.now();
+    const iso = (ms) => new Date(ms).toISOString();
+    const run = (id, title, status, step, startedAgo, doneAgo = null) => ({
+      id, title, status, step, startedAt: iso(now - startedAgo * 1000), completedAt: doneAgo === null ? null : iso(now - doneAgo * 1000),
+      updatedAt: iso(now), link: id === "f-build" ? "about:blank#t3-thread-f-build" : null, card: null,
+    });
+    const agents = [
+      run("f-build", "Pricing page · builder", "running", "editing the layout", 134),
+      run("f-check", "Pricing page · reviewer", "waiting", "waits for the builder", 120),
+      run("f-r1", "PR review · reviewer 1", "running", "reading the diff", 48),
+      run("f-r2", "PR review · reviewer 2", "running", "running the tests", 47),
+      run("f-r3", "PR review · reviewer 3", "waiting", "waiting", 31),
+      run("f-s1", "Speech bench · small model", "completed", "card made", 1200, 679),
+      run("f-s2", "Speech bench · tiny model", "completed", null, 1190, 671),
+      run("f-s3", "Speech bench · summary", "completed", "told you", 1180, 648),
+    ];
+    const asks = [{ threadId: "f-r3", turnItemId: "ask-r3", thread: "PR review · reviewer 3", label: "a login", reason: "To open the staging site", placeholder: null, file: false }];
+    const state = bridgeState();
+    applyBridgeEvent({
+      type: "hello",
+      connected: state.connected,
+      error: null,
+      workspaceRoot: state.workspaceRoot,
+      shell: state.shell,
+      rows: state.rows,
+      context: null,
+      asks,
+      agents,
+      inbox: { items: [], digestAt: null },
+    });
+    return bridgeState().agents.length;
+  })()`;
+}

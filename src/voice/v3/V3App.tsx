@@ -4,16 +4,18 @@ import type { BridgeState } from "../../t3/bridge";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
 import type { VoiceFileRef } from "../VoiceInput";
 import type { CallActions, CallRuntimeState } from "./CallRuntime";
+import { callClock } from "./callFormat";
 import { Chat } from "./Chat";
 import { hasStoredOutbox, hasStoredRecordings, holdTypedWords } from "./chatOutbox";
 import type { ChatSendStatus } from "./chatSend";
 import { Icon, type IconName } from "./Icon";
 import { Mark } from "./Mark";
-import { openTab, recordCall, setCallView, type Tab, useFrameBridge, useTab } from "./stores";
+import { openTab, recordCall, setCallView, setCanvasRowHost, type Tab, useFrameBridge, useTab } from "./stores";
 import "../extras/cutFrame.css";
 import "./v3.css";
 
-// Loaded on first use, never with the chat: canvas, agents, call engine + view, menu and settings.
+// Loaded on first use, never with the chat: canvas, agents (tree and factories), call engine +
+// view, menu and settings.
 const CanvasTab = lazy(() => import("./CanvasTab"));
 const AgentsTab = lazy(() => import("./AgentsTab"));
 const SettingsSheet = lazy(() => import("./SettingsSheet"));
@@ -23,9 +25,6 @@ const Menu = lazy(() => import("./Menu"));
 const selectAgents = (state: BridgeState) => state.agents;
 const selectConnected = (state: BridgeState) => state.connected;
 const selectBrainId = (state: BridgeState) => state.shell?.id ?? null;
-
-const isActive = (agent: { readonly status: string }) =>
-  agent.status === "running" || agent.status === "waiting";
 
 const readAutoStart = () => {
   try {
@@ -58,7 +57,8 @@ export function V3App() {
 
   const agents = useFrameBridge(selectAgents);
   const brainThreadId = useFrameBridge(selectBrainId);
-  const working = agents.filter(isActive).length;
+  // Working: running now (waiting ones are queued or need the user; the Agents tab tells them apart).
+  const working = agents.filter((agent) => agent.status === "running").length;
   const model = useBrainModel();
   const live = callState.live || startOnReady;
   const starting = callState.starting || startOnReady;
@@ -153,6 +153,7 @@ export function V3App() {
         onCall={startOrOpenCall}
         onCompact={compactNow}
         working={working}
+        tab={tab}
       />
       <main className="v3-main">
         {tab === "chat" ? (
@@ -171,7 +172,7 @@ export function V3App() {
         ) : null}
         {tab === "agents" ? (
           <Suspense fallback={<Loading what="agents" />}>
-            <AgentsTab />
+            <AgentsTab onSend={sendWords} />
           </Suspense>
         ) : null}
       </main>
@@ -255,9 +256,6 @@ function useBrainModel(): string | null {
   return model;
 }
 
-const pad = (value: number) => String(value).padStart(2, "0");
-const callClock = (ms: number) => `${pad(Math.floor(ms / 60_000))}:${pad(Math.floor(ms / 1000) % 60)}`;
-
 /**
  * When the live call started (null out of one): records the call when it ends, and opens it full
  * screen whenever one starts (CALL, Ctrl+Option+V or anything else).
@@ -286,6 +284,7 @@ const TopBar = memo(function TopBar({
   onCall,
   onCompact,
   working,
+  tab,
 }: {
   readonly live: boolean;
   readonly starting: boolean;
@@ -294,6 +293,7 @@ const TopBar = memo(function TopBar({
   readonly onCall: () => void;
   readonly onCompact: () => Promise<boolean>;
   readonly working: number;
+  readonly tab: Tab;
 }) {
   const [menu, setMenu] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -308,14 +308,19 @@ const TopBar = memo(function TopBar({
     .join(" · ");
 
   return (
-    <header className="v3-top" data-v3-top="">
-      <div className="v3-brand">
-        <Mark />
-        <div>
-          <b>LALALA</b>
-          <small data-v3-subtitle="">{subtitle || "one chat"}</small>
+    <header className="v3-top" data-v3-top="" data-tab={tab}>
+      {tab === "canvas" ? (
+        // The Canvas tab's row of canvases (CanvasRow, with the canvas's code) goes here.
+        <div className="v3-top-l" ref={setCanvasRowHost} data-v3-canvas-row-host="" />
+      ) : (
+        <div className="v3-brand">
+          <Mark />
+          <div>
+            <b>LALALA</b>
+            <small data-v3-subtitle="">{subtitle || "one chat"}</small>
+          </div>
         </div>
-      </div>
+      )}
       <div className="v3-top-r">
         <button
           type="button"

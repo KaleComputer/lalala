@@ -99,7 +99,7 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("built-in card templates registry, dispatch, layout persistence, and docs hold (scripts/templates)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/templates/check.test.mjs"]);
 
-step("v3 chat shows the user's words and the brain's replies without tags (scripts/v3)");
+step("v3 chat, fleets, factories and the call's clock hold (scripts/v3)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/v3/check.test.mjs"]);
 
 if (!process.argv.includes("--files-only")) {

@@ -98,6 +98,9 @@
 .v3-char {
   margin: 0;
   font: 400 8px/1 var(--v3-fm);
+  /* One glyph per ch, whatever its box inherits (the chat's name line spaces its letters): 44 columns
+     fill the 44ch box exactly, so the mark sits centred in its brackets. */
+  letter-spacing: 0;
   color: var(--v3-ink);
   white-space: pre;
   /* 44 × 24 glyphs, held at their size so a frame never moves anything around it. */
