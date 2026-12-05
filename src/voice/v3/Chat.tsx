@@ -23,6 +23,7 @@ import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
+import { chatThumbUrl, findLocalFallbackUrl, retainLocalImageUrl, warmImageUrl } from "./imageCache";
 import { openTab, showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
 import {
   buildOffsets,
@@ -90,7 +91,7 @@ const EMPTY_RANGE: VersionedRange = { start: 0, end: 0, topPad: 0, bottomPad: 0,
  * Virtualized with variable-height measurement + scroll anchoring so histories of any length keep
  * a small, constant DOM and scroll smoothly at 60fps.
  */
-export function Chat({
+export const Chat = memo(function Chat({
   brainThreadId,
   compacting,
   heldMessage,
@@ -347,6 +348,23 @@ export function Chat({
 
   const visible = entries.slice(sliceRange.start, sliceRange.end);
 
+  // Pre-warm nearby offscreen chat thumbnails just above the mounted window so scrolling up paints them instantly.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- warms browser image cache for offscreen thumbnails
+  useEffect(() => {
+    let warmed = 0;
+    for (let i = sliceRange.start - 1; i >= 0 && i >= sliceRange.start - 18 && warmed < 6; i -= 1) {
+      const entry = entries[i];
+      if (!entry || entry.kind !== "user") continue;
+      for (const att of entry.attachments) {
+        if (att.type === "image" || att.mimeType.startsWith("image/")) {
+          warmImageUrl(chatThumbUrl(att.url));
+          warmed += 1;
+          if (warmed >= 6) break;
+        }
+      }
+    }
+  }, [entries, sliceRange.start]);
+
   return (
     <section
       className="v3-chat"
@@ -425,7 +443,7 @@ export function Chat({
       ) : null}
     </section>
   );
-}
+});
 
 function Empty({ connected }: { readonly connected: boolean }) {
   return (
@@ -517,6 +535,45 @@ const Entry = memo(function Entry({
   }
 });
 
+/** One chat thumbnail: starts on the already-decoded local blob (zero black flash) and swaps once the remote thumbnail decodes. */
+function ChatThumb({
+  src,
+  fallback,
+  onOpen,
+}: {
+  readonly src: string;
+  readonly fallback: string | null;
+  readonly onOpen: () => void;
+}) {
+  const [shown, setShown] = useState(() => fallback ?? src);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- upgrades local blob preview to remote thumbnail once decoded
+  useEffect(() => {
+    if (fallback === null || shown === src) return;
+    let cancelled = false;
+    const probe = new Image();
+    probe.decoding = "async";
+    probe.src = src;
+    const swap = () => {
+      if (!cancelled) setShown(src);
+    };
+    if (typeof probe.decode === "function") {
+      probe.decode().then(swap, swap);
+    } else {
+      probe.onload = swap;
+      probe.onerror = swap;
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [src, fallback, shown]);
+
+  return (
+    <button type="button" className="v3-pic" data-v3-thumb="" onClick={onOpen}>
+      <img src={shown} alt="" loading="eager" decoding="async" fetchPriority="high" />
+    </button>
+  );
+}
+
 /** Pictures in boxes of known size, so nothing jumps; files as named lines. */
 function Attachments({
   attachments,
@@ -527,29 +584,23 @@ function Attachments({
   readonly local: ReadonlyArray<File>;
   readonly onOpen: (attachment: ChatAttachmentRef) => void;
 }) {
-  const [localUrls, setLocalUrls] = useState<ReadonlyArray<string>>([]);
-  // Create object URLs before paint so sent pictures render immediately without a 1-frame blank flash.
-  useLayoutEffect(() => {
-    if (local.length === 0) {
-      setLocalUrls((prev) => (prev.length === 0 ? prev : []));
-      return;
-    }
-    const urls = local.map((file) => URL.createObjectURL(file));
-    setLocalUrls(urls);
-    return () => {
-      for (const url of urls) URL.revokeObjectURL(url);
-    };
-  }, [local]);
+  const localUrls = useMemo(() => local.map((file) => retainLocalImageUrl(file)), [local]);
   const images = attachments.filter((attachment) => attachment.type === "image" || attachment.mimeType.startsWith("image/"));
   const audios = attachments.filter(
     (attachment) => !images.includes(attachment) && (attachment.mimeType.startsWith("audio/") || isAudioPath(attachment.name)),
   );
   const files = attachments.filter((attachment) => !images.includes(attachment) && !audios.includes(attachment));
   const pictures = [
-    ...images.map((image) => ({ key: image.id, url: image.url, open: () => onOpen(image) })),
+    ...images.map((image) => ({
+      key: image.id,
+      url: chatThumbUrl(image.url),
+      fallback: findLocalFallbackUrl(image.name, image.sizeBytes),
+      open: () => onOpen(image),
+    })),
     ...localUrls.map((url) => ({
       key: url,
       url,
+      fallback: null as string | null,
       open: () => onOpen({ id: url, type: "image" as const, name: "picture", mimeType: "image/*", sizeBytes: 0, url }),
     })),
   ];
@@ -558,9 +609,7 @@ function Attachments({
       {pictures.length > 0 ? (
         <div className="v3-pics" data-count={Math.min(pictures.length, 2)}>
           {pictures.map((picture) => (
-            <button key={picture.key} type="button" className="v3-pic" data-v3-thumb="" onClick={picture.open}>
-              <img src={picture.url} alt="" loading="lazy" decoding="async" />
-            </button>
+            <ChatThumb key={picture.key} src={picture.url} fallback={picture.fallback} onOpen={picture.open} />
           ))}
         </div>
       ) : null}

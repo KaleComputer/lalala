@@ -1,8 +1,19 @@
 // lalala's stand-in for T3's client state: one socket to T3's public API that follows the
 // brain thread (bounded snapshot, then its events) and sends the user's turns the way the web composer
 // does (`message.dispatch`, attachments persisted first). The page gets it over SSE.
+import { execFile } from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const THUMB_WIDTHS = new Set([320, 640, 1200]);
+const RESIZABLE_IMAGE = /^image\/(png|jpeg|jpg|webp|heic|heif)$/i;
+const ATTACHMENT_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const ATTACHMENT_CACHE_MAX_ITEMS = 128;
+const ATTACHMENT_CACHE_ITEM_CAP = 8 * 1024 * 1024;
+const THUMB_MIN_BYTES = 64 * 1024;
 
 import { stateDir } from "./stateDir.mjs";
 import { createDigest } from "./inboxDigest.mjs";
@@ -889,36 +900,185 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
     return { ok: true, threadId, previous };
   }
 
+  const attachmentCache = new Map();
+  let attachmentCacheBytes = 0;
+  const attachmentInFlight = new Map();
+
+  function cacheGet(key) {
+    const entry = attachmentCache.get(key);
+    if (!entry) return null;
+    attachmentCache.delete(key);
+    attachmentCache.set(key, entry);
+    return entry;
+  }
+
+  function cacheSet(key, contentType, body) {
+    if (body.length > ATTACHMENT_CACHE_ITEM_CAP) return;
+    const prev = attachmentCache.get(key);
+    if (prev) {
+      attachmentCacheBytes -= prev.body.length;
+      attachmentCache.delete(key);
+    }
+    while (
+      attachmentCache.size >= ATTACHMENT_CACHE_MAX_ITEMS ||
+      attachmentCacheBytes + body.length > ATTACHMENT_CACHE_MAX_BYTES
+    ) {
+      const oldestKey = attachmentCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = attachmentCache.get(oldestKey);
+      attachmentCacheBytes -= oldest.body.length;
+      attachmentCache.delete(oldestKey);
+    }
+    attachmentCache.set(key, { contentType, body });
+    attachmentCacheBytes += body.length;
+  }
+
+  async function resizeImageMac(bytes, maxWidth) {
+    if (process.platform !== "darwin") return null;
+    const dir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "lalala-thumb-"));
+    const src = NodePath.join(dir, "in");
+    const dst = NodePath.join(dir, "out.jpg");
+    try {
+      await NodeFS.promises.writeFile(src, bytes);
+      await execFileAsync("/usr/bin/sips", [
+        "-Z",
+        String(maxWidth),
+        "-s",
+        "format",
+        "jpeg",
+        "-s",
+        "formatOptions",
+        "82",
+        src,
+        "--out",
+        dst,
+      ]);
+      const out = await NodeFS.promises.readFile(dst);
+      return out.length > 0 && out.length < bytes.length ? out : null;
+    } catch {
+      return null;
+    } finally {
+      await NodeFS.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  async function fetchAttachmentBuffer(id) {
+    const cached = cacheGet(id);
+    if (cached) return cached;
+    let pending = attachmentInFlight.get(id);
+    if (!pending) {
+      pending = (async () => {
+        const minted = await socket.request("assets.createUrl", {
+          resource: { _tag: "attachment", attachmentId: id, disposition: "inline" },
+        });
+        const response = await fetch(new URL(minted.relativeUrl, t3Origin()));
+        if (!response.ok || !response.body) {
+          throw Object.assign(new Error(`T3 answered ${response.status}`), { status: 502 });
+        }
+        const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+        const declared = Number(response.headers.get("content-length") ?? "0");
+        if (declared > ATTACHMENT_CACHE_ITEM_CAP) {
+          return { contentType, body: null, response };
+        }
+        const body = Buffer.from(await response.arrayBuffer());
+        cacheSet(id, contentType, body);
+        return { contentType, body, response: null };
+      })().finally(() => {
+        attachmentInFlight.delete(id);
+      });
+      attachmentInFlight.set(id, pending);
+    }
+    return pending;
+  }
+
   /**
    * One of the brain thread's attachments (v3's chat pictures and files): T3 signs a URL for it and
-   * the bytes come through here, since the phone can't reach T3 itself. Only ids on the thread's rows.
+   * the bytes come through here, since the phone can't reach T3 itself. Cached in memory with fast
+   * optional `?w=640` thumbnails for chat pictures so scrolling and reloads paint instantly.
    */
-  async function attachment(id, res) {
+  async function attachment(id, req, res, width) {
     if (!socket) throw Object.assign(new Error(state.error ?? "Not connected to T3 Code"), { status: 502 });
     const known = [...state.rows.values()].some((row) =>
       (row.item.attachments ?? []).some((attachment) => attachment.id === id),
     );
     if (!ATTACHMENT_ID.test(id) || !known) throw Object.assign(new Error("unknown attachment"), { status: 404 });
-    const minted = await socket.request("assets.createUrl", {
-      resource: { _tag: "attachment", attachmentId: id, disposition: "inline" },
-    });
-    const response = await fetch(new URL(minted.relativeUrl, t3Origin()));
-    if (!response.ok || !response.body) {
-      throw Object.assign(new Error(`T3 answered ${response.status}`), { status: 502 });
+
+    const thumbWidth = THUMB_WIDTHS.has(width) ? width : 0;
+    const cacheKey = thumbWidth > 0 ? `${id}:w${thumbWidth}` : id;
+    const etag = `"${cacheKey}"`;
+    if (req.headers["if-none-match"] === etag) {
+      res.writeHead(304, {
+        etag,
+        "cache-control": "private, max-age=604800, immutable",
+      });
+      res.end();
+      return;
     }
-    res.writeHead(200, {
-      "content-type": response.headers.get("content-type") ?? "application/octet-stream",
-      // The id names the bytes for good; the page keeps them.
-      "cache-control": "private, max-age=604800, immutable",
-      "x-content-type-options": "nosniff",
-    });
-    const reader = response.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      res.write(value);
+
+    const sendBuffered = (contentType, body) => {
+      res.writeHead(200, {
+        "content-type": contentType,
+        "content-length": String(body.length),
+        etag,
+        "cache-control": "private, max-age=604800, immutable",
+        "x-content-type-options": "nosniff",
+      });
+      res.end(body);
+    };
+
+    if (thumbWidth > 0) {
+      const thumbHit = cacheGet(cacheKey);
+      if (thumbHit) {
+        sendBuffered(thumbHit.contentType, thumbHit.body);
+        return;
+      }
     }
-    res.end();
+
+    const loaded = await fetchAttachmentBuffer(id);
+    if (loaded.body === null && loaded.response?.body) {
+      res.writeHead(200, {
+        "content-type": loaded.contentType,
+        "cache-control": "private, max-age=604800, immutable",
+        "x-content-type-options": "nosniff",
+      });
+      const reader = loaded.response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        res.write(value);
+      }
+      res.end();
+      return;
+    }
+
+    if (
+      thumbWidth > 0 &&
+      loaded.body !== null &&
+      loaded.body.length >= THUMB_MIN_BYTES &&
+      RESIZABLE_IMAGE.test(loaded.contentType)
+    ) {
+      let thumbPromise = attachmentInFlight.get(cacheKey);
+      if (!thumbPromise) {
+        thumbPromise = resizeImageMac(loaded.body, thumbWidth)
+          .then((resized) => {
+            if (!resized) return null;
+            const entry = { contentType: "image/jpeg", body: resized };
+            cacheSet(cacheKey, entry.contentType, entry.body);
+            return entry;
+          })
+          .finally(() => {
+            attachmentInFlight.delete(cacheKey);
+          });
+        attachmentInFlight.set(cacheKey, thumbPromise);
+      }
+      const thumb = await thumbPromise;
+      if (thumb) {
+        sendBuffered(thumb.contentType, thumb.body);
+        return;
+      }
+    }
+
+    sendBuffered(loaded.contentType, loaded.body);
   }
 
   async function settleThread() {
@@ -1061,7 +1221,9 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
           try {
             id = decodeURIComponent(path.slice(`${PREFIX}/attachment/`.length));
           } catch {}
-          attachment(id, res).catch((error) => {
+          const query = (req.url ?? "").split("?")[1] ?? "";
+          const width = Number(new URLSearchParams(query).get("w") ?? "0");
+          attachment(id, req, res, width).catch((error) => {
             if (!res.headersSent) json(res, error.status ?? 502, { error: error.message });
             else res.end();
           });

@@ -10,6 +10,13 @@ import {
   patchOffsetsFrom,
   rangeCoversViewport,
 } from "../../src/voice/v3/virtualList.ts";
+import {
+  chatThumbUrl,
+  findLocalFallbackUrl,
+  releaseUnsentImageUrl,
+  rememberSentImages,
+  retainLocalImageUrl,
+} from "../../src/voice/v3/imageCache.ts";
 
 test("the user's words lose the rules link and the page's tags", () => {
   assert.equal(
@@ -405,4 +412,20 @@ test("audioFile route: serves audio with byte ranges and blocks non-audio or out
     server.close();
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("imageCache: rewrites local attachment URLs to thumbnails and reuses decoded local blob URLs", () => {
+  assert.equal(chatThumbUrl("/__lalala/t3/attachment/att_123"), "/__lalala/t3/attachment/att_123?w=640");
+  assert.equal(chatThumbUrl("/__lalala/t3/attachment/att_123?w=320"), "/__lalala/t3/attachment/att_123?w=320");
+  assert.equal(chatThumbUrl("data:image/png;base64,abc"), "data:image/png;base64,abc");
+  assert.equal(chatThumbUrl("blob:http://127.0.0.1/1"), "blob:http://127.0.0.1/1");
+
+  const file = new File([new Uint8Array([1, 2, 3, 4])], "photo.jpg", { type: "image/jpeg" });
+  const first = retainLocalImageUrl(file);
+  const second = retainLocalImageUrl(file);
+  assert.equal(first, second);
+  rememberSentImages([file]);
+  assert.equal(findLocalFallbackUrl("photo.jpg", 4), first);
+  assert.equal(findLocalFallbackUrl("other.jpg", 4), null);
+  releaseUnsentImageUrl(file, first);
 });

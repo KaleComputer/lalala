@@ -1,8 +1,9 @@
 // Full-screen picture viewer, loaded only when a thumbnail is tapped.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import type { ChatAttachmentRef } from "../../t3/contracts";
 import { Icon } from "./Icon";
+import { chatThumbUrl } from "./imageCache";
 import "./lightbox.css";
 
 export default function Lightbox({
@@ -12,6 +13,31 @@ export default function Lightbox({
   readonly attachment: ChatAttachmentRef;
   readonly onClose: () => void;
 }) {
+  const thumb = chatThumbUrl(attachment.url);
+  const [src, setSrc] = useState(thumb);
+
+  // Start immediately with the cached thumbnail, then upgrade to full resolution once decoded.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preloads full-resolution image outside React
+  useEffect(() => {
+    setSrc(thumb);
+    if (thumb === attachment.url) return;
+    let cancelled = false;
+    const full = new Image();
+    full.decoding = "async";
+    full.src = attachment.url;
+    const ready = () => {
+      if (!cancelled) setSrc(attachment.url);
+    };
+    if (typeof full.decode === "function") full.decode().then(ready, ready);
+    else {
+      full.onload = ready;
+      full.onerror = ready;
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [attachment.url, thumb]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape closes it (a document listener)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
@@ -20,7 +46,7 @@ export default function Lightbox({
   }, [onClose]);
   return (
     <div className="v3-lightbox" role="dialog" aria-label="Picture" data-v3-lightbox="" onClick={onClose}>
-      <img src={attachment.url} alt="" />
+      <img src={src} alt="" decoding="async" fetchPriority="high" />
       <button type="button" aria-label="Close" data-cut="" onClick={onClose}>
         <Icon name="x" />
       </button>
