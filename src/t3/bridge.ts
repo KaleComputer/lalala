@@ -27,6 +27,8 @@ const set = (next: BridgeState) => {
 function onEvent(event: BridgeEvent) {
   set(reduceBridgeState(state, event));
 }
+/** One bridge event into the page's state, as the SSE stream or a harness adapter delivers it. */
+export const applyBridgeEvent = onEvent;
 
 // The bridge pings every 10 s. A restart behind the phone's front door can leave the stream open
 // and silent forever (every reply lost until a reload), so a quiet stream is reopened; so is
@@ -94,6 +96,9 @@ if (typeof window !== "undefined") {
     subscribe,
   };
 }
+
+/** Hears every change of the bridge's state (v3 batches them to one render a frame). */
+export const subscribeBridge = subscribe;
 
 export function useBridge<T>(select: (state: BridgeState) => T): T {
   return useSyncExternalStore(subscribe, () => select(state));

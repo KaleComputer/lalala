@@ -6,6 +6,15 @@ export type ConfirmDialogVariant = "default" | "destructive";
 export interface ConfirmDialogOptions {
   readonly variant?: ConfirmDialogVariant;
 }
+/** A picture or file that went with a message, as the page's own route serves it (vite/t3bridge.mjs). */
+export type ChatAttachmentRef = {
+  readonly id: string;
+  readonly type: "image" | "file";
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly url: string;
+};
 export type OrchestrationV2ProjectedTurnItem = {
   readonly visibility: "local" | "inherited" | "synthetic";
   readonly item: {
@@ -26,5 +35,7 @@ export type OrchestrationV2ProjectedTurnItem = {
     readonly trigger?: unknown;
     /** A user message that went with a new model: the brain's rules go again (brief.ts). */
     readonly modelSwitch?: boolean;
+    /** The message's pictures and files (v3's chat). */
+    readonly attachments?: ReadonlyArray<ChatAttachmentRef>;
   };
 };
