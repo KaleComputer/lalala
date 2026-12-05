@@ -130,6 +130,17 @@ test("chat: 'new since you left' before the first outside thing after the last v
   assert.deepEqual(replyCards("[about: speech-bench]").map((c) => c.title), ["speech bench"]);
 });
 
+test("chat: running agents stay out of the stream (live bar owns them); finished agents stay", () => {
+  const entries = chatEntries(input({
+    agents: [
+      agent("run1", "Pricing page", "running", "editing layout", 50),
+      agent("done1", "Speech bench", "completed", "done", 600, 120),
+    ],
+  }));
+  const agentIds = entries.filter((e) => e.kind === "agent").map((e) => e.agent.id);
+  assert.deepEqual(agentIds, ["done1"]);
+});
+
 const agent = (id, title, status, step = null, startedAgo = 60, doneAgo = null) => ({
   id, title, status, step, startedAt: iso(NOW - startedAgo * 1000), completedAt: doneAgo === null ? null : iso(NOW - doneAgo * 1000), updatedAt: iso(NOW), link: null, card: null,
 });
