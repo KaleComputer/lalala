@@ -1,15 +1,28 @@
-import { type DragEvent, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type DragEvent,
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import type { ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
 import type { AgentRun } from "../agents/model";
 import { StreamerText } from "../streamerMode";
 import type { VoiceFileRef } from "../VoiceInput";
-import { type ChatEntry, chatEntries, formatClock, WINDOW, WINDOW_STEP } from "./chatModel";
+import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
+import { buildOffsets, computeRange, OVERSCAN_PX, type VirtualRange } from "./virtualList";
 
 const SecretAskCard = lazy(() => import("./SecretAskCard"));
 const Lightbox = lazy(() => import("./Lightbox"));
@@ -59,13 +72,14 @@ const formatElapsed = (startedAt: string, endMs: number): string => {
 const clock = formatClock;
 // Near the bottom (px): new messages keep the list at its end; further up, the user is reading.
 const STICK_PX = 120;
-// Near the top (px): the list draws older messages.
-const OLDER_PX = 400;
+type VersionedRange = VirtualRange & { readonly version: number };
+const EMPTY_RANGE: VersionedRange = { start: 0, end: 0, topPad: 0, bottomPad: 0, totalHeight: 0, version: -1 };
 
 /**
  * v3's one chat with the brain thread: the brain's replies as bare text under its name, the user's
  * words on plates, a tappable line for each card and agent, the calls as lines, and the composer.
- * The list draws about 60 entries at once; scrolling up draws older ones.
+ * Virtualized with variable-height measurement + scroll anchoring so histories of any length keep
+ * a small, constant DOM and scroll smoothly at 60fps.
  */
 export function Chat({
   brainThreadId,
@@ -106,59 +120,213 @@ export function Chat({
     [rows, held, heldLong, agents, calls, compacting, since],
   );
 
-  const [shown, setShown] = useState(WINDOW);
-  const visible = entries.length > shown ? entries.slice(entries.length - shown) : entries;
   const listRef = useRef<HTMLDivElement>(null);
+  const msgsRef = useRef<HTMLDivElement>(null);
+  const topSpacerRef = useRef<HTMLDivElement>(null);
+  const bottomSpacerRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
-  // Before drawing older entries, where the list was, so the view stays on what the user read.
-  const anchorRef = useRef<{ readonly height: number; readonly top: number } | null>(null);
+  const heightsRef = useRef(new Map<string, number>());
+  const offsetsRef = useRef(new Float64Array(1));
+  const viewportRef = useRef({
+    width: typeof window !== "undefined" ? window.innerWidth : 393,
+    height: typeof window !== "undefined" ? Math.max(320, window.innerHeight - 180) : 670,
+  });
+  const scrollRafRef = useRef(0);
+  const prevEntriesRef = useRef<ReadonlyArray<ChatEntry>>(entries);
+
+  const offsetsVersionRef = useRef(0);
+  const [range, setRange] = useState<VersionedRange>(EMPTY_RANGE);
+  const rangeRef = useRef<VirtualRange>(EMPTY_RANGE);
   const [lightbox, setLightbox] = useState<ChatAttachmentRef | null>(null);
   const [dropping, setDropping] = useState(false);
   const addRef = useRef<AddFiles | null>(null);
 
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!list) return;
-    const anchor = anchorRef.current;
-    if (anchor !== null) {
-      anchorRef.current = null;
-      list.scrollTop = anchor.top + (list.scrollHeight - anchor.height);
+  // Detect fast-path streaming update: only the last streaming assistant entry changed while pinned at bottom.
+  const prevEntries = prevEntriesRef.current;
+  const lastEntry = entries.length > 0 ? entries[entries.length - 1] : undefined;
+  const prevLast = prevEntries.length > 0 ? prevEntries[prevEntries.length - 1] : undefined;
+  const streamingTailOnly =
+    entries !== prevEntries &&
+    entries.length === prevEntries.length &&
+    entries.length > 0 &&
+    atBottomRef.current &&
+    lastEntry !== undefined &&
+    prevLast !== undefined &&
+    lastEntry.id === prevLast.id &&
+    lastEntry.kind === "assistant" &&
+    lastEntry.streaming &&
+    rangeRef.current.end === entries.length;
+
+  // Rebuild cumulative height offsets only when entries change (skipped on tail-only streaming and scroll).
+  useMemo(() => {
+    const n = entries.length;
+    if (n === 0) {
+      offsetsRef.current = new Float64Array(1);
+      offsetsVersionRef.current += 1;
       return;
     }
-    if (atBottomRef.current) list.scrollTop = list.scrollHeight;
-  }, [visible]);
+    if (streamingTailOnly) return;
+    const vp = viewportRef.current;
+    const gap = vp.width >= 900 ? 22 : 18;
+    offsetsRef.current = buildOffsets(entries, heightsRef.current, vp.width, gap, offsetsRef.current);
+    offsetsVersionRef.current += 1;
+  }, [entries, streamingTailOnly]);
 
-  // The keyboard or a growing composer shrinks the list: its end stays in view if it was.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the list's own size (a ResizeObserver), which the browser sets
+  const currentVersion = offsetsVersionRef.current;
+  const sliceRange: VirtualRange =
+    entries.length === 0
+      ? EMPTY_RANGE
+      : streamingTailOnly
+        ? rangeRef.current
+        : range.version === currentVersion && range.end <= entries.length
+          ? range
+          : computeRange(
+              offsetsRef.current,
+              atBottomRef.current
+                ? Math.max(0, offsetsRef.current[entries.length]! - viewportRef.current.height)
+                : (listRef.current?.scrollTop ?? 0),
+              viewportRef.current.height,
+              OVERSCAN_PX,
+            );
+
+  // Sync ref and measure mounted rows after commit (skipped on tail-only streaming frames to avoid forced reflow).
+  useLayoutEffect(() => {
+    prevEntriesRef.current = entries;
+    rangeRef.current = sliceRange;
+    const list = listRef.current;
+    const msgs = msgsRef.current;
+    if (!list || !msgs) return;
+
+    if (streamingTailOnly) {
+      // ResizeObserver on msgsRef pins scroll to bottom cleanly whenever text wraps onto a new line.
+      return;
+    }
+
+    const n = entries.length;
+    if (n === 0) return;
+
+    const heights = heightsRef.current;
+    const offsets = offsetsRef.current;
+    const scrollTop = list.scrollTop;
+    let changed = false;
+    let deltaAbove = 0;
+
+    for (let node = msgs.firstElementChild; node !== null; node = node.nextElementSibling) {
+      const idxAttr = (node as HTMLElement).dataset.v3Idx;
+      if (idxAttr === undefined) continue;
+      const idx = Number(idxAttr);
+      const entry = entries[idx];
+      if (!entry) continue;
+      const actual = (node as HTMLElement).offsetHeight;
+      if (actual <= 0) continue;
+      const prev = heights.get(entry.id) ?? (offsets[idx + 1]! - offsets[idx]!);
+      const diff = actual - prev;
+      if (Math.abs(diff) >= 0.5) {
+        heights.set(entry.id, actual);
+        changed = true;
+        if (!atBottomRef.current && offsets[idx]! < scrollTop) {
+          deltaAbove += diff;
+        }
+      }
+    }
+
+    if (changed) {
+      const vp = viewportRef.current;
+      const gap = vp.width >= 900 ? 22 : 18;
+      const updated = buildOffsets(entries, heights, vp.width, gap, offsetsRef.current);
+      offsetsRef.current = updated;
+      const total = updated[n]!;
+      const nextTop = Math.round(updated[sliceRange.start]!);
+      const nextBottom = Math.round(Math.max(0, total - updated[sliceRange.end]!));
+      if (topSpacerRef.current) topSpacerRef.current.style.height = `${nextTop}px`;
+      if (bottomSpacerRef.current) bottomSpacerRef.current.style.height = `${nextBottom}px`;
+      rangeRef.current = {
+        start: sliceRange.start,
+        end: sliceRange.end,
+        topPad: nextTop,
+        bottomPad: nextBottom,
+        totalHeight: Math.round(total),
+      };
+      if (atBottomRef.current) {
+        list.scrollTop = list.scrollHeight;
+      } else if (deltaAbove !== 0) {
+        list.scrollTop = Math.max(0, scrollTop + deltaAbove);
+      }
+    } else if (atBottomRef.current) {
+      const gapToEnd = list.scrollHeight - list.scrollTop - list.clientHeight;
+      if (gapToEnd > 1) list.scrollTop = list.scrollHeight;
+    }
+  }, [entries, sliceRange.start, sliceRange.end, streamingTailOnly]);
+
+  // Keep viewport metrics fresh, clear cached heights on width change, and follow bottom on composer/stream growth.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows list & content size via ResizeObserver (outside React)
   useEffect(() => {
     const list = listRef.current;
-    if (!list) return;
-    const observer = new ResizeObserver(() => {
-      if (atBottomRef.current) list.scrollTop = list.scrollHeight;
+    const msgs = msgsRef.current;
+    if (!list || !msgs) return;
+
+    const updateViewport = () => {
+      const w = list.clientWidth || window.innerWidth;
+      const h = list.clientHeight || window.innerHeight - 180;
+      const widthChanged = Math.abs(w - viewportRef.current.width) > 2;
+      viewportRef.current = { width: w, height: h };
+      if (widthChanged) heightsRef.current.clear();
+      if (atBottomRef.current) {
+        const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
+        if (gap > 1) list.scrollTop = list.scrollHeight;
+      }
+      if (widthChanged && offsetsRef.current.length > 1) {
+        const next = computeRange(offsetsRef.current, list.scrollTop, h, OVERSCAN_PX);
+        setRange({ ...next, version: offsetsVersionRef.current });
+      }
+    };
+
+    const listObserver = new ResizeObserver(updateViewport);
+    listObserver.observe(list);
+
+    const msgsObserver = new ResizeObserver(() => {
+      if (atBottomRef.current) {
+        const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
+        if (gap > 1) list.scrollTop = list.scrollHeight;
+      }
     });
-    observer.observe(list);
-    return () => observer.disconnect();
+    msgsObserver.observe(msgs);
+
+    // Passive scroll listener: schedules at most one rAF check and only re-renders on window boundary crossings.
+    const onScroll = () => {
+      const distFromBottom = list.scrollHeight - list.scrollTop - list.clientHeight;
+      atBottomRef.current = distFromBottom < STICK_PX;
+      if (scrollRafRef.current !== 0) return;
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = 0;
+        const offsets = offsetsRef.current;
+        if (offsets.length <= 1) return;
+        const next = computeRange(offsets, list.scrollTop, list.clientHeight, OVERSCAN_PX);
+        const cur = rangeRef.current;
+        if (next.start !== cur.start || next.end !== cur.end) {
+          rangeRef.current = next;
+          setRange({ ...next, version: offsetsVersionRef.current });
+        }
+      });
+    };
+
+    list.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      list.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(scrollRafRef.current);
+      scrollRafRef.current = 0;
+      listObserver.disconnect();
+      msgsObserver.disconnect();
+    };
   }, []);
 
-  const onScroll = () => {
-    const list = listRef.current;
-    if (!list) return;
-    atBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < STICK_PX;
-    if (list.scrollTop < OLDER_PX && shown < entries.length && anchorRef.current === null) {
-      anchorRef.current = { height: list.scrollHeight, top: list.scrollTop };
-      setShown((current) => Math.min(entries.length, current + WINDOW_STEP));
-    } else if (atBottomRef.current && shown > WINDOW) {
-      // Back at the end: the list draws only its last window again.
-      setShown(WINDOW);
-    }
-  };
-
   const hasFiles = (event: DragEvent) => [...event.dataTransfer.types].includes("Files");
-
   const bindAddRef = useCallback((add: AddFiles | null) => {
     addRef.current = add;
   }, []);
   const closeLightbox = useCallback(() => setLightbox(null), []);
+
+  const visible = entries.slice(sliceRange.start, sliceRange.end);
 
   return (
     <section
@@ -181,17 +349,37 @@ export function Chat({
         addRef.current?.([...event.dataTransfer.files]);
       }}
     >
-      <div className="v3-list" ref={listRef} onScroll={onScroll} data-v3-list="">
-        <div className="v3-col v3-msgs">
+      <div className="v3-list" ref={listRef} data-v3-list="">
+        <div className="v3-col v3-msgs" ref={msgsRef}>
           {entries.length === 0 ? <Empty connected={brainThreadId !== null} /> : null}
-          {visible.map((entry) => (
-            <Entry key={entry.id} entry={entry} onOpen={setLightbox} />
+          {sliceRange.topPad > 0 ? (
+            <div
+              ref={topSpacerRef}
+              className="v3-spacer"
+              style={{ height: sliceRange.topPad }}
+              aria-hidden="true"
+            />
+          ) : null}
+          {visible.map((entry, offset) => (
+            <div key={entry.id} className="v3-row" data-v3-idx={sliceRange.start + offset}>
+              <Entry entry={entry} onOpen={setLightbox} />
+            </div>
           ))}
+          {sliceRange.bottomPad > 0 ? (
+            <div
+              ref={bottomSpacerRef}
+              className="v3-spacer"
+              style={{ height: sliceRange.bottomPad }}
+              aria-hidden="true"
+            />
+          ) : null}
           {asks.length > 0 ? (
             <Suspense fallback={null}>
-              {asks.map((ask) => (
-                <SecretAskCard key={ask.turnItemId} ask={ask} />
-              ))}
+              <div className="v3-asks">
+                {asks.map((ask) => (
+                  <SecretAskCard key={ask.turnItemId} ask={ask} />
+                ))}
+              </div>
             </Suspense>
           ) : null}
         </div>
@@ -292,8 +480,12 @@ function Attachments({
   readonly onOpen: (attachment: ChatAttachmentRef) => void;
 }) {
   const [localUrls, setLocalUrls] = useState<ReadonlyArray<string>>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- object URLs for the outbox's pictures (browser resources), freed when they go
-  useEffect(() => {
+  // Create object URLs before paint so sent pictures render immediately without a 1-frame blank flash.
+  useLayoutEffect(() => {
+    if (local.length === 0) {
+      setLocalUrls((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
     const urls = local.map((file) => URL.createObjectURL(file));
     setLocalUrls(urls);
     return () => {

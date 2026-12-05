@@ -350,6 +350,7 @@ html:has([data-v3]) body {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
   /* The scrollbar's room on both sides, so the column lines up with the composer under it. */
   scrollbar-gutter: stable both-edges;
@@ -358,13 +359,26 @@ html:has([data-v3]) body {
 .v3-msgs {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 16px 16px 16px;
+  padding: 16px 16px 0;
   min-height: 100%;
   justify-content: flex-end;
 }
 .v3-msgs > * {
   flex: none;
+}
+.v3-row {
+  padding-bottom: 18px;
+  contain: layout style;
+}
+.v3-spacer {
+  flex: none;
+  pointer-events: none;
+}
+.v3-asks {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 18px;
 }
 
 /* Lines between things: a day, a call, a compaction, what came while the user was away. */
@@ -909,8 +923,14 @@ html:has([data-v3]) body {
     right: 0;
   }
   .v3-msgs {
-    padding: 22px 0;
+    padding: 22px 0 0;
+  }
+  .v3-row {
+    padding-bottom: 22px;
+  }
+  .v3-asks {
     gap: 22px;
+    padding-bottom: 22px;
   }
   .v3-plate {
     max-width: 70%;

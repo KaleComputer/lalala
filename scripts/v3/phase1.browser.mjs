@@ -91,13 +91,17 @@ async function run(server, size) {
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await chrome.until(`!document.querySelector("[data-v3-menu]")`, "the menu closing");
 
-    // ── the windowed list ──
-    const drawn = await chrome.page(`document.querySelector(".v3-msgs").children.length`);
-    check(seeded > 200 && drawn <= 70, `list draws a window (${drawn} of ${seeded}+ rows)`);
+    // ── the virtualized list ──
+    const drawn = await chrome.page(`document.querySelectorAll(".v3-row").length`);
+    const hasOldestAtBottom = await chrome.page(`document.querySelector(".v3-msgs").textContent.includes("Question number 0 ")`);
+    check(seeded > 200 && drawn <= 70 && !hasOldestAtBottom, `list virtualizes (${drawn} of ${seeded}+ rows)`);
     await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
     await sleep(400);
-    const older = await chrome.page(`document.querySelector(".v3-msgs").children.length`);
-    check(older > drawn, `scrolling up draws older ones (${drawn} → ${older})`);
+    const topState = await chrome.page(`({
+      drawn: document.querySelectorAll(".v3-row").length,
+      hasOldest: document.querySelector(".v3-msgs").textContent.includes("Question number 0 "),
+    })`);
+    check(topState.hasOldest && topState.drawn <= 70, `scrolling up draws oldest while keeping DOM bounded (${topState.drawn} rows)`);
     await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event("scroll")); })()`);
     await sleep(400);
 
