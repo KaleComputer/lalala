@@ -2,7 +2,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { randomUUID } from "~/lib/ids";
 import type { VoiceFileRef } from "../VoiceInput";
@@ -29,22 +29,44 @@ export type AddFiles = (files: ReadonlyArray<File>) => void;
 
 /**
  * The chat's one field: a wine plate that grows with the text to about 40% of the screen, then
- * scrolls. `+` (or a drop, or a paste) adds pictures (made small here, as the bar's input does) and
- * files (uploaded to T3 at once, sent as theirs). Sending puts the words in the outbox; no call starts.
+ * scrolls. Uncontrolled textarea + synchronous grown-layout switching keeps typing at zero React
+ * re-renders per keystroke and instant single-frame growth/shrink.
  */
-export function Composer(props: {
+export const Composer = memo(function Composer(props: {
   readonly onSend: (text: string, images: ReadonlyArray<File>, files: ReadonlyArray<VoiceFileRef>) => boolean;
   /** T3 takes files (the app); without it, pictures only. */
   readonly canUpload: boolean;
   readonly addRef: (add: AddFiles | null) => void;
 }) {
-  const [text, setText] = useState("");
+  const [hasText, setHasText] = useState(false);
   const [picked, setPicked] = useState<ReadonlyArray<Picked>>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const [grown, setGrown] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const grownRef = useRef(false);
+  const pickedRef = useRef<ReadonlyArray<Picked>>(picked);
+  pickedRef.current = picked;
   const [aborts] = useState(() => new Map<string, () => void>());
+
+  // CSS `field-sizing: content` resizes natively without JS reflows where supported.
+  const sizesItself = useRef(typeof CSS !== "undefined" && CSS.supports("field-sizing", "content"));
+  // Single-line scrollHeight ceiling (measured once on mount; fallback 56px matches 44px field + 22.4px line).
+  const singleLineMaxRef = useRef(56);
+
+  useLayoutEffect(() => {
+    const field = fieldRef.current;
+    if (!field) return;
+    const style = getComputedStyle(field);
+    const lh = Number.parseFloat(style.lineHeight) || 22.4;
+    const padY = (Number.parseFloat(style.paddingTop) || 11) + (Number.parseFloat(style.paddingBottom) || 11);
+    singleLineMaxRef.current = Math.max(48, Math.round(lh * 1.45 + padY));
+  }, []);
+
+  // Keep `data-grown` in sync when attachments are added or removed.
+  useLayoutEffect(() => {
+    formRef.current?.toggleAttribute("data-grown", grownRef.current || picked.length > 0);
+  }, [picked.length]);
 
   const update = (id: string, change: (item: Picked & { kind: "file" }) => Picked) =>
     setPicked((current) => current.map((item) => (item.id === id && item.kind === "file" ? change(item) : item)));
@@ -125,43 +147,56 @@ export function Composer(props: {
   useEffect(
     () => () => {
       for (const abort of aborts.values()) abort();
+      for (const item of pickedRef.current) {
+        if (item.kind === "image") URL.revokeObjectURL(item.url);
+      }
     },
     [],
   );
 
-  // The field's height follows its text up to its max (40% of the screen, CSS), then it scrolls:
-  // CSS's field-sizing where the browser has it, so a key press lays out the field alone; else measured.
-  const sizesItself = useRef(typeof CSS !== "undefined" && CSS.supports("field-sizing", "content"));
-  useLayoutEffect(() => {
-    const field = fieldRef.current;
-    if (!field || sizesItself.current) return;
-    field.style.height = "0px";
-    field.style.height = `${field.scrollHeight}px`;
-  }, [text]);
-  // More than one line (or pictures over it): the buttons move under the text.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the field's own height (a ResizeObserver), which the browser sets
-  useEffect(() => {
-    const field = fieldRef.current;
-    if (!field) return;
-    const lineHeight = Number.parseFloat(getComputedStyle(field).lineHeight) || 22;
-    const observer = new ResizeObserver(([entry]) => {
-      // Once grown it stays so until the field empties: the wider field must not flip it back.
-      if (entry)
-        setGrown((was) => entry.contentRect.height > lineHeight * 1.6 || (was && field.value !== ""));
-    });
-    observer.observe(field);
-    return () => observer.disconnect();
-  }, []);
+  const syncField = (field: HTMLTextAreaElement) => {
+    const value = field.value;
+    const nextHasText = value.trim() !== "";
+    setHasText((prev) => (prev === nextHasText ? prev : nextHasText));
+
+    if (!sizesItself.current) {
+      if (value === "") {
+        field.style.height = "";
+      } else {
+        field.style.height = "auto";
+        field.style.height = `${field.scrollHeight}px`;
+      }
+    }
+
+    // Flip `data-grown` synchronously inside the input event (before paint):
+    // fast paths avoid layout reads on empty, multiline, or short single-line input.
+    let nextGrown = grownRef.current;
+    if (value === "") {
+      nextGrown = false;
+    } else if (!nextGrown) {
+      if (value.includes("\n")) {
+        nextGrown = true;
+      } else if (value.length >= 20 && field.scrollHeight > singleLineMaxRef.current) {
+        nextGrown = true;
+      }
+    }
+    if (nextGrown !== grownRef.current) {
+      grownRef.current = nextGrown;
+      formRef.current?.toggleAttribute("data-grown", nextGrown || pickedRef.current.length > 0);
+    }
+  };
 
   const files = picked.filter((item) => item.kind === "file");
   const uploading = files.some((item) => item.ref === null && item.error === null);
   const ready =
-    !uploading && (text.trim() !== "" || picked.some((item) => item.kind === "image" || item.ref !== null));
+    !uploading && (hasText || picked.some((item) => item.kind === "image" || item.ref !== null));
 
   const submit = () => {
     if (!ready) return;
+    const field = fieldRef.current;
+    const text = field?.value.trim() ?? "";
     const ok = props.onSend(
-      text.trim(),
+      text,
       picked.flatMap((item) => (item.kind === "image" ? [item.file] : [])),
       files.flatMap((item) => (item.ref === null ? [] : [item.ref])),
     );
@@ -171,16 +206,22 @@ export function Composer(props: {
     }
     for (const item of picked) if (item.kind === "image") URL.revokeObjectURL(item.url);
     setPicked([]);
-    setText("");
+    if (field) {
+      field.value = "";
+      if (!sizesItself.current) field.style.height = "";
+    }
+    grownRef.current = false;
+    formRef.current?.toggleAttribute("data-grown", false);
+    setHasText(false);
     setProblem(null);
   };
 
   return (
     <form
+      ref={formRef}
       className="v3-composer"
       data-v3-composer=""
       data-cut=""
-      data-grown={grown || picked.length > 0 ? "" : undefined}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -237,11 +278,10 @@ export function Composer(props: {
         ref={fieldRef}
         className="v3-field"
         rows={1}
-        value={text}
         placeholder="Message lalala"
         aria-label="Message lalala"
         enterKeyHint="send"
-        onChange={(event) => setText(event.target.value)}
+        onInput={(event) => syncField(event.currentTarget)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || coarse()) return;
           event.preventDefault();
@@ -291,4 +331,4 @@ export function Composer(props: {
       ) : null}
     </form>
   );
-}
+});
