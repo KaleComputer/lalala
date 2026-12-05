@@ -1114,6 +1114,11 @@ export function speechStatus(task: "stt" | "voice"): ModelStatus | null {
 /** A model is still downloading or loading; a reload now would throw that away (callGuard). */
 export const speechLoading = (): boolean =>
   ears.loading() || warm.loading();
+declare global {
+  /** For callGuard (which must not load this code): a model is still downloading or loading. */
+  var __lalalaSpeechLoading: (() => boolean) | undefined;
+}
+globalThis.__lalalaSpeechLoading = speechLoading;
 
 /**
  * The models this call is downloading, for the bar's readout; empty while they only load from disk (or

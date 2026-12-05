@@ -18,6 +18,7 @@ import {
   syncedSettings,
   topicSoundUrl,
 } from "./settingsStore";
+import { HEARD_EVENT } from "./heardEvent";
 
 const TTS_SAMPLE_RATE = 24_000;
 const FIRST_CHUNK_S = 0.05; // start quickly
@@ -77,7 +78,7 @@ type QueuedSentence = {
 /** The bar's UPDATE label listens for this (VoiceBar); `detail` is how long it shows, in ms. */
 export const TOPIC_EVENT = "lalala:topic";
 /** Sentences whose audio played to the end (`detail`: their texts), for the away inbox's heard marks. */
-export const HEARD_EVENT = "lalala:heard";
+export { HEARD_EVENT };
 const reportHeard = (texts: string[]) => {
   if (texts.length > 0) document.dispatchEvent(new CustomEvent(HEARD_EVENT, { detail: texts }));
 };

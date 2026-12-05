@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { newCommandId, newMessageId, randomUUID } from "~/lib/utils";
+import { newCommandId, newMessageId, randomUUID } from "~/lib/ids";
 import type { HeldAudioInfo } from "./speech";
 import type { VoiceFileRef } from "./VoiceInput";
 import { joinedText } from "./coalesce";

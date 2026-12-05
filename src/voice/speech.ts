@@ -36,6 +36,7 @@ import {
   setCallMicRate,
   trackRouteInfo,
 } from "./callRoute";
+import { BACKCHANNEL, isBackchannelOnly } from "./backchannel";
 import { voiceErrorText } from "./voiceErrors";
 import { voiceLog } from "./voiceLog";
 import { VoiceSounds } from "./voiceSounds";
@@ -77,6 +78,8 @@ export function heardLater(transcript: string, held: HeldAudioInfo): string | nu
     ? heard
     : null;
 }
+
+export { isBackchannelOnly };
 
 const FRAME_MS = 20;
 const FRAME_SAMPLES = (STT_SAMPLE_RATE * FRAME_MS) / 1000;
@@ -158,33 +161,6 @@ const REVIVE_TAP_MS = 1_000;
 const CLOCK_STUCK_MS = 2_000;
 // Suspend-and-resume kicks per stuck spell before only a tap (revive) tries again.
 const MAX_CLOCK_KICKS = 3;
-// Backchannels never cut a reply off (ElevenLabs' interruption ignore terms, which Presence uses).
-const BACKCHANNEL = new Set([
-  "ok",
-  "okay",
-  "right",
-  "sure",
-  "yes",
-  "yeah",
-  "yep",
-  "mhm",
-  "mm",
-  "hmm",
-  "uh",
-  "huh",
-  "alright",
-  "cool",
-  "nice",
-  "got",
-  "it",
-]);
-
-/** Words that are only a backchannel ("okay", "yeah, got it"): they follow a reply up with nothing new. */
-export function isBackchannelOnly(text: string): boolean {
-  const words = text.toLowerCase().match(/[a-z']+/g) ?? [];
-  return words.length > 0 && words.every((word) => BACKCHANNEL.has(word));
-}
-
 // Captures the microphone as 16 kHz mono PCM in 20 ms frames, with each frame's level.
 const CAPTURE_WORKLET = `
 class LalalaCapture extends AudioWorkletProcessor {

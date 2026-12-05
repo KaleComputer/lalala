@@ -6,7 +6,7 @@ import { type CSSProperties, useEffect, useEffectEvent, useRef, useState } from 
 import { createPortal } from "react-dom";
 
 import { prepareImageForAttachment } from "~/lib/imageCompression";
-import { randomUUID } from "~/lib/utils";
+import { randomUUID } from "~/lib/ids";
 
 import { liftOverKeyboard } from "./keyboardLift";
 import { StreamerText } from "./streamerMode";

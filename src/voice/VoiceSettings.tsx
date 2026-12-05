@@ -98,6 +98,14 @@ import { ThemeGallery } from "./extras/ThemeGallery";
 import { setSoundVolume, soundOutput, useSoundVolume, withSoundVolume } from "./extras/soundVolume";
 import { REQUEST_TIMEOUT_MS } from "./voiceErrors";
 import "./voiceSettings.css";
+import {
+  CONNECTED_HOLD_MS,
+  closeVoiceSettings,
+  onVoiceSettingsClosed,
+  openVoiceSettings,
+  readOpen,
+  subscribeOpen,
+} from "./settingsOpen";
 
 // What the dev server's T3 bridge serves (lalala's vite/t3bridge.mjs): the brain thread's model and
 // T3's providers with each model's own options (T3's ProviderOptionDescriptor).
@@ -294,29 +302,7 @@ type SheetHooks = {
   readonly stepBack: RefObject<(() => boolean) | null>;
 };
 
-// Whether the sheet is open, and at which section ("" for the top): anything can open it (the
-// site's call button opens it at Connection), even before the bar has mounted.
-let openAt: string | null = null;
-const openListeners = new Set<() => void>();
-const readOpen = () => openAt;
-function subscribeOpen(listener: () => void) {
-  openListeners.add(listener);
-  return () => openListeners.delete(listener);
-}
-function setOpenAt(next: string | null) {
-  openAt = next;
-  for (const listener of openListeners) listener();
-}
-/** Opens the settings sheet on the page with this title ("": a phone's list, a desktop's last page). */
-export const openVoiceSettings = (section = "") => setOpenAt(section);
-export const closeVoiceSettings = () => setOpenAt(null);
-/** How long a fresh pairing shows Connected before the sheet closes and the call starts. */
-export const CONNECTED_HOLD_MS = 1500;
-/** Calls `listener` whenever the settings sheet closes. */
-export const onVoiceSettingsClosed = (listener: () => void): (() => void) =>
-  subscribeOpen(() => {
-    if (openAt === null) listener();
-  });
+export { CONNECTED_HOLD_MS, closeVoiceSettings, onVoiceSettingsClosed, openVoiceSettings };
 
 const fetchBrain = () =>
   fetch(BRAIN_ROUTE, { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })

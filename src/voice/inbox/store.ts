@@ -4,7 +4,7 @@
  * the brain said about it played to the end in a call (player.ts's HEARD_EVENT).
  */
 import { bridgeState, useBridge } from "../../t3/bridge";
-import { HEARD_EVENT } from "../player";
+import { HEARD_EVENT } from "../heardEvent";
 import { syncedSettings, useSyncedSettings } from "../settingsStore";
 import { type InboxChange, type InboxItem, unreadItems } from "./capture";
 

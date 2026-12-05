@@ -106,6 +106,8 @@ export function applyCardTags(
   items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   readFile?: (relativePath: string) => Promise<string | null>,
 ) {
+  // No canvas loaded yet (v3 opens on its chat): nothing is marked applied, so the cards go on once it is.
+  if (globalThis.__lalalaCanvases === undefined && globalThis.__lalalaCards === undefined) return;
   const seen = readSeen(threadId);
   let newest = seen;
   const tags: CardTag[] = [];

@@ -290,7 +290,8 @@ test("viewport jump guards stay intact across canvasStore, CanvasSurface, BrainC
   const storeSrc = NodeFS.readFileSync(NodePath.join(root, "src/voice/extras/canvasStore.ts"), "utf8");
   const surfaceSrc = NodeFS.readFileSync(NodePath.join(root, "src/voice/extras/CanvasSurface.tsx"), "utf8");
   const brainCardsSrc = NodeFS.readFileSync(NodePath.join(root, "src/voice/extras/BrainCards.tsx"), "utf8");
-  const hostSrc = NodeFS.readFileSync(NodePath.join(root, "src/voice/VoiceHost.tsx"), "utf8");
+  // VoiceHost's logic lives in its engine (voiceEngine.ts), shared with v3's chat.
+  const hostSrc = NodeFS.readFileSync(NodePath.join(root, "src/voice/voiceEngine.ts"), "utf8");
   const settingsSrc = NodeFS.readFileSync(NodePath.join(root, "src/voice/VoiceSettings.tsx"), "utf8");
 
   // canvasStore gates Follow on labs.followButton and excludes built-in chrome cards (agent-monitor, starter).

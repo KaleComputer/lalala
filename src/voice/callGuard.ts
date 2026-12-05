@@ -1,15 +1,20 @@
-import { speechLoading } from "./browserSpeech/browser";
 import { keepHmrAcrossDisconnects, pingViteServer } from "./hmrReconnect";
 import { type HmrHotLike, installHmrCallGuard } from "./liveUpdate";
 import { isCallLive, markUpdateReady } from "./phoneUpdate";
 import { voiceLog } from "./voiceLog";
+
+declare global {
+  /** A speech model is still downloading or loading (set by browserSpeech/browser.ts once it loads). */
+  var __lalalaSpeechLoading: (() => boolean) | undefined;
+}
 
 /**
  * The call runs whenever VoiceHost reports a live call, a speech model is still downloading or
  * loading, or any mounted device bar is out of standby ("off") / marked live.
  */
 function callActive(): boolean {
-  if (isCallLive() || speechLoading()) return true;
+  // The speech code registers its loading state once it is loaded (browserSpeech/browser.ts).
+  if (isCallLive() || globalThis.__lalalaSpeechLoading?.() === true) return true;
   for (const bar of document.querySelectorAll<HTMLElement>("[data-lalala-presence]")) {
     if (bar.hasAttribute("data-lalala-live") || (bar.dataset.voiceState ?? "off") !== "off") {
       return true;
