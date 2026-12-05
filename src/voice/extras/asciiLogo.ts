@@ -19,6 +19,8 @@ const FRAME_MS = 40;
 
 const on = (x: number, y: number) =>
   x >= 0 && x < 32 && y >= 0 && y < 32 && ((MARK[y]! >>> (31 - x)) & 1) === 1;
+/** Whether the flat 32×32 mark has pixel (x, y): v3 draws its brand mark from it. */
+export const markPixel = on;
 
 function surface(): Float32Array {
   const p: number[] = [];

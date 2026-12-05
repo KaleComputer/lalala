@@ -1,0 +1,131 @@
+// v3's small stores: the bridge's state at most once a frame, the calls this device had, when the
+// user last had the chat open, and which tab is open.
+import { useEffect, useState, useSyncExternalStore } from "react";
+
+import { type BridgeState, bridgeState, subscribeBridge } from "../../t3/bridge";
+import type { CallRecord } from "./chatModel";
+
+/**
+ * The bridge's state through `select`, re-rendering at most once a frame however many rows stream
+ * in (a streaming reply changes its one text node once a frame). `select` must be a stable function.
+ */
+export function useFrameBridge<T>(select: (state: BridgeState) => T): T {
+  const [value, setValue] = useState(() => select(bridgeState()));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- batches the bridge's store (outside React) to one update a frame
+  useEffect(() => {
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      setValue(select(bridgeState()));
+    };
+    const stop = subscribeBridge(() => {
+      if (frame === 0) frame = requestAnimationFrame(flush);
+    });
+    flush();
+    return () => {
+      stop();
+      cancelAnimationFrame(frame);
+    };
+  }, [select]);
+  return value;
+}
+
+const read = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+};
+const write = (key: string, value: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // No storage: this tab keeps it until it closes.
+  }
+};
+
+/** Something that changes and says so. */
+function store<T>(initial: T) {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next: T) {
+      if (Object.is(next, value)) return;
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+// ── calls: the chat shows each finished one as a line ──
+const CALLS_KEY = "lalala:v3:calls";
+const CALLS_KEPT = 50;
+const calls = store<ReadonlyArray<CallRecord>>(read(CALLS_KEY, []));
+export const useCalls = () => useSyncExternalStore(calls.subscribe, calls.get, calls.get);
+/** A call ended: its line goes into the chat (calls shorter than a few seconds never started). */
+export function recordCall(startedAt: number, endedAt: number) {
+  if (endedAt - startedAt < 5_000) return;
+  const next = [...calls.get(), { id: String(startedAt), startedAt, endedAt }].slice(-CALLS_KEPT);
+  write(CALLS_KEY, next);
+  calls.set(next);
+}
+
+// ── when the user last had the chat in front of them ──
+const SEEN_KEY = "lalala:v3:seen";
+const SEEN_EVERY_MS = 30_000;
+/** What was new is what came after this (ms); null on a first visit. */
+const since = store<number | null>(read<number | null>(SEEN_KEY, null));
+export const useSince = () => useSyncExternalStore(since.subscribe, since.get, since.get);
+if (typeof window !== "undefined") {
+  const mark = () => write(SEEN_KEY, Date.now());
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      hiddenAt = Date.now();
+      mark();
+    } else if (hiddenAt > 0 && Date.now() - hiddenAt > 60_000) {
+      // Back after a while: what came meanwhile is new.
+      since.set(hiddenAt);
+    }
+  });
+  window.addEventListener("pagehide", mark);
+  window.setInterval(() => document.visibilityState === "visible" && mark(), SEEN_EVERY_MS);
+}
+
+// ── the open tab ──
+export type Tab = "chat" | "canvas" | "agents";
+const fromUrl = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
+const isTab = (value: unknown): value is Tab => value === "chat" || value === "canvas" || value === "agents";
+// Chat is where the app opens; ?tab= opens another (a link from the brain, a test).
+const tab = store<Tab>(isTab(fromUrl) ? fromUrl : "chat");
+export const useTab = () => useSyncExternalStore(tab.subscribe, tab.get, tab.get);
+export const openTab = (next: Tab) => tab.set(next);
+export const currentTab = tab.get;
+
+// ── a card to show once the canvas is up ("open on canvas" from the chat) ──
+let pendingFocus: string | null = null;
+export function showCard(id: string) {
+  pendingFocus = id;
+  openTab("canvas");
+  window.dispatchEvent(new Event("lalala:v3-focus"));
+}
+export const takePendingFocus = () => {
+  const id = pendingFocus;
+  pendingFocus = null;
+  return id;
+};
+
+// ── an agent to show on the Agents tab ──
+const agentShown = store<string | null>(null);
+export const useShownAgent = () => useSyncExternalStore(agentShown.subscribe, agentShown.get, agentShown.get);
+export function showAgent(id: string) {
+  agentShown.set(id);
+  openTab("agents");
+}

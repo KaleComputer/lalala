@@ -1,22 +1,17 @@
-// The app's host (src/main.tsx): the canvas (CanvasPage), its device bar (VoiceDock) and the canvas switcher. The bar is
-// always open: hiding it would leave an empty page with nothing to go back to.
+// The app's host (src/main.tsx): lalala v3, chat first (src/voice/v3). The chat is all the first
+// load brings; the canvas, the settings and the call's speech code load when they are first used.
 import "../storageMigration";
-import "@fontsource-variable/inter";
-import "../index.css";
 import "../voice/callGuard";
-// Before the first render, so the brain's bridge registers every control as it mounts.
-import "../voice/uiBridge";
+// The look (`data-lala-look` on <html>) before the first paint, so v3 is dressed in it at once.
+import "../voice/extras/look";
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
-import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { installAdapters } from "../voice/adapters";
 import { serverStorage } from "../voice/adapters/storage/server";
-import { CanvasPage } from "../voice/CanvasPage";
-import { CanvasSwitcher } from "../voice/CanvasSwitcher";
 import { StreamerFilter } from "../voice/streamerMode";
-import { VoiceDock } from "../voice/VoiceDock";
+import { V3App } from "../voice/v3/V3App";
 import { setVoiceOpen } from "../voice/voiceOpen";
 
 // The user's own brain rules, appended to the brief (brief.ts); a glob, so a missing file is fine.
@@ -37,30 +32,18 @@ installAdapters({
     ),
 });
 
-// The /canvas route opens the bar on entry (routes/_chat.canvas.tsx).
+// The voice is always there (the canvas's cards read this).
 setVoiceOpen(true);
 
-function App() {
-  return (
-    <>
-      <div className="flex h-dvh min-h-0 w-full">
-        <CanvasPage />
-      </div>
-      <div
-        className="pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center gap-1"
-        data-sidebar-control=""
-      >
-        <CanvasSwitcher />
-      </div>
-      <VoiceDock />
-      <StreamerFilter />
-      <ConfirmDialogHost />
-    </>
-  );
-}
+// The brain's bridge to the page's ui-sdk controls (the canvas's cards, the settings), once the chat
+// is up: the chat has none of its own, and the Canvas and Settings load it before theirs mount.
+const loadUiBridge = () => void import("../voice/uiBridge");
+if (typeof requestIdleCallback === "function") requestIdleCallback(loadUiBridge, { timeout: 3_000 });
+else window.setTimeout(loadUiBridge, 1_000);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <V3App />
+    <StreamerFilter />
   </StrictMode>,
 );
