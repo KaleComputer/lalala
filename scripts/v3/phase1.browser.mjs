@@ -5,8 +5,8 @@
 // user plates (pictures as fixed-size thumbnails that open full), bare left-aligned assistant
 // replies with grouped borderless card lines and one time below, no agent, result or live lines
 // in the chat (agents are the Agents tab's; its badge counts only the agents waiting on you), a
-// standalone cut + button matching the cut composer box height, an even 1px tick rail above
-// the bottom nav, and a composer that grows to about 40% and sends to the outbox without a call.
+// standalone cut + button matching the cut composer box height, no tick rail over the tabs
+// (at the bottom on a phone, in the top bar on a desktop), and a composer that grows to about 40% and sends to the outbox without a call.
 // Starts its own lalala (temp cards and state, its own port) and a headless, muted Chrome; the
 // brain thread is a fixture in the page (scripts/v3/fixture.mjs), the real event stream blocked.
 // Run: node scripts/v3/phase1.browser.mjs   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
@@ -190,7 +190,7 @@ async function run(server, size) {
     check(await chrome.page(`!!document.querySelector("[data-v3-ask] input[type=password]")`), "secret ask (yellow, needs you)");
     check(await chrome.page(`!!document.querySelector("[data-v3-message='assistant'][data-streaming] .v3-caret") && !/\\[/.test(document.querySelector("[data-v3-message='assistant'][data-streaming] p").textContent)`), "streaming reply with cyan cursor, half tag held back");
 
-    // ── shared 8px cuts, composer geometry (+ === composer box), even 1px tick rail ──
+    // ── shared 8px cuts, composer geometry (+ === composer box), no tick rail over the tabs ──
     const chromeGeom = await chrome.page(`(() => {
       const plus = document.querySelector("[data-v3-plus]");
       const frame = document.querySelector("[data-v3-composer-frame]");
@@ -225,7 +225,7 @@ async function run(server, size) {
     check(isCut8(chromeGeom.plusCut) && isCut8(chromeGeom.boxCut) && isCut8(chromeGeom.sendCut), "standalone +, composer box, and send button all use 8px TL+BR cut");
     check(chromeGeom.frameBrackets && /repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "composer box carries the bar-box chrome (side brackets, scanlines, tick rail)");
     check(Math.abs(chromeGeom.plusH - chromeGeom.boxH) <= 1 && Math.abs(chromeGeom.plusTop - chromeGeom.boxTop) <= 1, `+ matches composer box height and top (${chromeGeom.plusH.toFixed(1)} vs ${chromeGeom.boxH.toFixed(1)} px, top ${chromeGeom.plusTop.toFixed(1)} vs ${chromeGeom.boxTop.toFixed(1)})`);
-    check(/repeating-linear-gradient/.test(chromeGeom.railBg) && /1px/.test(chromeGeom.railBg) && chromeGeom.railTop.startsWith("-"), `even 1px tick rail above bottom nav (top ${chromeGeom.railTop})`);
+    check(chromeGeom.railBg === "none" || chromeGeom.railBg === "", `no tick rail over the tabs (${chromeGeom.railBg})`);
 
     // The Agents badge: only the agents waiting on you (a running one is no badge).
     check(!(await chrome.page(`!!document.querySelector("[data-v3-badge]")`)), "no Agents badge while agents only run");

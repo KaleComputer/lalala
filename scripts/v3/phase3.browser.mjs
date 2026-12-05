@@ -1,7 +1,7 @@
 // lalala v3, phase 3: the bottom tabs, the Canvas tab, the Agents tab and every feature reachable, on
 // a phone (393 × 852 and 360 × 800) and a desktop (1440 × 900).
-// - Three equal tabs (CHAT, CANVAS, AGENTS) under a red tick rail, the open one cyan with a 2 px cyan
-//   bar on top, a badge with the agents waiting on you.
+// - Three equal tabs (CHAT, CANVAS, AGENTS), no tick rail, at the bottom on a phone and centered in the
+//   top bar on a desktop; the open one cyan with a 2 px cyan bar, a badge with the agents waiting on you.
 // - Chat loads no canvas code. A green card line opens the Canvas tab (loaded then) and shows the card;
 //   the top bar has the row of canvases (new, rename, switch, delete work), the cards are today's,
 //   the map is in the corner; leaving the tab removes the stage and its cards and keeps the open
@@ -91,6 +91,8 @@ async function nav(chrome, size) {
       labels: buttons.map((b) => b.querySelector("span").textContent.trim().toUpperCase()),
       widths: buttons.map((b) => Math.round(b.getBoundingClientRect().width)),
       rail: getComputedStyle(nav, "::before").backgroundImage,
+      inTop: !!nav.closest("[data-v3-top]"),
+      centerOff: Math.round(nav.getBoundingClientRect().left + nav.getBoundingClientRect().width / 2 - innerWidth / 2),
       on: on?.dataset.v3Tab,
       onColor: on && getComputedStyle(on).color,
       bar: bar && { bg: bar.backgroundColor, h: bar.height },
@@ -100,10 +102,11 @@ async function nav(chrome, size) {
   })()`);
   check(JSON.stringify(tabs.labels) === JSON.stringify(["CHAT", "CANVAS", "AGENTS"]), `three tabs: ${tabs.labels.join(", ")}`);
   check(Math.max(...tabs.widths) - Math.min(...tabs.widths) <= 1, `tabs equal (${tabs.widths.join(" / ")} px)`);
-  check(/repeating-linear-gradient/.test(tabs.rail), "a red tick rail over the tabs");
+  check(!/repeating-linear-gradient/.test(tabs.rail), "no tick rail over the tabs");
   check(tabs.on === "chat" && tabs.onColor === CYAN && tabs.bar?.bg === CYAN && tabs.bar?.h === "2px", `open tab cyan with a 2 px cyan bar (${JSON.stringify(tabs.bar)})`);
   check(tabs.badge === "2", `AGENTS badge counts only the agents waiting on you (${tabs.badge})`);
-  check(size.mobile ? tabs.bottom <= 1 : tabs.bottom >= 0, `tabs at the very bottom (${tabs.bottom} px)`);
+  if (size.mobile) check(!tabs.inTop && tabs.bottom <= 1, `phone: tabs at the very bottom (${tabs.bottom} px)`);
+  else check(tabs.inTop && Math.abs(tabs.centerOff) <= 2, `desktop: tabs centered in the top bar (${tabs.centerOff} px off)`);
 }
 
 async function canvas(chrome, size) {

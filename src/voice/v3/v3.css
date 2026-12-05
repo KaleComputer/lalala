@@ -846,7 +846,7 @@
   padding: 6px 2px 0;
 }
 
-/* ── bottom tabs: three equal ones under an even 1px red tick rail ── */
+/* ── the tabs: three equal ones at the bottom on a phone; centered in the top bar on a large screen ── */
 .v3-nav {
   flex: none;
   display: flex;
@@ -855,20 +855,6 @@
   border-top: 1px solid var(--v3-line);
   position: relative;
   background: var(--v3-deep);
-}
-.v3-nav::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -6px;
-  height: 5px;
-  background: repeating-linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--v3-red) 55%, transparent) 0 1px,
-    transparent 1px 8px
-  );
-  pointer-events: none;
 }
 .v3-nav button {
   flex: 1;
@@ -958,12 +944,24 @@
   .v3-bottom {
     padding: 6px 0 18px;
   }
-  .v3-nav {
-    width: 420px;
-    height: 46px;
-    margin: 0 auto 14px;
+  /* The switcher sits centered in the top bar (V3App renders it there); the bottom keeps only the
+     composer. The side columns share the rest, so it stays centered while the right one fits. */
+  .v3-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  }
+  .v3-top-r {
+    justify-self: end;
+  }
+  .v3-top .v3-nav {
+    width: 390px;
+    height: 38px;
     padding: 0;
     border: 1px solid var(--v3-line);
+  }
+  .v3-top .v3-nav button[data-on]::after {
+    top: auto;
+    bottom: -1px;
   }
   .v3-nav button {
     flex-direction: row;

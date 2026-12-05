@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { BridgeState } from "../../t3/bridge";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
@@ -23,6 +23,15 @@ const AgentsTab = lazy(() => import("./AgentsTab"));
 const SettingsSheet = lazy(() => import("./SettingsSheet"));
 const CallRuntime = lazy(() => import("./CallRuntime"));
 const Menu = lazy(() => import("./Menu"));
+
+// Large screens: the Chat / Canvas / Agents switcher sits centered in the top bar, not at the bottom.
+const WIDE = "(min-width: 900px)";
+const subscribeWide = (listener: () => void) => {
+  const query = matchMedia(WIDE);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+};
+const isWide = () => matchMedia(WIDE).matches;
 
 /** Agents waiting on the user (input, an approval or a secret): the Agents tab's only badge. */
 const selectNeedsYou = (state: BridgeState) => {
@@ -166,6 +175,9 @@ export function V3App() {
   const compacting = callLoaded ? callState.compacting : sendStatus.compacting;
   const heldMessage = callLoaded ? callState.heldMessage : sendStatus.heldMessage;
 
+  const wide = useSyncExternalStore(subscribeWide, isWide, () => false);
+  const nav = <BottomNav tab={tab} needsYou={needsYou} />;
+
   return (
     <div ref={rootRef} className="v3" data-v3="" data-tab={tab}>
       <TopBar
@@ -176,6 +188,7 @@ export function V3App() {
         onCall={startOrOpenCall}
         onCompact={compactNow}
         tab={tab}
+        nav={wide ? nav : null}
       />
       <main className="v3-main">
         {tab === "chat" ? (
@@ -216,7 +229,7 @@ export function V3App() {
         </Suspense>
         </ErrorBoundary>
       ) : null}
-      <BottomNav tab={tab} needsYou={needsYou} />
+      {wide ? null : nav}
       {settingsAt !== null ? (
         <ErrorBoundary what="Settings">
           <Suspense fallback={null}>
@@ -334,6 +347,7 @@ const TopBar = memo(function TopBar({
   onCall,
   onCompact,
   tab,
+  nav,
 }: {
   readonly live: boolean;
   readonly starting: boolean;
@@ -342,6 +356,8 @@ const TopBar = memo(function TopBar({
   readonly onCall: () => void;
   readonly onCompact: () => Promise<boolean>;
   readonly tab: Tab;
+  /** Large screens: the Chat / Canvas / Agents switcher, centered in the bar. */
+  readonly nav: ReactNode;
 }) {
   const [menu, setMenu] = useState(false);
 
@@ -355,6 +371,7 @@ const TopBar = memo(function TopBar({
           <Mark size={26} />
         </div>
       )}
+      {nav}
       <div className="v3-top-r">
         <button
           type="button"
