@@ -37,5 +37,14 @@ export type OrchestrationV2ProjectedTurnItem = {
     readonly modelSwitch?: boolean;
     /** The message's pictures and files (v3's chat). */
     readonly attachments?: ReadonlyArray<ChatAttachmentRef>;
+    /** The agent threads this tool call started or messaged (delegate_task, t3_thread_send); null otherwise. */
+    readonly agentThreads?: ReadonlyArray<AgentThreadRef> | null;
   };
+};
+
+/** An agent thread a brain tool call named: its id, the title the call gave it, and its machine (null: this one). */
+export type AgentThreadRef = {
+  readonly id: string;
+  readonly title: string | null;
+  readonly environmentId?: string | null;
 };

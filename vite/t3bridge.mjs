@@ -102,11 +102,49 @@ const slimAttachments = (attachments) =>
     }));
 const PROJECT_NAME = "lalala";
 const BRAIN_TITLE = "brain";
+// The agent threads a brain tool call started or messaged (delegate_task's child, t3_thread_send's
+// target): v3's chat links the reply of that run to them.
+const AGENT_TOOL = /(?:^|__)(delegate_task|t3_thread_send)$/;
+const parsedOutput = (output) => {
+  if (typeof output !== "string") return output ?? null;
+  try {
+    return JSON.parse(output);
+  } catch {
+    return null;
+  }
+};
+// A delegate's name for the chat's link: its title, else the first line of its task.
+function delegateTitle(input) {
+  if (typeof input.title === "string" && input.title.trim() !== "") return input.title.trim();
+  const line = typeof input.task === "string" ? (input.task.trim().split("\n")[0] ?? "").trim() : "";
+  if (line === "") return null;
+  return line.length > 70 ? `${line.slice(0, 69).trimEnd()}…` : line;
+}
+function agentThreadsOf(item) {
+  if (item.type !== "dynamic_tool" || item.status === "failed") return null;
+  const tool = AGENT_TOOL.exec(typeof item.toolName === "string" ? item.toolName : "")?.[1];
+  if (tool === undefined) return null;
+  const input = item.input ?? {};
+  const delegated = tool === "delegate_task";
+  const id = delegated ? parsedOutput(item.output)?.childThreadId : (input.threadId ?? parsedOutput(item.output)?.threadId);
+  if (typeof id !== "string" || id === "") return null;
+  // A thread on a linked machine (another environment) can't be read from here: the page skips it.
+  const environmentId = delegated ? input.target?.environmentId : input.environmentId;
+  return [
+    {
+      id,
+      title: delegated ? delegateTitle(input) : null,
+      environmentId: typeof environmentId === "string" && environmentId !== "" ? environmentId : null,
+    },
+  ];
+}
+
 // The page only reads these fields (VoiceHost, brief.ts, v3's chat); everything else stays on the
 // server. `texts`: recent message texts by message id, for an item whose words ride on its message.
 const slim = (visibility, item, texts) => ({
   visibility,
   item: {
+    agentThreads: agentThreadsOf(item),
     id: item.id,
     type: item.type,
     text:
@@ -279,6 +317,8 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
       runtimeMode: state.thread.runtimeMode,
       interactionMode: state.thread.interactionMode,
       active: active(),
+      // This T3's own environment: v3's chat links only agent threads that live in it.
+      environmentId: state.environmentId ?? null,
     };
   const agentsView = () => sortAgents(state.agents.values());
   const broadcastAgents = () => {
@@ -728,7 +768,11 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
       label: config.environment?.label ?? "T3 Code",
       version: config.environment?.serverVersion ?? "?",
     };
-    state.environmentId = config.environment?.environmentId ?? null;
+    const environmentId = config.environment?.environmentId ?? null;
+    if (environmentId !== state.environmentId) {
+      state.environmentId = environmentId;
+      if (state.thread) broadcast(hello());
+    }
     return config;
   }
 
@@ -844,15 +888,25 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
 
   // An agent's own thread for the Agents tab's detail view: its messages, newest last. Only threads
   // the Agents tab lists (top-level threads); a message goes to any of them but the brain's (the chat).
+  // Also the threads the brain's own tool calls started or messaged (its chat links to them).
+  const brainNamed = (id) => {
+    for (const row of state.rows.values()) {
+      const named = row.item.agentThreads?.find((thread) => thread.id === id);
+      if (named && (named.environmentId === null || named.environmentId === state.environmentId)) return true;
+    }
+    return false;
+  };
   function agentThreadId(id, { send = false } = {}) {
-    if (typeof id !== "string" || !state.agents.has(id) || (send && id === state.threadId)) {
+    if (typeof id !== "string" || !(state.agents.has(id) || brainNamed(id)) || (send && id === state.threadId)) {
       throw Object.assign(new Error("Not an agent thread"), { status: 404 });
     }
     return id;
   }
 
-  async function readAgentThread(id) {
+  async function readAgentThread(id, { titleOnly = false } = {}) {
     const threadId = agentThreadId(id);
+    const known = state.agents.get(threadId)?.title ?? state.titles.get(threadId) ?? null;
+    if (titleOnly && known !== null) return { id: threadId, title: known, rows: [] };
     const via = await connectedSocket();
     const projection = await via.snapshot(
       "orchestration.subscribeThread",
@@ -881,7 +935,9 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
         at: item.startedAt ?? item.updatedAt,
         streaming: item.streaming,
       }));
-    return { id: threadId, title: projection?.thread?.title ?? state.titles.get(threadId) ?? null, rows };
+    const title = projection?.thread?.title ?? known;
+    if (typeof title === "string") state.titles.set(threadId, title);
+    return { id: threadId, title, rows: titleOnly ? [] : rows };
   }
 
   async function sendToAgent({ threadId: id, text }) {
@@ -1353,8 +1409,8 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
           return;
         }
         if (path === `${PREFIX}/thread` && req.method === "GET") {
-          const id = new URLSearchParams((req.url ?? "").split("?")[1] ?? "").get("id");
-          readAgentThread(id)
+          const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
+          readAgentThread(query.get("id"), { titleOnly: query.has("title") })
             .then((thread) => json(res, 200, thread))
             .catch((error) => json(res, error.status ?? 502, { error: error.message }));
           return;

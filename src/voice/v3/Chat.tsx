@@ -1,5 +1,6 @@
 import {
   type DragEvent,
+  type MouseEvent,
   lazy,
   memo,
   Suspense,
@@ -11,7 +12,7 @@ import {
   useState,
 } from "react";
 
-import type { ChatAttachmentRef } from "../../t3/contracts";
+import type { AgentThreadRef, ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
 import { isAudioPath } from "../audioTags";
 import { StreamerText } from "../streamerMode";
@@ -23,7 +24,7 @@ import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { chatThumbUrl, findLocalFallbackUrl, retainLocalImageUrl, warmImageUrl } from "./imageCache";
 import Lightbox from "./Lightbox";
-import { showCard, useCalls, useFrameBridge, useSince } from "./stores";
+import { showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
 import {
   buildOffsets,
   computeRange,
@@ -36,6 +37,8 @@ import {
 const SecretAskCard = lazy(() => import("./SecretAskCard"));
 
 const selectRows = (state: BridgeState) => state.rows;
+const selectAgents = (state: BridgeState) => state.agents;
+const selectEnvironment = (state: BridgeState) => state.shell?.environmentId ?? null;
 const selectAsks = (state: BridgeState) => state.asks;
 
 const clock = formatClock;
@@ -69,6 +72,7 @@ export const Chat = memo(function Chat({
   readonly onRetryHeld: () => void;
 }) {
   const rows = useFrameBridge(selectRows);
+  const localEnvironmentId = useFrameBridge(selectEnvironment);
   const asks = useFrameBridge(selectAsks);
   const held = useChatPending();
   const calls = useCalls();
@@ -82,10 +86,11 @@ export const Chat = memo(function Chat({
         heldLong,
         calls,
         compacting,
+        localEnvironmentId,
         lastSeenAt: since,
         now: Date.now(),
       }),
-    [rows, held, heldLong, calls, compacting, since],
+    [rows, held, heldLong, calls, compacting, localEnvironmentId, since],
   );
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -589,8 +594,24 @@ function UserMessage({
 }
 
 function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind: "assistant" }> }) {
+  // A reply that started or messaged one agent opens it on a tap (not on its own links or buttons).
+  const only = entry.agents.length === 1 ? entry.agents[0]! : null;
+  const openOnly =
+    only === null
+      ? undefined
+      : (event: MouseEvent<HTMLElement>) => {
+          if ((event.target as Element).closest("a, button, audio, input")) return;
+          if (window.getSelection()?.toString()) return;
+          showAgent(only.id);
+        };
   return (
-    <div className="v3-m v3-ai" data-v3-message="assistant" data-streaming={entry.streaming ? "" : undefined}>
+    <div
+      className="v3-m v3-ai"
+      data-v3-message="assistant"
+      data-streaming={entry.streaming ? "" : undefined}
+      data-agent-link={only !== null ? "" : undefined}
+      onClick={openOnly}
+    >
       {entry.text !== "" ? (
         <p>
           <StreamerText text={entry.text} />
@@ -611,7 +632,62 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
           <Icon name="chevron-right" />
         </button>
       ))}
+      {entry.agents.length > 0 ? <AgentLinks agents={entry.agents} /> : null}
       <span className="v3-meta">{clock(entry.at)}</span>
+    </div>
+  );
+}
+
+// Agent thread titles read once per page (a delegate's title isn't in the brain's tool call).
+const threadTitles = new Map<string, Promise<string | null>>();
+const threadTitle = (id: string) => {
+  let title = threadTitles.get(id);
+  if (title === undefined) {
+    title = fetch(`/__lalala/t3/thread?title&id=${encodeURIComponent(id)}`, { cache: "no-store" })
+      .then((response) => (response.ok ? (response.json() as Promise<{ title?: string | null }>) : null))
+      .then((body) => body?.title ?? null)
+      .catch(() => null);
+    threadTitles.set(id, title);
+  }
+  return title;
+};
+
+/** The agents a reply started or messaged: one small line each, each opening that agent's thread. */
+function AgentLinks({ agents }: { readonly agents: ReadonlyArray<AgentThreadRef> }) {
+  const known = useFrameBridge(selectAgents);
+  const [read, setRead] = useState<Readonly<Record<string, string>>>({});
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the titles the list and the tool call don't have from the dev server (network)
+  useEffect(() => {
+    let live = true;
+    for (const agent of agents) {
+      if (agent.title !== null || known.some((run) => run.id === agent.id)) continue;
+      void threadTitle(agent.id).then((title) => {
+        if (live && title) setRead((current) => ({ ...current, [agent.id]: title }));
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [agents, known]);
+  return (
+    <div className="v3-agent-links" data-v3-agent-links="">
+      {agents.map((agent) => {
+        const title = known.find((run) => run.id === agent.id)?.title ?? agent.title ?? read[agent.id] ?? "the agent";
+        return (
+          <button
+            key={agent.id}
+            type="button"
+            className="v3-agent-link"
+            data-v3-agent-link={agent.id}
+            onClick={() => showAgent(agent.id)}
+          >
+            <Icon name="arrow-up-right" />
+            <span>
+              <StreamerText text={title} />
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

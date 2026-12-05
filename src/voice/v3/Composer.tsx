@@ -512,9 +512,6 @@ export const Composer = memo(function Composer(props: {
             )}
           </div>
         ) : null}
-        <span className="v3-placeholder" aria-hidden="true">
-          Message lalala
-        </span>
         <textarea
           ref={fieldRef}
           className="v3-field"

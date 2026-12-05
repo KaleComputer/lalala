@@ -140,6 +140,25 @@ test("chat: 'new since you left' before lalala's first reply after the last visi
   assert.deepEqual(replyCards("[about: speech-bench]").map((c) => c.title), ["speech bench"]);
 });
 
+test("chat: a reply links to the agents its turn started or messaged on this machine; other turns' replies don't", () => {
+  const entries = chatEntries(input({
+    rows: [
+      row("a0", "assistant_message", "Earlier.", NOW - 90_000, { runId: "r0" }),
+      row("a1", "assistant_message", "Yes, added: tap an agent in the list.", NOW - 60_000, { runId: "r1" }),
+      row("t1", "dynamic_tool", "", NOW - 59_000, { runId: "r1", agentThreads: [{ id: "child-1", title: "Agents list" }] }),
+      row("t2", "dynamic_tool", "", NOW - 58_000, { runId: "r1", agentThreads: [{ id: "lead", title: null }] }),
+      row("t3", "dynamic_tool", "", NOW - 57_000, { runId: "r1", agentThreads: [{ id: "child-1", title: null, environmentId: "here" }] }),
+      // On another machine: can't be opened from here, so no link.
+      row("t4", "dynamic_tool", "", NOW - 56_000, { runId: "r1", agentThreads: [{ id: "far", title: null, environmentId: "other" }] }),
+    ],
+    localEnvironmentId: "here",
+  }));
+  const byId = Object.fromEntries(entries.filter((e) => e.kind === "assistant").map((e) => [e.id, e.agents]));
+  assert.deepEqual(byId.a0, []);
+  assert.deepEqual(byId.a1, [{ id: "child-1", title: "Agents list" }, { id: "lead", title: null }]);
+  assert.equal(entries.filter((e) => e.kind !== "day").length, 2, "tool calls are no chat lines of their own");
+});
+
 test("chat: only the user's words and lalala's replies; outside wakes and agents are the Agents tab's", () => {
   const entries = chatEntries(input({
     rows: [

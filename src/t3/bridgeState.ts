@@ -11,6 +11,8 @@ export type BridgeShell = {
   readonly runtimeMode: string;
   readonly interactionMode: string;
   readonly active: boolean;
+  /** This T3's environment (null until known): agent threads elsewhere can't be opened here. */
+  readonly environmentId?: string | null;
 };
 
 /** A secret card (T3's `request_secret`) waiting in some thread. Never the value. */

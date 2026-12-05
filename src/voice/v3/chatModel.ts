@@ -4,7 +4,7 @@
  * order. Agents and outside wakes are not in it: they live in the Agents tab. Pure (no React, no DOM) with structural-sharing caches so streaming frames
  * only allocate for the single changed row and React.memo skips every unchanged message.
  */
-import type { ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
+import type { AgentThreadRef, ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
 import { type AudioClip, EMPTY_AUDIO, replyAudio } from "../audioTags";
 import { chatReplyText } from "../chatText";
 
@@ -30,6 +30,8 @@ export type ChatEntry =
       readonly streaming: boolean;
       readonly cards: ReadonlyArray<CardRef>;
       readonly audio: ReadonlyArray<AudioClip>;
+      /** The agent threads the brain started or messaged in the same turn: tapping the reply opens them. */
+      readonly agents: ReadonlyArray<AgentThreadRef>;
     }
   | {
       readonly kind: "call";
@@ -190,6 +192,42 @@ function dayLabelFast(at: number, now: number): string {
 
 // Structural-sharing caches: unchanged bridge rows, agents, calls, held words and day dividers
 // keep identical object references across streaming frames so React.memo skips them completely.
+const EMPTY_AGENTS: ReadonlyArray<AgentThreadRef> = [];
+type AssistantEntry = Extract<ChatEntry, { kind: "assistant" }>;
+const withAgentsCache = new WeakMap<AssistantEntry, { readonly key: string; readonly entry: AssistantEntry }>();
+/** The reply with its turn's agent threads (structurally shared while they stay the same). */
+function withAgents(entry: AssistantEntry, agents: ReadonlyArray<AgentThreadRef>): AssistantEntry {
+  const key = agents.map((agent) => `${agent.id}\u0000${agent.title ?? ""}`).join("\u0001");
+  const cached = withAgentsCache.get(entry);
+  if (cached !== undefined && cached.key === key) return cached.entry;
+  const next = { ...entry, agents };
+  withAgentsCache.set(entry, { key, entry: next });
+  return next;
+}
+
+/** Each turn's agent threads (by run), from the brain's delegate_task and t3_thread_send calls. */
+function agentsByRun(
+  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  localEnvironmentId: string | null,
+): Map<string, AgentThreadRef[]> | null {
+  let byRun: Map<string, AgentThreadRef[]> | null = null;
+  for (let i = 0; i < rows.length; i += 1) {
+    const { item } = rows[i]!;
+    if (!item.agentThreads || item.agentThreads.length === 0 || !item.runId) continue;
+    byRun ??= new Map();
+    const list = byRun.get(item.runId) ?? [];
+    for (const agent of item.agentThreads) {
+      // A thread on another machine (or before this one's id is known) can't be opened here.
+      if (agent.environmentId != null && agent.environmentId !== localEnvironmentId) continue;
+      const at = list.findIndex((known) => known.id === agent.id);
+      if (at < 0) list.push(agent);
+      else if (list[at]!.title === null && agent.title !== null) list[at] = agent;
+    }
+    if (list.length > 0) byRun.set(item.runId, list);
+  }
+  return byRun;
+}
+
 type ParsedRow = {
   readonly at: number;
   readonly messageId: string | null;
@@ -227,7 +265,7 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
     if (trigger !== null && trigger.kind !== "session") {
       const audio = replyAudio(item.text);
       if (audio.length > 0) {
-        entry = { kind: "assistant", id: item.id, at, text: "", streaming: false, cards: EMPTY_CARDS, audio };
+        entry = { kind: "assistant", id: item.id, at, text: "", streaming: false, cards: EMPTY_CARDS, audio, agents: EMPTY_AGENTS };
       }
     } else {
       const text = item.text.trim();
@@ -246,7 +284,7 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
         (!SILENT.test(text) || cards.length > 0 || audio.length > 0 || item.streaming) &&
         (text !== "" || cards.length > 0 || audio.length > 0)
       ) {
-        entry = { kind: "assistant", id: item.id, at, text, streaming: item.streaming, cards, audio };
+        entry = { kind: "assistant", id: item.id, at, text, streaming: item.streaming, cards, audio, agents: EMPTY_AGENTS };
       }
     }
   } else if (item.type === "compaction") {
@@ -305,6 +343,8 @@ export type ChatInput = {
   readonly heldLong: boolean;
   readonly calls: ReadonlyArray<CallRecord>;
   readonly compacting: boolean;
+  /** This T3's environment: replies link only agent threads that live in it. */
+  readonly localEnvironmentId?: string | null;
   /** When the user last had the chat open (ms), for the "new since you left" line; null: no line. */
   readonly lastSeenAt: number | null;
   readonly now: number;
@@ -329,6 +369,7 @@ function tryTailStreamingFastPath(input: ChatInput): ChatEntry[] | null {
     input.heldLong !== prev.heldLong ||
     input.calls !== prev.calls ||
     input.compacting !== prev.compacting ||
+    input.localEnvironmentId !== prev.localEnvironmentId ||
     input.lastSeenAt !== prev.lastSeenAt
   ) {
     return null;
@@ -344,7 +385,7 @@ function tryTailStreamingFastPath(input: ChatInput): ChatEntry[] | null {
     return null;
   }
   const lastOut = prevOut[prevOut.length - 1]!;
-  if (lastOut.kind !== "assistant" || lastOut.id !== nextTailRow.item.id) return null;
+  if (lastOut.kind !== "assistant" || lastOut.id !== nextTailRow.item.id || lastOut.agents.length > 0) return null;
   for (let i = 0; i < n - 1; i += 1) {
     if (input.rows[i] !== prev.rows[i]) return null;
   }
@@ -371,11 +412,17 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
   let sorted = true;
   let prevAt = -Infinity;
 
+  const runAgents = agentsByRun(input.rows, input.localEnvironmentId ?? null);
   for (let i = 0; i < input.rows.length; i += 1) {
-    const parsed = parseRow(input.rows[i]!);
+    const row = input.rows[i]!;
+    const parsed = parseRow(row);
     if (onThread !== null && parsed.messageId !== null) onThread.add(parsed.messageId);
-    const entry = parsed.entry;
+    let entry = parsed.entry;
     if (entry === null) continue;
+    if (runAgents !== null && entry.kind === "assistant" && row.item.runId) {
+      const agents = runAgents.get(row.item.runId);
+      if (agents !== undefined) entry = withAgents(entry, agents);
+    }
     if (entry.at < prevAt) sorted = false;
     prevAt = entry.at;
     entries.push(entry);
