@@ -5,9 +5,7 @@
  */
 import type { ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
 import type { AgentRun } from "../agents/model";
-import { takeCards } from "../brainCards";
 import { chatReplyText } from "../chatText";
-import { takeAboutCards, takeFocus } from "../follow";
 
 export type CardRef = { readonly id: string; readonly title: string };
 
@@ -76,17 +74,75 @@ const SILENT = /^[\s.…]*$/;
 
 const humanize = (id: string) => id.replace(/[-_]+/g, " ").replace(/#.*$/, "").trim();
 
+const CARD_TAG = /\[card\b([^\]]*)\]/gi;
+const CARD_ATTR = /(\w+)\s*=\s*"([^"]*)"/g;
+const CARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/i;
+const FOCUS_TAG = /\[focus:\s*([^\]]*)\]/gi;
+const ABOUT_TAG = /\[about:\s*([^\]]*)\]/gi;
+const TEMPLATE_TITLES: Readonly<Record<string, string>> = {
+  todo: "Todo",
+  todos: "Todo",
+  "todo-list": "Todo",
+  todolist: "Todo",
+  tasks: "Todo",
+  "task-list": "Todo",
+  checklist: "Todo",
+  chat: "Quick Chat",
+  "quick-chat": "Quick Chat",
+  quickchat: "Quick Chat",
+  prompt: "Quick Chat",
+  ask: "Quick Chat",
+  "image-gen": "Image Gen",
+  imagegen: "Image Gen",
+  image: "Image Gen",
+  images: "Image Gen",
+  art: "Image Gen",
+  picture: "Image Gen",
+  "video-gen": "Video Gen",
+  videogen: "Video Gen",
+  video: "Video Gen",
+  videos: "Video Gen",
+  clip: "Video Gen",
+  clips: "Video Gen",
+};
+
 /** The cards a reply names: the ones it made, and the ones it points the user at. */
 export function replyCards(text: string): CardRef[] {
+  if (!text.includes("[")) return [];
   const seen = new Map<string, CardRef>();
-  for (const card of takeCards(text).cards) {
-    if (card.remove) continue;
-    const id = card.id ?? `template:${card.template ?? "card"}:${card.title}`;
-    if (!seen.has(id)) seen.set(id, { id, title: card.title || humanize(id) });
+  for (const match of text.matchAll(CARD_TAG)) {
+    const body = match[1] ?? "";
+    if (/^\s*remove\b/i.test(body)) continue;
+    let id = "";
+    let title = "";
+    let template = "";
+    for (const attr of body.matchAll(CARD_ATTR)) {
+      const key = attr[1]!.toLowerCase();
+      const val = attr[2]!.trim();
+      if (key === "id") id = val;
+      else if (key === "title") title = val;
+      else if (key === "template") template = val;
+    }
+    if (template) {
+      const norm = template.toLowerCase().replace(/[\s_]+/g, "-");
+      const defaultTitle = TEMPLATE_TITLES[norm];
+      if (defaultTitle) {
+        const resolvedTitle = title || defaultTitle;
+        const cardId = CARD_ID.test(id) ? id : `template:${norm}:${resolvedTitle}`;
+        if (!seen.has(cardId)) seen.set(cardId, { id: cardId, title: resolvedTitle });
+        continue;
+      }
+    }
+    if (!CARD_ID.test(id)) continue;
+    if (!seen.has(id)) seen.set(id, { id, title: title || humanize(id) });
   }
-  for (const id of [...takeFocus(text).cards, ...takeAboutCards(text)]) {
-    const card = id.replace(/#.*$/, "");
-    if (!seen.has(card)) seen.set(card, { id: card, title: humanize(card) });
+  for (const match of text.matchAll(FOCUS_TAG)) {
+    const card = (match[1] ?? "").replace(/[`"']/g, "").replace(/#.*$/, "").trim();
+    if (card !== "" && !seen.has(card)) seen.set(card, { id: card, title: humanize(card) });
+  }
+  for (const match of text.matchAll(ABOUT_TAG)) {
+    const card = (match[1] ?? "").replace(/[`"']/g, "").replace(/#.*$/, "").trim();
+    if (card !== "" && !seen.has(card)) seen.set(card, { id: card, title: humanize(card) });
   }
   return [...seen.values()];
 }

@@ -5,7 +5,6 @@ import {
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { randomUUID } from "~/lib/ids";
-import { uploadVoiceFile } from "../../state/voiceUpload";
 import type { VoiceFileRef } from "../VoiceInput";
 import { Icon } from "./Icon";
 
@@ -61,25 +60,32 @@ export function Composer(props: {
   const startUpload = (file: File): Picked => {
     const id = randomUUID();
     let step = -1;
-    const handle = uploadVoiceFile("standalone", file, (fraction) => {
-      const next = Math.floor(fraction * 20);
-      if (next === step) return;
-      step = next;
-      update(id, (item) => ({ ...item, progress: next / 20 }));
+    let cancelled = false;
+    aborts.set(id, () => {
+      cancelled = true;
     });
-    aborts.set(id, handle.abort);
-    handle.done.then(
-      (ref) => {
-        aborts.delete(id);
-        update(id, (item) => ({ ...item, ref, progress: 1 }));
-      },
-      (cause: unknown) => {
-        if (!aborts.delete(id)) return;
-        const reason = cause instanceof Error && cause.message ? cause.message : "upload failed";
-        setProblem(`${file.name || "file"} didn't upload (${reason})`);
-        update(id, (item) => ({ ...item, error: reason }));
-      },
-    );
+    void import("../../state/voiceUpload").then(({ uploadVoiceFile }) => {
+      if (cancelled) return;
+      const handle = uploadVoiceFile("standalone", file, (fraction) => {
+        const next = Math.floor(fraction * 20);
+        if (next === step) return;
+        step = next;
+        update(id, (item) => ({ ...item, progress: next / 20 }));
+      });
+      aborts.set(id, handle.abort);
+      handle.done.then(
+        (ref) => {
+          aborts.delete(id);
+          update(id, (item) => ({ ...item, ref, progress: 1 }));
+        },
+        (cause: unknown) => {
+          if (!aborts.delete(id)) return;
+          const reason = cause instanceof Error && cause.message ? cause.message : "upload failed";
+          setProblem(`${file.name || "file"} didn't upload (${reason})`);
+          update(id, (item) => ({ ...item, error: reason }));
+        },
+      );
+    });
     return { id, kind: "file", name: file.name || "file", progress: 0, ref: null, error: null };
   };
 

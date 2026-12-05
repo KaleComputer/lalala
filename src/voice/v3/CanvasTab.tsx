@@ -4,9 +4,13 @@
 import "../uiBridge";
 import "@fontsource-variable/inter";
 import "../../index.css";
+import "./canvas.css";
 import { useEffect } from "react";
 
 import { ConfirmDialogHost } from "../../components/ConfirmDialogHost";
+import { bridgeState, subscribeBridge } from "../../t3/bridge";
+import { brainFileReader } from "../adapters";
+import { applyCardTags } from "../brainCards";
 import { CanvasPage } from "../CanvasPage";
 import { CanvasSwitcher } from "../CanvasSwitcher";
 import { takePendingFocus } from "./stores";
@@ -15,9 +19,13 @@ const LOADED_EVENT = "lalala:canvas-loaded";
 const WAIT_EVERY_MS = 100;
 
 export default function CanvasTab() {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the canvas's store (set by the extras module, outside React), then says so and shows a card the chat asked for
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the canvas's store (set by the extras module, outside React), then applies brain card tags and shows any card the chat asked for
   useEffect(() => {
     let timer = 0;
+    const syncCards = () => {
+      const { shell, rows } = bridgeState();
+      if (shell !== null) applyCardTags(shell.id, rows, brainFileReader());
+    };
     const focus = () => {
       const id = takePendingFocus();
       if (id !== null) globalThis.__lalalaCanvases?.focus?.(id, false);
@@ -28,12 +36,15 @@ export default function CanvasTab() {
         return;
       }
       window.dispatchEvent(new Event(LOADED_EVENT));
+      syncCards();
       focus();
     };
     wait();
+    const stopBridge = subscribeBridge(syncCards);
     window.addEventListener("lalala:v3-focus", focus);
     return () => {
       window.clearTimeout(timer);
+      stopBridge();
       window.removeEventListener("lalala:v3-focus", focus);
     };
   }, []);

@@ -1,7 +1,9 @@
 import { keepHmrAcrossDisconnects, pingViteServer } from "./hmrReconnect";
 import { type HmrHotLike, installHmrCallGuard } from "./liveUpdate";
 import { isCallLive, markUpdateReady } from "./phoneUpdate";
-import { voiceLog } from "./voiceLog";
+
+const logLater = (type: string, data: Record<string, unknown>) =>
+  void import("./voiceLog").then(({ voiceLog }) => voiceLog("system", type, data));
 
 declare global {
   /** A speech model is still downloading or loading (set by browserSpeech/browser.ts once it loads). */
@@ -74,12 +76,12 @@ if (import.meta.hot) {
     clearErrorOverlays,
     waitForServer,
     onHold: (what) => {
-      voiceLog("system", "update.held", { what });
+      logLater("update.held", { what });
       // The bar's update chip: tapping it reloads now instead of after the call.
       markUpdateReady();
     },
     onReload: (why) => {
-      voiceLog("system", "reload", { why });
+      logLater("reload", { why });
       window.location.reload();
     },
     keepAcrossDisconnects: (guard) => keepHmrAcrossDisconnects(hot, guard),

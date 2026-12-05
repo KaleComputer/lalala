@@ -1,0 +1,19 @@
+/* ── canvas tab (loaded on first open) ── */
+.v3-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.v3-canvas [data-lalala-page] {
+  height: 100% !important;
+}
+.v3-canvas-top {
+  position: absolute;
+  z-index: 30;
+  top: 8px;
+  left: 10px;
+  display: flex;
+  gap: 4px;
+}

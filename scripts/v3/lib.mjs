@@ -190,13 +190,17 @@ export async function launchChrome({ args = [] } = {}) {
   };
 }
 
-/** Modules that belong to the Canvas, Settings or a call, never to Chat's first load. */
+/** Modules that belong to the Canvas, Agents, Settings or a call, never to Chat's first load. */
 export const NOT_ON_CHAT = [
   /\/src\/voice\/CanvasPage\.tsx/,
   /\/src\/voice\/CanvasSwitcher\.tsx/,
   /\/src\/voice\/VoiceExtrasSlot\.tsx/,
   /\/src\/voice\/VoiceSettings\.tsx/,
   /\/src\/voice\/VoiceBar\.tsx/,
+  /\/src\/voice\/voiceEngine\.ts/,
+  /\/src\/voice\/brainCards\.ts/,
+  /\/src\/voice\/templates\/registry\.ts/,
+  /\/src\/voice\/v3\/(AgentsTab|CallRuntime)\.tsx/,
   /\/src\/voice\/speech\.ts/,
   /\/src\/voice\/realtimeStt\.ts/,
   /\/src\/voice\/player\.ts/,

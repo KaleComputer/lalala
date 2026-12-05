@@ -67,8 +67,13 @@ const listeners = new Set<() => void>();
 
 // Set when localStorage refused (private mode, quota): from then on this page's memory holds them.
 let memory: { outbox: ReadonlyArray<Stored>; journal: Journal } | null = null;
-// This page's pictures by words id (a File doesn't fit localStorage).
-const pictures = new Map<string, ReadonlyArray<File>>();
+declare global {
+  var __lalalaOutboxPictures: Map<string, ReadonlyArray<File>> | undefined;
+}
+
+// This page's pictures by words id (a File doesn't fit localStorage); shared with v3's chatOutbox.
+const pictures = (globalThis.__lalalaOutboxPictures ??= new Map<string, ReadonlyArray<File>>());
+const persistedPictures = new Set<string>();
 let held: ReadonlyArray<HeldWords> = [];
 
 const strings = (value: unknown) =>
@@ -161,13 +166,32 @@ function write(outbox: ReadonlyArray<Stored>, journal: Journal): void {
   memory = { outbox, journal };
 }
 
-/** Rebuilds the snapshot from storage (another tab may have held or sent words) and tells the listeners. */
+/** Rebuilds the snapshot from storage (another tab or chatOutbox may have held words) and tells the listeners. */
 function refresh(): void {
   const outbox = readOutbox();
   const ids = new Set(outbox.map((words) => words.id));
-  for (const id of pictures.keys()) if (!ids.has(id)) pictures.delete(id);
+  for (const id of pictures.keys()) {
+    if (!ids.has(id)) {
+      pictures.delete(id);
+      persistedPictures.delete(id);
+    }
+  }
+  // Persist any pictures queued by chatOutbox before voiceOutbox loaded.
+  for (const words of outbox) {
+    const files = pictures.get(words.id);
+    if (files && files.length > 0 && !persistedPictures.has(words.id)) {
+      persistedPictures.add(words.id);
+      void savePictures(words.id, files);
+    }
+  }
   held = outbox.map((words) => ({ ...words, images: pictures.get(words.id) ?? [] }));
   for (const listener of listeners) listener();
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("lalala:outbox-updated"));
+}
+
+/** Re-reads localStorage into voiceOutbox's snapshot (after chatOutbox writes synchronously). */
+export function syncOutboxFromStorage(): void {
+  refresh();
 }
 
 // Pictures and recordings, in IndexedDB (localStorage holds text only). Best effort: without it they stay in this page.
@@ -314,6 +338,7 @@ export function holdWords(
   };
   if (images.length > 0) {
     pictures.set(words.id, images);
+    persistedPictures.add(words.id);
     void savePictures(words.id, images);
   }
   const { images: _images, ...stored } = words;
@@ -500,10 +525,11 @@ if (typeof window !== "undefined") {
     restorePictures(),
     new Promise<void>((resolve) => window.setTimeout(resolve, PICTURES_WAIT_MS)),
   ]);
-  // Another tab of this page held or sent words.
+  // Another tab of this page (or chatOutbox) held or sent words.
   window.addEventListener("storage", (event) => {
     if (event.key === KEY || event.key === null) refresh();
   });
+  window.addEventListener("lalala:outbox-hold", refresh);
   void flushJournal();
 }
 

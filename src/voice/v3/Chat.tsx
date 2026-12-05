@@ -1,20 +1,34 @@
-import { type DragEvent, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ChatAttachmentRef } from "../../t3/contracts";
-import type { BridgeState, SecretAsk } from "../../t3/bridge";
-import { useAnswerVoiceSecret } from "../../state/voiceSecretRequests";
-import { formatElapsed, type AgentRun } from "../agents/model";
+import type { BridgeState } from "../../t3/bridge";
+import type { AgentRun } from "../agents/model";
 import { StreamerText } from "../streamerMode";
-import type { VoiceEngine } from "../voiceEngine";
-import { useHeldWords } from "../voiceOutbox";
+import type { VoiceFileRef } from "../VoiceInput";
 import { type ChatEntry, chatEntries, WINDOW, WINDOW_STEP } from "./chatModel";
+import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
 
+const SecretAskCard = lazy(() => import("./SecretAskCard"));
+const Lightbox = lazy(() => import("./Lightbox"));
+
 const selectRows = (state: BridgeState) => state.rows;
 const selectAgents = (state: BridgeState) => state.agents;
 const selectAsks = (state: BridgeState) => state.asks;
+
+const formatElapsed = (startedAt: string, endMs: number): string => {
+  const start = Date.parse(startedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(endMs)) return "0s";
+  const totalSec = Math.max(0, Math.floor((endMs - start) / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins < 60) return `${mins}m ${String(secs).padStart(2, "0")}s`;
+  const hours = Math.floor(mins / 60);
+  return `${hours}h ${String(mins % 60).padStart(2, "0")}m`;
+};
 
 const clock = (at: number) =>
   at > 0 ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
@@ -28,14 +42,30 @@ const OLDER_PX = 400;
  * words on plates, a tappable line for each card and agent, the calls as lines, and the composer.
  * The list draws about 60 entries at once; scrolling up draws older ones.
  */
-export function Chat({ engine }: { readonly engine: VoiceEngine | null }) {
+export function Chat({
+  brainThreadId,
+  compacting,
+  heldMessage,
+  onSendWords,
+  onRetryHeld,
+}: {
+  readonly brainThreadId: string | null;
+  readonly compacting: boolean;
+  readonly heldMessage: string | null;
+  readonly onSendWords: (
+    text: string,
+    images: ReadonlyArray<File>,
+    files: ReadonlyArray<VoiceFileRef>,
+  ) => boolean;
+  readonly onRetryHeld: () => void;
+}) {
   const rows = useFrameBridge(selectRows);
   const agents = useFrameBridge(selectAgents);
   const asks = useFrameBridge(selectAsks);
-  const held = useHeldWords();
+  const held = useChatPending();
   const calls = useCalls();
   const since = useSince();
-  const heldLong = engine !== null && engine.bar.held !== null && engine.bar.message !== null;
+  const heldLong = held.length > 0 && heldMessage !== null;
   const entries = useMemo(
     () =>
       chatEntries({
@@ -44,11 +74,11 @@ export function Chat({ engine }: { readonly engine: VoiceEngine | null }) {
         heldLong,
         agents,
         calls,
-        compacting: engine?.compacting ?? false,
+        compacting,
         lastSeenAt: since,
         now: Date.now(),
       }),
-    [rows, held, heldLong, agents, calls, engine?.compacting, since],
+    [rows, held, heldLong, agents, calls, compacting, since],
   );
 
   const [shown, setShown] = useState(WINDOW);
@@ -100,6 +130,11 @@ export function Chat({ engine }: { readonly engine: VoiceEngine | null }) {
 
   const hasFiles = (event: DragEvent) => [...event.dataTransfer.types].includes("Files");
 
+  const bindAddRef = useCallback((add: AddFiles | null) => {
+    addRef.current = add;
+  }, []);
+  const closeLightbox = useCallback(() => setLightbox(null), []);
+
   return (
     <section
       className="v3-chat"
@@ -123,34 +158,36 @@ export function Chat({ engine }: { readonly engine: VoiceEngine | null }) {
     >
       <div className="v3-list" ref={listRef} onScroll={onScroll} data-v3-list="">
         <div className="v3-col v3-msgs">
-          {entries.length === 0 ? <Empty connected={engine?.brainThreadId != null} /> : null}
+          {entries.length === 0 ? <Empty connected={brainThreadId !== null} /> : null}
           {visible.map((entry) => (
             <Entry key={entry.id} entry={entry} onOpen={setLightbox} />
           ))}
-          {asks.map((ask) => (
-            <SecretAskCard key={ask.turnItemId} ask={ask} />
-          ))}
+          {asks.length > 0 ? (
+            <Suspense fallback={null}>
+              {asks.map((ask) => (
+                <SecretAskCard key={ask.turnItemId} ask={ask} />
+              ))}
+            </Suspense>
+          ) : null}
         </div>
       </div>
       <div className="v3-col v3-bottom">
-        {engine !== null && engine.bar.held !== null && engine.bar.message !== null ? (
+        {heldLong ? (
           <div className="v3-held" role="status" data-v3-held="" data-cut="">
             <Icon name="triangle-alert" />
-            <span>{engine.bar.message}</span>
-            <button type="button" onClick={engine.retryHeld}>
+            <span>{heldMessage}</span>
+            <button type="button" onClick={onRetryHeld}>
               Retry
             </button>
           </div>
         ) : null}
-        <Composer
-          onSend={(text, images, files) => engine?.sendWords(text, images, files) ?? false}
-          canUpload
-          addRef={(add) => {
-            addRef.current = add;
-          }}
-        />
+        <Composer onSend={onSendWords} canUpload addRef={bindAddRef} />
       </div>
-      {lightbox !== null ? <Lightbox attachment={lightbox} onClose={() => setLightbox(null)} /> : null}
+      {lightbox !== null ? (
+        <Suspense fallback={null}>
+          <Lightbox attachment={lightbox} onClose={closeLightbox} />
+        </Suspense>
+      ) : null}
     </section>
   );
 }
@@ -355,75 +392,5 @@ function AgentLine({ agent }: { readonly agent: AgentRun }) {
       <time>{time}</time>
       <Icon name="chevron-right" />
     </button>
-  );
-}
-
-/** A secret an agent asks for: the one yellow "needs you" in the chat. The value goes to T3 only. */
-function SecretAskCard({ ask }: { readonly ask: SecretAsk }) {
-  const answer = useAnswerVoiceSecret();
-  const [value, setValue] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const thread = { key: ask.turnItemId, environmentId: "standalone", threadId: ask.threadId, title: ask.thread };
-  const send = async (decline: boolean) => {
-    setBusy(true);
-    setProblem(null);
-    const failed = await answer(thread, ask, decline ? { type: "decline" } : { type: "save", secret: value });
-    setBusy(false);
-    if (failed !== null) setProblem(failed);
-    else setValue("");
-  };
-  return (
-    <form
-      className="v3-ask"
-      data-cut=""
-      data-v3-ask=""
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (value !== "") void send(false);
-      }}
-    >
-      <div className="v3-ask-head">
-        <Icon name="key-round" />
-        <b>Needs you</b>
-        <span>{ask.thread}</span>
-      </div>
-      <p className="v3-ask-label">{ask.label}</p>
-      {ask.reason ? <p className="v3-ask-reason">{ask.reason}</p> : null}
-      <div className="v3-ask-row">
-        <input
-          type="password"
-          autoComplete="off"
-          value={value}
-          placeholder={ask.placeholder ?? "Paste it here"}
-          aria-label={ask.label}
-          onChange={(event) => setValue(event.target.value)}
-        />
-        <button type="submit" disabled={busy || value === ""}>
-          Save
-        </button>
-        <button type="button" className="v3-ask-decline" disabled={busy} onClick={() => void send(true)}>
-          Decline
-        </button>
-      </div>
-      {problem !== null ? <p className="v3-problem">{problem}</p> : null}
-    </form>
-  );
-}
-
-function Lightbox({ attachment, onClose }: { readonly attachment: ChatAttachmentRef; readonly onClose: () => void }) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape closes it (a document listener)
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div className="v3-lightbox" role="dialog" aria-label="Picture" data-v3-lightbox="" onClick={onClose}>
-      <img src={attachment.url} alt="" />
-      <button type="button" aria-label="Close" data-cut="" onClick={onClose}>
-        <Icon name="x" />
-      </button>
-    </div>
   );
 }

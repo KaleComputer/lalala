@@ -36,10 +36,12 @@ const inboxReadLine = () =>
     : `\`curl -s http://127.0.0.1:${import.meta.env.LALALA_PORT}/__lalala/t3/inbox\``;
 
 declare global {
-  /** The user's own brain rules (src/voice/brain.user.md, gitignored), set by the app's main.tsx. */
+  /** The user's own brain rules (src/voice/brain.user.md, gitignored), loaded lazily in the app. */
   var __lalalaUserRules: string | undefined;
-  /** The user's every-turn rules (src/voice/brain.turn.md, gitignored), set by the app's main.tsx. */
+  /** The user's every-turn rules (src/voice/brain.turn.md, gitignored), loaded lazily in the app. */
   var __lalalaTurnRules: string | undefined;
+  /** Loads the app's local userRules module on first send or call (never set on lalala.talk). */
+  var __lalalaLoadUserRules: (() => Promise<unknown>) | undefined;
 }
 
 /**

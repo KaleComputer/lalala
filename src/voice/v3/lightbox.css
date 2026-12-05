@@ -1,0 +1,30 @@
+/* ── the full picture (loaded on first tap) ── */
+.v3-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: color-mix(in srgb, #000 92%, transparent);
+}
+.v3-lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.v3-lightbox button {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  color: var(--v3-red);
+  background: var(--v3-surface);
+  --cut-tl: var(--v3-cut-s);
+  --cut-br: var(--v3-cut-s);
+  --cut-line: var(--v3-line);
+}

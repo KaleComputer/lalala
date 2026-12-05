@@ -1,53 +1,78 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import type { BridgeState } from "../../t3/bridge";
-import { formatElapsed, isActiveAgent } from "../agents/model";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
-import { StreamerText } from "../streamerMode";
-import { useVoiceEngine, type VoiceEngine } from "../voiceEngine";
+import type { VoiceFileRef } from "../VoiceInput";
+import type { CallActions, CallRuntimeState } from "./CallRuntime";
 import { Chat } from "./Chat";
+import { hasStoredOutbox, hasStoredRecordings, holdTypedWords } from "./chatOutbox";
+import type { ChatSendStatus } from "./chatSend";
 import { Icon, type IconName } from "./Icon";
 import { Mark } from "./Mark";
-import {
-  openTab,
-  recordCall,
-  setCallView,
-  type Tab,
-  useCallView,
-  useFrameBridge,
-  useShownAgent,
-  useTab,
-} from "./stores";
+import { openTab, recordCall, setCallView, type Tab, useFrameBridge, useTab } from "./stores";
 import "../extras/cutFrame.css";
 import "./v3.css";
 
-// Loaded on first use, never with the chat: the canvas and its cards, and the settings sheet.
+// Loaded on first use, never with the chat: canvas, agents, call engine + view, menu and settings.
 const CanvasTab = lazy(() => import("./CanvasTab"));
+const AgentsTab = lazy(() => import("./AgentsTab"));
 const SettingsSheet = lazy(() => import("./SettingsSheet"));
-// The call's screen and strip come with its speech code, on the first call.
-const loadCall = () => import("./call/Call");
-const CallScreen = lazy(() => loadCall().then((module) => ({ default: module.CallScreen })));
-const CallStrip = lazy(() => loadCall().then((module) => ({ default: module.CallStrip })));
+const CallRuntime = lazy(() => import("./CallRuntime"));
+const Menu = lazy(() => import("./Menu"));
 
 const selectAgents = (state: BridgeState) => state.agents;
 const selectConnected = (state: BridgeState) => state.connected;
+const selectBrainId = (state: BridgeState) => state.shell?.id ?? null;
+
+const isActive = (agent: { readonly status: string }) =>
+  agent.status === "running" || agent.status === "waiting";
+
+const readAutoStart = () => {
+  try {
+    return localStorage.getItem("lalala:auto-start") === "on";
+  } catch {
+    return false;
+  }
+};
+
+const IDLE_CALL: CallRuntimeState = { live: false, starting: false, compacting: false, heldMessage: null };
+const IDLE_SEND: ChatSendStatus = { heldMessage: null, compacting: false };
 
 /**
- * lalala v3: one chat first. Chat is where the app opens and the only thing it loads; Canvas and
- * Agents are the other two tabs, the call starts from CALL (top right, or Ctrl+Option+V).
+ * lalala v3: one chat first. Chat is where the app opens and the only thing it loads; Canvas,
+ * Agents, Settings and the call (engine + screen + strip) load only when first used.
  */
 export function V3App() {
-  const engine = useVoiceEngine({ prewarmOnShow: false });
   const tab = useTab();
   const settingsAt = useSettingsOpen();
   const [settingsUsed, setSettingsUsed] = useState(false);
   if (settingsAt !== null && !settingsUsed) setSettingsUsed(true);
+
+  const [callLoaded, setCallLoaded] = useState(() => readAutoStart() || hasStoredRecordings());
+  const [startOnReady, setStartOnReady] = useState(false);
+  const [callState, setCallState] = useState<CallRuntimeState>(IDLE_CALL);
+  const callActionsRef = useRef<CallActions | null>(null);
+
+  const [sendStatus, setSendStatus] = useState<ChatSendStatus>(IDLE_SEND);
+  const sendSubscribedRef = useRef(false);
+
   const agents = useFrameBridge(selectAgents);
-  const working = agents.filter(isActiveAgent).length;
+  const brainThreadId = useFrameBridge(selectBrainId);
+  const working = agents.filter(isActive).length;
   const model = useBrainModel();
-  const live = engine !== null && (engine.phase !== "off" || engine.starting);
+  const live = callState.live || startOnReady;
+  const starting = callState.starting || startOnReady;
   const callStartedAt = useCallStart(live);
-  const view = useCallView();
+
+  const ensureSendDriver = useCallback(async () => {
+    const mod = await import("./chatSend");
+    if (!sendSubscribedRef.current) {
+      sendSubscribedRef.current = true;
+      setSendStatus(mod.getChatSendStatus());
+      mod.subscribeChatSendStatus(() => setSendStatus(mod.getChatSendStatus()));
+    }
+    return mod;
+  }, []);
 
   // The boot screen goes as soon as the chat is there: nothing else is waited for.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends index.html's boot screen (outside React) once the chat has mounted
@@ -55,25 +80,111 @@ export function V3App() {
     endBootScreen();
   }, []);
 
+  // If a reload left typed words in the outbox (without recordings), wake the lazy sender to drain them.
+  useEffect(() => {
+    if (!callLoaded && hasStoredOutbox()) {
+      void ensureSendDriver().then((mod) => mod.drainTypedOutbox());
+    }
+  }, [callLoaded, ensureSendDriver]);
+
+  const startOrOpenCall = useCallback(() => {
+    setCallView("full");
+    if (callActionsRef.current !== null) {
+      if (!callState.live) callActionsRef.current.startCall();
+      return;
+    }
+    setCallLoaded(true);
+    setStartOnReady(true);
+  }, [callState.live]);
+
+  // Global mic hotkey (Ctrl+Option+V) loads the call engine on first press.
+  useEffect(() => {
+    if (callLoaded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      if (event.ctrlKey && event.altKey && !event.metaKey && event.code === "KeyV") {
+        event.preventDefault();
+        setCallView("full");
+        setCallLoaded(true);
+        setStartOnReady(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [callLoaded]);
+
+  const sendWords = useCallback(
+    (text: string, images: ReadonlyArray<File> = [], files: ReadonlyArray<VoiceFileRef> = []) => {
+      if (callActionsRef.current !== null) {
+        return callActionsRef.current.sendWords(text, images, files);
+      }
+      holdTypedWords(text, images, files);
+      void ensureSendDriver().then((mod) => mod.drainTypedOutbox());
+      return true;
+    },
+    [ensureSendDriver],
+  );
+
+  const compactNow = useCallback(async () => {
+    if (callActionsRef.current !== null) return callActionsRef.current.compactNow();
+    const mod = await ensureSendDriver();
+    return mod.compactChatNow("menu", true);
+  }, [ensureSendDriver]);
+
+  const retryHeld = useCallback(() => {
+    if (callActionsRef.current !== null) {
+      callActionsRef.current.retryHeld();
+      return;
+    }
+    void ensureSendDriver().then((mod) => mod.retryChatHeld());
+  }, [ensureSendDriver]);
+
+  const onCallStarted = useCallback(() => setStartOnReady(false), []);
+  const compacting = callLoaded ? callState.compacting : sendStatus.compacting;
+  const heldMessage = callLoaded ? callState.heldMessage : sendStatus.heldMessage;
+
   return (
     <div className="v3" data-v3="" data-tab={tab}>
-      <TopBar engine={engine} working={working} model={model} callStartedAt={callStartedAt} />
+      <TopBar
+        live={live}
+        starting={starting}
+        callStartedAt={callStartedAt}
+        model={model}
+        onCall={startOrOpenCall}
+        onCompact={compactNow}
+        working={working}
+      />
       <main className="v3-main">
-        {tab === "chat" ? <Chat engine={engine} /> : null}
+        {tab === "chat" ? (
+          <Chat
+            brainThreadId={brainThreadId}
+            compacting={compacting}
+            heldMessage={heldMessage}
+            onSendWords={sendWords}
+            onRetryHeld={retryHeld}
+          />
+        ) : null}
         {tab === "canvas" ? (
           <Suspense fallback={<Loading what="canvas" />}>
             <CanvasTab />
           </Suspense>
         ) : null}
-        {tab === "agents" ? <AgentsPanel /> : null}
+        {tab === "agents" ? (
+          <Suspense fallback={<Loading what="agents" />}>
+            <AgentsTab />
+          </Suspense>
+        ) : null}
       </main>
-      {live && engine !== null ? (
+      {callLoaded ? (
         <Suspense fallback={null}>
-          {view === "full" ? (
-            <CallScreen engine={engine} startedAt={callStartedAt} model={model} />
-          ) : (
-            <CallStrip engine={engine} startedAt={callStartedAt} />
-          )}
+          <CallRuntime
+            startOnReady={startOnReady}
+            onStarted={onCallStarted}
+            actionsRef={callActionsRef}
+            onState={setCallState}
+            startedAt={callStartedAt}
+            model={model}
+          />
         </Suspense>
       ) : null}
       <BottomNav tab={tab} working={working} />
@@ -167,19 +278,24 @@ function useCallStart(live: boolean): number | null {
   return startedAt;
 }
 
-function TopBar({
-  engine,
-  working,
-  model,
+const TopBar = memo(function TopBar({
+  live,
+  starting,
   callStartedAt,
+  model,
+  onCall,
+  onCompact,
+  working,
 }: {
-  readonly engine: VoiceEngine | null;
-  readonly working: number;
-  readonly model: string | null;
+  readonly live: boolean;
+  readonly starting: boolean;
   readonly callStartedAt: number | null;
+  readonly model: string | null;
+  readonly onCall: () => void;
+  readonly onCompact: () => Promise<boolean>;
+  readonly working: number;
 }) {
   const [menu, setMenu] = useState(false);
-  const live = engine !== null && (engine.phase !== "off" || engine.starting);
   const [now, setNow] = useState(Date.now);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the CALL button's call time ticks once a second (a browser timer)
   useEffect(() => {
@@ -225,7 +341,11 @@ function TopBar({
           >
             <Icon name="ellipsis" />
           </button>
-          {menu ? <Menu engine={engine} onClose={() => setMenu(false)} /> : null}
+          {menu ? (
+            <Suspense fallback={null}>
+              <Menu onCompact={onCompact} onClose={() => setMenu(false)} />
+            </Suspense>
+          ) : null}
         </div>
         <button
           type="button"
@@ -233,117 +353,16 @@ function TopBar({
           data-cut=""
           data-v3-call=""
           data-live={live ? "" : undefined}
-          disabled={engine === null}
           aria-label={live ? "Open the call" : "Start a call (Ctrl+Option+V)"}
-          onClick={() => {
-            setCallView("full");
-            if (!live) engine?.startCall();
-          }}
+          onClick={onCall}
         >
           <Icon name="phone" />
-          <span>{live ? (engine?.starting ? "…" : callClock(now - (callStartedAt ?? now))) : "Call"}</span>
+          <span>{live ? (starting ? "…" : callClock(now - (callStartedAt ?? now))) : "Call"}</span>
         </button>
       </div>
     </header>
   );
-}
-
-type MenuItem = {
-  readonly id: string;
-  readonly icon: IconName;
-  readonly label: string;
-  readonly hint?: string;
-  readonly run: () => void | Promise<void>;
-};
-
-function Menu({ engine, onClose }: { readonly engine: VoiceEngine | null; readonly onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes on a press outside or Escape (document listeners)
-  useEffect(() => {
-    const onDown = (event: PointerEvent) => {
-      const wrap = ref.current?.parentElement;
-      if (wrap && !wrap.contains(event.target as Node)) onClose();
-    };
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-
-  const items: MenuItem[] = [
-    {
-      id: "compact",
-      icon: "fold-vertical",
-      label: "Compact chat",
-      hint: "Keeps a summary",
-      run: async () => {
-        openTab("chat");
-        if (!(await engine?.compactNow())) setProblem("Nothing to compact yet");
-        else onClose();
-      },
-    },
-    {
-      id: "reset",
-      icon: "rotate-ccw",
-      label: confirmReset ? "Tap again: start clean" : "Reset chat",
-      hint: confirmReset ? "Old chat stays in T3" : "Start clean",
-      run: async () => {
-        if (!confirmReset) return setConfirmReset(true);
-        const response = await fetch("/__lalala/t3/reset", { method: "POST" }).catch(() => null);
-        if (response?.ok) {
-          openTab("chat");
-          onClose();
-        } else {
-          const body = (await response?.json().catch(() => ({}))) as { error?: string } | undefined;
-          setProblem(body?.error ?? "Couldn't reach lalala");
-          setConfirmReset(false);
-        }
-      },
-    },
-    {
-      id: "models",
-      icon: "plug",
-      label: "Models and connections",
-      run: () => {
-        openVoiceSettings("Connection");
-        onClose();
-      },
-    },
-    {
-      id: "settings",
-      icon: "settings",
-      label: "Settings",
-      run: () => {
-        openVoiceSettings("");
-        onClose();
-      },
-    },
-  ];
-  return (
-    <div className="v3-menu" ref={ref} role="menu" data-cut="" data-v3-menu="">
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="menuitem"
-          data-v3-menu-item={item.id}
-          data-hot={item.id === "reset" && confirmReset ? "" : undefined}
-          onClick={() => void item.run()}
-        >
-          <Icon name={item.icon} />
-          <span>{item.label}</span>
-          {item.hint ? <small>{item.hint}</small> : null}
-        </button>
-      ))}
-      {problem !== null ? <p className="v3-problem">{problem}</p> : null}
-    </div>
-  );
-}
+});
 
 // ── bottom tabs ──
 
@@ -353,7 +372,7 @@ const TABS: ReadonlyArray<{ readonly id: Tab; readonly icon: IconName; readonly 
   { id: "agents", icon: "network", label: "Agents" },
 ];
 
-function BottomNav({ tab, working }: { readonly tab: Tab; readonly working: number }) {
+const BottomNav = memo(function BottomNav({ tab, working }: { readonly tab: Tab; readonly working: number }) {
   return (
     <nav className="v3-nav" data-v3-nav="" aria-label="lalala">
       {TABS.map((item) => (
@@ -376,52 +395,4 @@ function BottomNav({ tab, working }: { readonly tab: Tab; readonly working: numb
       ))}
     </nav>
   );
-}
-
-// ── agents (P3 draws the fleet tree; for now the brain's agents as a list) ──
-
-function AgentsPanel() {
-  const agents = useFrameBridge(selectAgents);
-  const shown = useShownAgent();
-  const [now, setNow] = useState(Date.now);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- running agents' clocks tick once a second (a browser timer)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const count = (status: string) => agents.filter((agent) => agent.status === status).length;
-  return (
-    <section className="v3-agents" data-v3-agents="">
-      <div className="v3-col">
-        <div className="v3-tally">
-          <b className="st-run">{count("running")} working</b>
-          <b className="st-ask">{count("waiting")} waiting</b>
-          <b className="st-done">{count("completed")} done</b>
-          {count("failed") > 0 ? <b className="st-fail">{count("failed")} failed</b> : null}
-        </div>
-        {agents.length === 0 ? (
-          <p className="v3-agents-empty">No agents yet. Ask lalala to start one.</p>
-        ) : (
-          <ul className="v3-runs">
-            {agents.map((agent) => (
-              <li
-                key={agent.id}
-                className="v3-run"
-                data-status={agent.status}
-                data-shown={shown === agent.id ? "" : undefined}
-                data-v3-agent=""
-              >
-                <i className="v3-sq" />
-                <p>
-                  <StreamerText text={agent.title} />
-                  <small>{agent.step ?? agent.status}</small>
-                </p>
-                <time>{isActiveAgent(agent) ? formatElapsed(agent.startedAt, now) : agent.status}</time>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </section>
-  );
-}
+});
