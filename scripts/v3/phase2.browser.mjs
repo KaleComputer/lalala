@@ -618,6 +618,79 @@ async function hearingState(server) {
   }
 }
 
+/** Held recording: an utterance whose transcript failed waits in the outbox (IndexedDB audio + localStorage). */
+async function heldRecordingState(server) {
+  console.log("\nstates: holding-recording (held audio recording with count and partial)");
+  const page = await phonePage(server, {
+    before: `(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = typeof input === "string" ? input : input?.url ?? "";
+        if (url.includes("/__lalala/stt") || url.includes("/__lalala/speech/stt")) {
+          return Promise.resolve(new Response("unavailable", { status: 503 }));
+        }
+        return realFetch(input, init);
+      };
+    })()`,
+  });
+  try {
+    await page.chrome.page(`(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("lalala-outbox", 2);
+        req.onupgradeneeded = () => {
+          for (const store of ["pictures", "audio"]) {
+            if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("audio", "readwrite");
+        tx.objectStore("audio").put(new Int16Array(16000), "rec-test-1");
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      localStorage.setItem("lalala:outbox", JSON.stringify([{
+        id: "rec-test-1",
+        messageId: "msg-rec-test-1",
+        commandId: "cmd-rec-test-1",
+        text: "",
+        at: Date.now() - 15000,
+        files: [],
+        unheard: [],
+        pictures: 0,
+        recording: {
+          ms: 2400,
+          info: { partial: "keep the three pricing columns", speechMs: 2400, duringReply: false, spoken: [] },
+          tries: 1
+        }
+      }]));
+    })()`);
+    await page.chrome.navigate(server.url);
+    await page.chrome.until(`!!document.querySelector("[data-v3-call]") && !document.querySelector("[data-v3-call]").disabled && !document.getElementById("lala-boot")`, "the chat for held recording");
+    await page.chrome.page(seedSource({ turns: 20 }));
+    await page.chrome.click("[data-v3-call]");
+    await page.chrome.until(`/1 recording/i.test(document.querySelector("[data-v3-room] [data-lalala-note='holding']")?.textContent ?? "")`, "holding recording note", 30_000);
+    await sleep(300);
+    const holdingRec = await page.chrome.page(`document.querySelector("[data-v3-room] [data-lalala-note='holding']").textContent`);
+    check(
+      /Words held/i.test(holdingRec) &&
+        /Holding 1 message/.test(holdingRec) &&
+        /1 recording/.test(holdingRec) &&
+        /pricing columns/.test(holdingRec),
+      `holding-recording: words + recording count + partial (${holdingRec})`,
+    );
+    await page.shot("holding-recording", "held recording with count and partial");
+    await page.chrome.click("[data-v3-call-end]");
+  } catch (error) {
+    check(false, `holding-recording: ${error.message}`);
+  } finally {
+    await page.chrome.close();
+  }
+}
+
 const server = await startServer(root);
 try {
   // LALALA_V3_ONLY=states runs only the states' screenshots.
@@ -625,7 +698,8 @@ try {
   NodeFS.rmSync(NodePath.join(SHOTS, "states"), { recursive: true, force: true });
   await roomStates(server);
   await hearingState(server);
-  const missing = ["listening", "hearing", "thinking", "speaking", "stopped", "connecting", "loading", "models", "compacting", "holding", "offline", "reconnecting", "paused", "topic", "error", "strip-speaking"].filter((name) => !shotsTaken.includes(name));
+  await heldRecordingState(server);
+  const missing = ["listening", "hearing", "thinking", "speaking", "stopped", "connecting", "loading", "models", "compacting", "holding", "holding-recording", "offline", "reconnecting", "paused", "topic", "error", "strip-speaking"].filter((name) => !shotsTaken.includes(name));
   check(missing.length === 0, `a screenshot of every state${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
 } finally {
   server.stop();
