@@ -25,6 +25,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useVoiceBrainContext } from "../state/voiceBrainContext";
 import { uploadVoiceFile } from "../state/voiceUpload";
 import { brainFileReader } from "./adapters";
+import { stripAudioTags } from "./audioTags";
 import { applyCardTags, takeCards } from "./brainCards";
 import { compactEstimateMs, compactionDue, shareBrainThread } from "./brainCompaction";
 import { markBriefed, needsBrief, withBrief, withCanvas } from "./brief";
@@ -1149,8 +1150,7 @@ export function useVoiceEngine({
       SETTLE_TAG.lastIndex = 0;
       // Whether an update is about a card on screen is decided once, when its tag first arrives.
       let abouts = 0;
-      const marked = takeCards(item.text)
-        .text
+      const marked = stripAudioTags(takeCards(item.text).text, item.streaming)
         // The away inbox's `[heard: …]` is never spoken (inbox/store.ts).
         .replace(ANY_HEARD_TAG, " ")
         .replace(ABOUT_TOPIC_TAG, (_tag, card: string) => {

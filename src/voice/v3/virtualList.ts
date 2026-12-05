@@ -33,8 +33,9 @@ export function estimateEntryHeight(entry: ChatEntry, viewportWidth: number, gap
     case "since":
       return 14 + gap;
     case "agent":
-    case "result":
       return 44 + gap;
+    case "result":
+      return 44 + (entry.audio?.length ? entry.audio.length * 60 + 6 : 0) + gap;
     case "user": {
       const desktop = viewportWidth >= 900;
       const colW = Math.min(760, Math.max(280, viewportWidth)) - (desktop ? 0 : 32);
@@ -61,7 +62,7 @@ export function estimateEntryHeight(entry: ChatEntry, viewportWidth: number, gap
       const colW = Math.min(760, Math.max(280, viewportWidth)) - (desktop ? 0 : 32);
       const charsPerLine = Math.max(18, Math.floor(colW * 0.92 / 8.5));
       const lines = estimateLines(entry.text, charsPerLine);
-      return 16 + (lines > 0 ? lines * 24 + 6 : 0) + entry.cards.length * 50 + gap;
+      return 16 + (lines > 0 ? lines * 24 + 6 : 0) + (entry.audio?.length ?? 0) * 60 + entry.cards.length * 50 + gap;
     }
   }
 }

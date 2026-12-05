@@ -15,8 +15,10 @@ import {
 import type { ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
 import type { AgentRun } from "../agents/model";
+import { isAudioPath } from "../audioTags";
 import { StreamerText } from "../streamerMode";
 import type { VoiceFileRef } from "../VoiceInput";
+import { AudioList } from "./AudioPlayer";
 import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
@@ -443,8 +445,8 @@ const Entry = memo(function Entry({
       return <AssistantMessage entry={entry} />;
     case "agent":
       return <AgentLine agent={entry.agent} />;
-    case "result":
-      return (
+    case "result": {
+      const bar = (
         <div className="v3-ref v3-ref-result" data-cut="" data-v3-ref="result" data-outcome={entry.outcome ?? undefined}>
           <i className="v3-dot" />
           <b>{entry.label}</b>
@@ -454,6 +456,14 @@ const Entry = memo(function Entry({
           <time>{clock(entry.at)}</time>
         </div>
       );
+      if (!entry.audio || entry.audio.length === 0) return bar;
+      return (
+        <div className="v3-result-wrap">
+          {bar}
+          <AudioList entryId={entry.id} clips={entry.audio} />
+        </div>
+      );
+    }
     case "call":
       return (
         <div className="v3-divider v3-callrec" data-v3-divider="call">
@@ -508,7 +518,10 @@ function Attachments({
     };
   }, [local]);
   const images = attachments.filter((attachment) => attachment.type === "image" || attachment.mimeType.startsWith("image/"));
-  const files = attachments.filter((attachment) => !images.includes(attachment));
+  const audios = attachments.filter(
+    (attachment) => !images.includes(attachment) && (attachment.mimeType.startsWith("audio/") || isAudioPath(attachment.name)),
+  );
+  const files = attachments.filter((attachment) => !images.includes(attachment) && !audios.includes(attachment));
   const pictures = [
     ...images.map((image) => ({ key: image.id, url: image.url, open: () => onOpen(image) })),
     ...localUrls.map((url) => ({
@@ -527,6 +540,17 @@ function Attachments({
             </button>
           ))}
         </div>
+      ) : null}
+      {audios.length > 0 ? (
+        <AudioList
+          entryId="att"
+          clips={audios.map((audio) => ({
+            id: audio.id,
+            src: audio.url,
+            url: audio.url,
+            label: audio.name.replace(/\.[a-z0-9]{1,5}$/i, ""),
+          }))}
+        />
       ) : null}
       {files.map((file) => (
         <a key={file.id} className="v3-file" href={file.url} target="_blank" rel="noreferrer" data-v3-file="">
@@ -575,6 +599,7 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
           {entry.streaming ? <span className="v3-caret" aria-hidden="true" /> : null}
         </p>
       ) : null}
+      <AudioList entryId={entry.id} clips={entry.audio} />
       {entry.cards.map((card) => (
         <button
           key={card.id}

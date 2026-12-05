@@ -6,6 +6,7 @@
  */
 import type { ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
 import type { AgentRun } from "../agents/model";
+import { type AudioClip, EMPTY_AUDIO, replyAudio } from "../audioTags";
 import { chatReplyText } from "../chatText";
 
 export type CardRef = { readonly id: string; readonly title: string };
@@ -29,6 +30,7 @@ export type ChatEntry =
       readonly text: string;
       readonly streaming: boolean;
       readonly cards: ReadonlyArray<CardRef>;
+      readonly audio: ReadonlyArray<AudioClip>;
     }
   | { readonly kind: "agent"; readonly id: string; readonly at: number; readonly agent: AgentRun }
   | {
@@ -38,6 +40,7 @@ export type ChatEntry =
       readonly label: string;
       readonly text: string;
       readonly outcome: string | null;
+      readonly audio?: ReadonlyArray<AudioClip>;
     }
   | {
       readonly kind: "call";
@@ -238,13 +241,16 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
   if (item.type === "user_message") {
     messageId = item.messageId ?? null;
     if (trigger !== null && trigger.kind !== "session") {
+      const audio = replyAudio(item.text);
+      const lead = chatReplyText(trigger.lead ?? "", false);
       entry = {
         kind: "result",
         id: item.id,
         at,
         label: TRIGGER_LABEL[trigger.kind ?? ""] ?? "Result",
-        text: trigger.lead ?? "",
+        text: lead,
         outcome: trigger.outcome ?? null,
+        ...(audio.length > 0 ? { audio } : {}),
       };
     } else {
       const text = item.text.trim();
@@ -269,8 +275,12 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
     if (item.parentItemId === null) {
       const text = chatReplyText(item.text, item.streaming);
       const cards = item.streaming ? EMPTY_CARDS : replyCards(item.text);
-      if ((!SILENT.test(text) || cards.length > 0 || item.streaming) && (text !== "" || cards.length > 0)) {
-        entry = { kind: "assistant", id: item.id, at, text, streaming: item.streaming, cards };
+      const audio = item.streaming ? EMPTY_AUDIO : replyAudio(item.text);
+      if (
+        (!SILENT.test(text) || cards.length > 0 || audio.length > 0 || item.streaming) &&
+        (text !== "" || cards.length > 0 || audio.length > 0)
+      ) {
+        entry = { kind: "assistant", id: item.id, at, text, streaming: item.streaming, cards, audio };
       }
     }
   } else if (item.type === "compaction") {

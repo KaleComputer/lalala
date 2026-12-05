@@ -27,9 +27,11 @@ export function chatUserText(text: string): string {
 
 /** The brain's own tags in its replies (never shown, never spoken), for the chat's plain text. */
 const REPLY_TAG =
-  /\[(?:new topic|tidy|settle|streamer:[^\]]*|about:[^\]]*|focus:[^\]]*|heard(?::[^\]]*)?|tidy:[^\]]*|card\b[^\]]*)\]/gi;
+  /\[(?:new topic|tidy|settle|streamer:[^\]]*|about:[^\]]*|focus:[^\]]*|heard(?::[^\]]*)?|tidy:[^\]]*|card\b[^\]]*|audio(?:\b[^\]]*|:[^\]]*))\]/gi;
+/** Markdown audio embeds (`![label](path.mp3)`): rendered as players, never raw text. */
+const AUDIO_MD_EMBED = /!\[[^\]]*\]\([^)\s]+\.(?:mp3|wav|ogg|opus|m4a|aac|flac|webm|aiff?)(?:[?#][^)\s]*)?\)/gi;
 /** While a reply streams, a tag still coming in at its end is held back, so half of one never flashes. */
-const OPEN_TAG_MAX = 200;
+const OPEN_TAG_MAX = 512;
 
 export function chatReplyText(text: string, streaming = false): string {
   let shown = text;
@@ -40,6 +42,7 @@ export function chatReplyText(text: string, streaming = false): string {
     }
   }
   return shown
+    .replace(AUDIO_MD_EMBED, " ")
     .replace(REPLY_TAG, " ")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/[ \t]+\n/g, "\n")

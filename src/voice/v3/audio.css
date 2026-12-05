@@ -1,0 +1,197 @@
+/* Compact cyberpunk-style inline audio player for v3 chat: flat HUD cut frame, cyan live state,
+   tabular-nums clock, and a crisp rail scrubber. Uses only --v3-* tokens so Paper and T3 inherit cleanly. */
+
+.v3-audio-list {
+  align-self: stretch;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v3-audio {
+  width: 100%;
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 8px 8px;
+  background: var(--v3-ref);
+  --cut-br: 9px;
+  --cut-line: color-mix(in srgb, var(--v3-cyan) 34%, transparent);
+}
+
+.v3-audio[data-state="playing"] {
+  --cut-line: var(--v3-cyan);
+}
+
+.v3-audio[data-state="loading"] {
+  --cut-line: color-mix(in srgb, var(--v3-yellow) 60%, transparent);
+}
+
+.v3-audio[data-state="error"] {
+  --cut-line: color-mix(in srgb, var(--v3-red) 70%, transparent);
+}
+
+.v3-audio-btn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  color: var(--v3-cyan);
+  background: color-mix(in srgb, var(--v3-cyan) 7%, var(--v3-deep));
+  outline: 1px solid color-mix(in srgb, var(--v3-cyan) 42%, transparent);
+  outline-offset: -1px;
+}
+
+.v3-audio-btn:hover {
+  background: color-mix(in srgb, var(--v3-cyan) 15%, var(--v3-deep));
+}
+
+.v3-audio[data-state="playing"] .v3-audio-btn {
+  background: var(--v3-cyan);
+  color: var(--v3-on-cyan);
+  outline-color: var(--v3-cyan);
+}
+
+.v3-audio[data-state="error"] .v3-audio-btn {
+  color: var(--v3-red);
+  outline-color: color-mix(in srgb, var(--v3-red) 55%, transparent);
+}
+
+.v3-audio-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.v3-audio-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.v3-audio-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  outline: 1px solid var(--v3-cyan);
+  outline-offset: -1px;
+}
+
+.v3-audio[data-state="playing"] .v3-audio-dot {
+  background: var(--v3-cyan);
+}
+
+.v3-audio[data-state="loading"] .v3-audio-dot {
+  background: var(--v3-yellow);
+  outline-color: var(--v3-yellow);
+}
+
+.v3-audio[data-state="error"] .v3-audio-dot {
+  background: var(--v3-red);
+  outline-color: var(--v3-red);
+}
+
+.v3-audio-label {
+  flex: 1;
+  min-width: 0;
+  font: 500 13px/1.2 var(--v3-fs);
+  color: var(--v3-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v3-audio-time {
+  flex: none;
+  font: 400 10.5px/1 var(--v3-fm);
+  letter-spacing: 0.04em;
+  color: var(--v3-ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.v3-audio[data-state="playing"] .v3-audio-time {
+  color: var(--v3-cyan);
+}
+
+.v3-audio[data-state="loading"] .v3-audio-time {
+  color: var(--v3-yellow);
+}
+
+.v3-audio[data-state="error"] .v3-audio-time {
+  color: var(--v3-red);
+}
+
+.v3-audio-scrub {
+  position: relative;
+  height: 18px;
+  display: flex;
+  align-items: center;
+}
+
+.v3-audio-rail {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--v3-ink-faint) 35%, transparent) 0 1px,
+      transparent 1px 10px
+    ),
+    color-mix(in srgb, var(--v3-cyan) 14%, transparent);
+}
+
+.v3-audio-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--p, 0%);
+  background: var(--v3-cyan);
+}
+
+.v3-audio-head-mark {
+  position: absolute;
+  top: -3px;
+  left: var(--p, 0%);
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--v3-ink);
+}
+
+.v3-audio-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.v3-audio-range:disabled {
+  cursor: default;
+}
+
+.v3-audio-scrub:has(.v3-audio-range:focus-visible) .v3-audio-rail {
+  outline: 1px solid var(--v3-cyan);
+  outline-offset: 2px;
+}
+
+.v3-result-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .v3-result-wrap .v3-audio-list {
+    width: 92%;
+  }
+}

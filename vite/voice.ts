@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { Connect, Plugin } from "vite";
 
+import { serveAudioFile } from "./audioFile.mjs";
 import { cardsDir } from "./cards.mjs";
 import { readCanvasLayout, saveCanvasCards } from "./canvasLayout";
 import { appendSessionEvents } from "./sessionLog";
@@ -176,6 +177,15 @@ export function lalalaPlugin(): Plugin {
       sendJson(res, 200, {
         workspaceRoot: process.env.LALALA_WORKSPACE_ROOT?.trim() || workspaceRoot,
         model: process.env.LALALA_MODEL?.trim() || null,
+      });
+      return;
+    }
+
+    // Local audio files for inline chat players (strict audio extension allowlist + byte ranges).
+    if (route === "/audio" && (req.method === "GET" || req.method === "HEAD")) {
+      serveAudioFile(req, res, {
+        workspaceRoot: process.env.LALALA_WORKSPACE_ROOT?.trim() || workspaceRoot,
+        cardsDir: CARDS_DIR,
       });
       return;
     }

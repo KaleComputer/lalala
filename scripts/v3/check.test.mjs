@@ -273,3 +273,102 @@ test("call: the room says every state the device bar says (one note derivation)"
   assert.equal(downloadFill(models), 0.3);
   assert.equal(downloadFill([]), null);
 });
+
+const { replyAudio, resolveAudioUrl, stripAudioTags } = await import("../../src/voice/audioTags.ts");
+const { parseByteRange, resolveAudioFile, serveAudioFile } = await import("../../vite/audioFile.mjs");
+const NodeFS = await import("node:fs");
+const NodeHttp = await import("node:http");
+const NodeOS = await import("node:os");
+const NodePath = await import("node:path");
+
+test("inline audio: parses [audio] tags and markdown audio embeds, strips from text and speech", () => {
+  const sample =
+    'Compare these two. [audio src="/tmp/sample_a.mp3" label="Take A"] ![Take B](https://cdn.example.com/b.wav) ![photo](pic.png)';
+  const clips = replyAudio(sample);
+  assert.equal(clips.length, 2);
+  assert.equal(clips[0].label, "Take A");
+  assert.equal(clips[0].url, "/__lalala/audio?path=%2Ftmp%2Fsample_a.mp3");
+  assert.equal(clips[1].label, "Take B");
+  assert.equal(clips[1].url, "https://cdn.example.com/b.wav");
+
+  // Concise tag and fallback label from filename.
+  const bare = replyAudio("[audio: /tmp/calm_breath.ogg]");
+  assert.equal(bare.length, 1);
+  assert.equal(bare[0].label, "calm breath");
+  assert.equal(resolveAudioUrl("file:///tmp/x.mp3"), "/__lalala/audio?path=%2Ftmp%2Fx.mp3");
+
+  // Plain text and streaming holdback never expose raw audio tags.
+  assert.equal(chatReplyText(sample), "Compare these two. ![photo](pic.png)");
+  assert.equal(chatReplyText('Here it is [audio src="/tmp/very_long_clip.mp3" lab', true), "Here it is");
+  assert.equal(stripAudioTags('Listen [audio src="/tmp/a.mp3" label="A"]', false).trim(), "Listen");
+  assert.equal(stripAudioTags('Listen [audio src="/tmp/a.mp3"', true).trim(), "Listen");
+
+  // Chat model keeps audio-only assistant replies and agent result messages with audio.
+  const entries = chatEntries(input({
+    rows: [
+      row("a-aud", "assistant_message", '[audio src="/tmp/only.mp3" label="Only clip"]', NOW - 20_000),
+      row("m-aud", "user_message", 'New clips [audio src="/tmp/agent.wav" label="Agent take"]', NOW - 10_000, {
+        trigger: { kind: "message", threadId: "t1", outcome: null, lead: 'New clips [audio src="/tmp/agent.wav" label="Agent take"]' },
+      }),
+    ],
+  }));
+  const assistant = entries.find((e) => e.id === "a-aud");
+  assert.equal(assistant.kind, "assistant");
+  assert.equal(assistant.text, "");
+  assert.equal(assistant.audio.length, 1);
+  assert.equal(assistant.audio[0].label, "Only clip");
+
+  const result = entries.find((e) => e.id === "m-aud");
+  assert.equal(result.kind, "result");
+  assert.equal(result.text, "New clips");
+  assert.equal(result.audio.length, 1);
+  assert.equal(result.audio[0].label, "Agent take");
+});
+
+test("audioFile route: serves audio with byte ranges and blocks non-audio or out-of-root files", async () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lalala-audio-test-"));
+  const wav = NodePath.join(dir, "tone.wav");
+  const txt = NodePath.join(dir, "secret.txt");
+  const payload = Buffer.alloc(128, 0x41);
+  NodeFS.writeFileSync(wav, payload);
+  NodeFS.writeFileSync(txt, "not audio");
+
+  assert.deepEqual(parseByteRange("bytes=0-15", 128), { start: 0, end: 15 });
+  assert.deepEqual(parseByteRange("bytes=100-", 128), { start: 100, end: 127 });
+  assert.deepEqual(parseByteRange("bytes=-10", 128), { start: 118, end: 127 });
+  assert.equal(parseByteRange("bytes=200-300", 128).invalid, true);
+
+  assert.equal(resolveAudioFile(txt, { allowedRoots: [dir] }).status, 403);
+  assert.equal(resolveAudioFile(NodePath.join(dir, "missing.mp3"), { allowedRoots: [dir] }).status, 404);
+  assert.equal(resolveAudioFile(wav, { allowedRoots: [NodePath.join(dir, "sub")] }).status, 403);
+
+  const server = NodeHttp.createServer((req, res) => serveAudioFile(req, res, { allowedRoots: [dir] }));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}/__lalala/audio?path=${encodeURIComponent(wav)}`;
+  try {
+    const full = await fetch(base);
+    assert.equal(full.status, 200);
+    assert.equal(full.headers.get("content-type"), "audio/wav");
+    assert.equal(full.headers.get("accept-ranges"), "bytes");
+    assert.equal((await full.arrayBuffer()).byteLength, 128);
+
+    const head = await fetch(base, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("content-length"), "128");
+
+    const partial = await fetch(base, { headers: { range: "bytes=10-25" } });
+    assert.equal(partial.status, 206);
+    assert.equal(partial.headers.get("content-range"), "bytes 10-25/128");
+    assert.equal((await partial.arrayBuffer()).byteLength, 16);
+
+    const badRange = await fetch(base, { headers: { range: "bytes=500-600" } });
+    assert.equal(badRange.status, 416);
+
+    const blocked = await fetch(`http://127.0.0.1:${port}/__lalala/audio?path=${encodeURIComponent(txt)}`);
+    assert.equal(blocked.status, 403);
+  } finally {
+    server.close();
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
