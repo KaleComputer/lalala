@@ -110,6 +110,13 @@ export default defineConfig(({ mode }) => {
     ],
     build: { outDir: "site/out", emptyOutDir: true },
     optimizeDeps: { include: uiSdkEntries },
+    // Only the live lalala (:5780) uses node_modules/.vite. A test server from this checkout on
+    // another port re-bundles its deps into its own folder: in the shared one it swapped the live
+    // page's dep chunks under it, so the next lazy part (settings, the menu) loaded a second React
+    // and the whole page went black.
+    cacheDir:
+      process.env.LALALA_VITE_CACHE_DIR ||
+      (port === 5780 ? undefined : NodePath.join(import.meta.dirname, "node_modules", `.vite-${port}`)),
     // Speech and the logo run in module workers that split into chunks.
     worker: { format: "es" },
     resolve: {

@@ -8,6 +8,7 @@ import { callClock } from "./callFormat";
 import { Chat } from "./Chat";
 import { hasStoredOutbox, hasStoredRecordings, holdTypedWords } from "./chatOutbox";
 import type { ChatSendStatus } from "./chatSend";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { Icon, type IconName } from "./Icon";
 import { bindIosViewport } from "./iosViewport";
 import { Mark } from "./Mark";
@@ -186,17 +187,22 @@ export function V3App() {
           />
         ) : null}
         {tab === "canvas" ? (
-          <Suspense fallback={<Loading what="canvas" />}>
-            <CanvasTab />
-          </Suspense>
+          <ErrorBoundary what="The canvas">
+            <Suspense fallback={<Loading what="canvas" />}>
+              <CanvasTab />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
         {tab === "agents" ? (
-          <Suspense fallback={<Loading what="agents" />}>
-            <AgentsTab onSend={sendWords} />
-          </Suspense>
+          <ErrorBoundary what="Agents">
+            <Suspense fallback={<Loading what="agents" />}>
+              <AgentsTab onSend={sendWords} />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
       </main>
       {callLoaded ? (
+        <ErrorBoundary what="The call">
         <Suspense fallback={null}>
           <CallRuntime
             startOnReady={startOnReady}
@@ -207,12 +213,15 @@ export function V3App() {
             model={model}
           />
         </Suspense>
+        </ErrorBoundary>
       ) : null}
       <BottomNav tab={tab} working={working} />
       {settingsAt !== null ? (
-        <Suspense fallback={null}>
-          <SettingsSheet />
-        </Suspense>
+        <ErrorBoundary what="Settings">
+          <Suspense fallback={null}>
+            <SettingsSheet />
+          </Suspense>
+        </ErrorBoundary>
       ) : null}
     </div>
   );
@@ -371,9 +380,11 @@ const TopBar = memo(function TopBar({
             <Icon name="ellipsis" />
           </button>
           {menu ? (
-            <Suspense fallback={null}>
-              <Menu onCompact={onCompact} onClose={() => setMenu(false)} />
-            </Suspense>
+            <ErrorBoundary what="The menu">
+              <Suspense fallback={null}>
+                <Menu onCompact={onCompact} onClose={() => setMenu(false)} />
+              </Suspense>
+            </ErrorBoundary>
           ) : null}
         </div>
         <button

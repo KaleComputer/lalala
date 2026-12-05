@@ -10,6 +10,7 @@ import { createRoot } from "react-dom/client";
 import { installAdapters } from "../voice/adapters";
 import { serverStorage } from "../voice/adapters/storage/server";
 import { StreamerFilter } from "../voice/streamerMode";
+import { ErrorBoundary } from "../voice/v3/ErrorBoundary";
 import { V3App } from "../voice/v3/V3App";
 import { setVoiceOpen } from "../voice/voiceOpen";
 
@@ -34,7 +35,9 @@ setVoiceOpen(true);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <V3App />
-    <StreamerFilter />
+    <ErrorBoundary what="lalala" full>
+      <V3App />
+      <StreamerFilter />
+    </ErrorBoundary>
   </StrictMode>,
 );
