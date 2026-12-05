@@ -91,7 +91,7 @@ const row = (id, type, text, at, extra = {}) => ({
   visibility: "local",
   item: { id, type, text, streaming: false, parentItemId: null, startedAt: iso(at), updatedAt: iso(at), runId: `r-${id}`, ...extra },
 });
-const input = (over = {}) => ({ rows: [], held: [], heldLong: false, agents: [], calls: [], compacting: false, lastSeenAt: null, now: NOW, ...over });
+const input = (over = {}) => ({ rows: [], held: [], heldLong: false, calls: [], compacting: false, lastSeenAt: null, now: NOW, ...over });
 
 test("chat: the user's words and the brain's replies, in time order, tags gone, cards as lines", () => {
   const entries = chatEntries(input({
@@ -124,7 +124,7 @@ test("chat: outbox words not on the thread yet, at the end; held when they wait 
   assert.equal(stuck.at(-1).pending, "held");
 });
 
-test("chat: 'new since you left' before the first outside thing after the last visit; calls as lines", () => {
+test("chat: 'new since you left' before lalala's first reply after the last visit; outside wakes stay out; calls as lines", () => {
   const rows = [
     row("u1", "user_message", "before", NOW - 3_600_000, { messageId: "m1", attachments: [] }),
     row("n1", "notification", "", NOW - 600_000, { trigger: { kind: "delegated", outcome: "completed", lead: "Fix merged" } }),
@@ -132,22 +132,23 @@ test("chat: 'new since you left' before the first outside thing after the last v
   ];
   const entries = chatEntries(input({ rows, lastSeenAt: NOW - 1_800_000, calls: [{ id: "c", startedAt: NOW - 3_700_000, endedAt: NOW - 3_500_000 }] }));
   const kinds = entries.map((e) => e.kind);
-  assert.equal(kinds[kinds.indexOf("since") + 1], "result");
+  assert.equal(kinds[kinds.indexOf("since") + 1], "assistant");
+  assert.ok(!entries.some((e) => e.id === "n1"), "an agent's result is the Agents tab's, not the chat's");
   const call = entries.find((e) => e.kind === "call");
   assert.equal(call.turns, 1);
   assert.equal(call.minutes, 3);
   assert.deepEqual(replyCards("[about: speech-bench]").map((c) => c.title), ["speech bench"]);
 });
 
-test("chat: running agents stay out of the stream (live bar owns them); finished agents stay", () => {
+test("chat: only the user's words and lalala's replies; outside wakes and agents are the Agents tab's", () => {
   const entries = chatEntries(input({
-    agents: [
-      agent("run1", "Pricing page", "running", "editing layout", 50),
-      agent("done1", "Speech bench", "completed", "done", 600, 120),
+    rows: [
+      row("u1", "user_message", "hi", NOW - 60_000, { messageId: "m1", attachments: [] }),
+      row("w1", "user_message", "from the lead, for tim", NOW - 50_000, { trigger: { kind: "message", threadId: "t1", lead: "from the lead, for tim" } }),
+      row("a1", "assistant_message", "Hello.", NOW - 40_000),
     ],
   }));
-  const agentIds = entries.filter((e) => e.kind === "agent").map((e) => e.agent.id);
-  assert.deepEqual(agentIds, ["done1"]);
+  assert.deepEqual(entries.filter((e) => e.kind !== "day").map((e) => [e.kind, e.id]), [["user", "u1"], ["assistant", "a1"]]);
 });
 
 const agent = (id, title, status, step = null, startedAgo = 60, doneAgo = null) => ({
@@ -346,7 +347,7 @@ test("inline audio: parses [audio] tags and markdown audio embeds, strips from t
   }
   assert.deepEqual(spoken, ["Voice clips: three takes."]);
 
-  // Chat model keeps audio-only assistant replies and agent result messages with audio.
+  // Chat model keeps audio-only assistant replies, and an outside wake's audio as bare clips.
   const entries = chatEntries(input({
     rows: [
       row("a-aud", "assistant_message", '[audio src="/tmp/only.mp3" label="Only clip"]', NOW - 20_000),
@@ -362,8 +363,8 @@ test("inline audio: parses [audio] tags and markdown audio embeds, strips from t
   assert.equal(assistant.audio[0].label, "Only clip");
 
   const result = entries.find((e) => e.id === "m-aud");
-  assert.equal(result.kind, "result");
-  assert.equal(result.text, "New clips");
+  assert.equal(result.kind, "assistant");
+  assert.equal(result.text, "");
   assert.equal(result.audio.length, 1);
   assert.equal(result.audio[0].label, "Agent take");
 });

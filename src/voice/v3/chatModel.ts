@@ -222,8 +222,14 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
 
   if (item.type === "user_message") {
     messageId = item.messageId ?? null;
-    // An outside wake (an agent's result, a message, a schedule) is the Agents tab's, not the chat's.
-    if (trigger === null || trigger.kind === "session") {
+    // An outside wake (an agent's result, a message, a schedule) is the Agents tab's, not the chat's;
+    // only audio it brings stays, as bare clips on lalala's side.
+    if (trigger !== null && trigger.kind !== "session") {
+      const audio = replyAudio(item.text);
+      if (audio.length > 0) {
+        entry = { kind: "assistant", id: item.id, at, text: "", streaming: false, cards: EMPTY_CARDS, audio };
+      }
+    } else {
       const text = item.text.trim();
       const attachments = item.attachments ?? EMPTY_ATTACHMENTS;
       // `/compact` is the compaction's own message: its row shows instead.
