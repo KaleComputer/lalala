@@ -464,7 +464,8 @@
   background: var(--v3-plate);
   --cut-tl: var(--v3-cut);
   --cut-br: var(--v3-cut);
-  --cut-line: color-mix(in srgb, var(--v3-yellow) 58%, transparent);
+  /* The cut corners stay; the line is the plate's own colour, so no outline shows. */
+  --cut-line: var(--v3-plate);
 }
 .v3-plate[data-pics] {
   width: min(82%, 320px);
@@ -473,8 +474,9 @@
 .v3-plate[data-pics] p {
   padding: 8px 9px 0;
 }
+/* Still on its way: dimmer words (there is no outline to dim). */
 .v3-me[data-pending] .v3-plate {
-  --cut-line: color-mix(in srgb, var(--v3-yellow) 22%, transparent);
+  color: color-mix(in srgb, var(--v3-ink) 62%, transparent);
 }
 .v3-me[data-pending="held"] .v3-meta {
   color: var(--v3-yellow);

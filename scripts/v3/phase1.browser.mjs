@@ -145,6 +145,7 @@ async function run(server, size) {
       const aiTimeRect = aiMetas[0]?.getBoundingClientRect();
       const plateStyle = getComputedStyle(mePlate);
       const plateLine = getComputedStyle(mePlate, "::after").backgroundColor;
+      const plateBg = plateStyle.backgroundColor;
       const streamLabels = [...document.querySelectorAll(".v3-msgs b, .v3-msgs .v3-who, .v3-msgs .v3-go")].map((el) => el.textContent.trim().toUpperCase());
       const refTexts = [...document.querySelectorAll(".v3-msgs [data-v3-ref]")].map((el) => el.textContent.trim());
       return {
@@ -159,6 +160,7 @@ async function run(server, size) {
         meTimeMono: meTime ? /Geist Mono/i.test(getComputedStyle(meTime).fontFamily) : false,
         plateCut: { tl: plateStyle.getPropertyValue("--cut-tl").trim(), br: plateStyle.getPropertyValue("--cut-br").trim(), clip: plateStyle.clipPath },
         plateLine,
+        plateBg,
         aiLeft: aiText.left - list.left,
         aiText: aiTextEl.textContent,
         aiMetaCount: aiMetas.length,
@@ -178,7 +180,7 @@ async function run(server, size) {
     check(messages.whoCount === 0 && !messages.streamLabels.some(forbiddenLabel) && !hasForbiddenRefWord, `zero .v3-who / LALALA / CARD / OPEN / AGENT labels in stream (${JSON.stringify(messages.streamLabels)})`);
     check(messages.agentRows === 0 && !messages.landingInChat, "no agent, result or live lines in the chat (they are the Agents tab's)");
     check(messages.meRight < 40 && messages.meLeft > 30 && messages.meTimeBelow && messages.meTimeMono, `user plate right-aligned with mono time below (${Math.round(messages.meLeft)} / ${Math.round(messages.meRight)} px)`);
-    check(isCut8(messages.plateCut) && /255,\s*225,\s*53|srgb 1 0\.88/.test(messages.plateLine), `user plate uses 8px TL+BR cut and yellow outline (${messages.plateLine})`);
+    check(isCut8(messages.plateCut) && messages.plateLine === messages.plateBg, `user plate keeps the 8px TL+BR cut, its line the plate's own colour (no outline: ${messages.plateLine} on ${messages.plateBg})`);
     check(messages.aiLeft < 40 && messages.cardBelowText && messages.aiMetaCount === 1 && messages.aiTimeBelowCard && messages.aiTimeMono, "assistant bare left-aligned with grouped card line and ONE mono time below both");
     check(!/\[|\]/.test(messages.aiText), `brain's tags never show ("${messages.aiText.slice(0, 50)}…")`);
     const isGeistSans = (f) => typeof f === "string" && /Geist/i.test(f) && !/Geist Mono/i.test(f);

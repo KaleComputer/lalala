@@ -18,7 +18,8 @@
   padding: 8px 12px 8px 8px;
   background: var(--v3-ref);
   --cut-br: 9px;
-  --cut-line: color-mix(in srgb, var(--v3-cyan) 34%, transparent);
+  /* At rest the line is the clip's own colour (no outline); playing, loading and error still show. */
+  --cut-line: var(--v3-ref);
 }
 
 .v3-audio[data-state="playing"] {
