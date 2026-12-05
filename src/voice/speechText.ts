@@ -3,6 +3,7 @@ export function speakableText(text: string): string {
   const spoken = text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
+    .replace(/\[audio(?:\b[^\]]*|:[^\]]*)\]/gi, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+\.)\s+/gm, "")
     .replace(/[*_~>|]/g, "")

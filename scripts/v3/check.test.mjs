@@ -275,6 +275,7 @@ test("call: the room says every state the device bar says (one note derivation)"
 });
 
 const { replyAudio, resolveAudioUrl, stripAudioTags } = await import("../../src/voice/audioTags.ts");
+const { speakableText, takeSentences } = await import("../../src/voice/speechText.ts");
 const { parseByteRange, resolveAudioFile, serveAudioFile } = await import("../../vite/audioFile.mjs");
 const NodeFS = await import("node:fs");
 const NodeHttp = await import("node:http");
@@ -302,6 +303,28 @@ test("inline audio: parses [audio] tags and markdown audio embeds, strips from t
   assert.equal(chatReplyText('Here it is [audio src="/tmp/very_long_clip.mp3" lab', true), "Here it is");
   assert.equal(stripAudioTags('Listen [audio src="/tmp/a.mp3" label="A"]', false).trim(), "Listen");
   assert.equal(stripAudioTags('Listen [audio src="/tmp/a.mp3"', true).trim(), "Listen");
+
+  // Multi-line [new topic] + parenthesized labels stream cleanly to TTS with zero audio-tag leakage.
+  const multi =
+    '[new topic] Voice clips: three takes.\n' +
+    '[audio src="/tmp/a.mp3" label="Line one (neutral) · Take A"]\n' +
+    '[audio src="/tmp/b.mp3" label="Line one (neutral) · Take B"]';
+  assert.equal(chatReplyText(multi, false), "Voice clips: three takes.");
+  assert.equal(replyAudio(multi).length, 2);
+  assert.equal(speakableText(multi), "[new topic] Voice clips: three takes.");
+  let queued = 0;
+  const spoken = [];
+  for (let i = 1; i <= multi.length; i += 1) {
+    const streaming = i < multi.length;
+    const marked = stripAudioTags(multi.slice(0, i), streaming).replace(/\s*\[new topic\]\s*/gi, "\n\n\u2063");
+    const { sentences, consumed } = takeSentences(marked.slice(queued), !streaming);
+    queued += consumed;
+    for (const sentence of sentences) {
+      const clean = speakableText(sentence.replaceAll("\u2063", ""));
+      if (clean) spoken.push(clean);
+    }
+  }
+  assert.deepEqual(spoken, ["Voice clips: three takes."]);
 
   // Chat model keeps audio-only assistant replies and agent result messages with audio.
   const entries = chatEntries(input({
