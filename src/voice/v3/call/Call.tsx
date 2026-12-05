@@ -214,13 +214,14 @@ export function CallScreen({
           className="v3-call-top-btn"
           data-cut=""
           data-v3-call-chat=""
+          aria-label="Chat"
+          title="Chat"
           onClick={() => {
             setCallView("strip");
             openTab("chat");
           }}
         >
           <Icon name="message-square" />
-          <span>Chat</span>
         </button>
         <button
           type="button"
@@ -228,10 +229,10 @@ export function CallScreen({
           data-cut=""
           data-v3-call-min=""
           aria-label="Minimize the call"
+          title="Minimize the call"
           onClick={() => setCallView("strip")}
         >
           <Icon name="minimize-2" />
-          <span>Hide</span>
         </button>
       </header>
 
@@ -249,47 +250,41 @@ export function CallScreen({
       </div>
 
       <div className="v3-ctl">
-        <div>
-          <button
-            type="button"
-            className="v3-settings"
-            data-cut=""
-            data-v3-call-settings=""
-            aria-label="Settings"
-            onClick={() => openVoiceSettings("")}
-          >
-            <Icon name="settings" />
-          </button>
-          <span>Settings</span>
-        </div>
-        <div>
-          <button
-            type="button"
-            className="v3-end"
-            data-cut=""
-            data-v3-call-end=""
-            aria-label="End the call"
-            onClick={engine.endCall}
-          >
-            <Icon name="phone-off" />
-          </button>
-          <span>End</span>
-        </div>
-        <div>
-          <button
-            type="button"
-            className="v3-mute"
-            data-cut=""
-            data-v3-call-mute=""
-            data-on={engine.muted ? "" : undefined}
-            aria-pressed={engine.muted}
-            aria-label={engine.muted ? "Unmute" : "Mute"}
-            onClick={() => engine.bar.onMute?.()}
-          >
-            <Icon name="mic-off" />
-          </button>
-          <span>{engine.muted ? "Muted" : "Mute"}</span>
-        </div>
+        <button
+          type="button"
+          className="v3-settings"
+          data-cut=""
+          data-v3-call-settings=""
+          aria-label="Settings"
+          title="Settings"
+          onClick={() => openVoiceSettings("")}
+        >
+          <Icon name="settings" />
+        </button>
+        <button
+          type="button"
+          className="v3-end"
+          data-cut=""
+          data-v3-call-end=""
+          aria-label="End the call"
+          title="End the call"
+          onClick={engine.endCall}
+        >
+          <Icon name="phone-off" />
+        </button>
+        <button
+          type="button"
+          className="v3-mute"
+          data-cut=""
+          data-v3-call-mute=""
+          data-on={engine.muted ? "" : undefined}
+          aria-pressed={engine.muted}
+          aria-label={engine.muted ? "Unmute" : "Mute"}
+          title={engine.muted ? "Unmute" : "Mute"}
+          onClick={() => engine.bar.onMute?.()}
+        >
+          <Icon name="mic-off" />
+        </button>
       </div>
 
       <p className="v3-incall-foot" data-v3-call-foot="">

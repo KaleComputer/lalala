@@ -56,23 +56,16 @@
   padding: 10px 14px 0;
 }
 .v3-call-top-btn {
-  height: 36px;
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
   background: none;
-  color: var(--v3-hud-ink);
-  font: 600 10.5px/1 var(--v3-fd);
-  letter-spacing: var(--v3-track);
-  text-transform: uppercase;
+  color: var(--v3-red);
+  font-size: 18px;
   --cut-tl: var(--v3-cut);
   --cut-br: var(--v3-cut);
   --cut-line: var(--v3-line);
-}
-.v3-call-top-btn .v3-icon {
-  color: var(--v3-red);
-  font-size: 15px;
 }
 
 /* ── Character A ── */
@@ -152,26 +145,7 @@
   display: flex;
   justify-content: center;
   gap: 34px;
-  padding: 12px 0 16px;
-}
-.v3-ctl > div {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  min-width: 78px;
-  font: 600 10.5px/1 var(--v3-fd);
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--v3-hud-ink);
-}
-.v3-ctl > div > span {
-  max-width: 110px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: center;
+  padding: 12px 0 22px;
 }
 .v3-ctl button {
   width: 78px;
@@ -223,8 +197,9 @@
     padding: 14px 20px 0;
   }
   .v3-call-top-btn {
+    width: 38px;
     height: 38px;
-    padding: 0 14px;
+    font-size: 17px;
   }
   .v3-who {
     margin-top: 38px;

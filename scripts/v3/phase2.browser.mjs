@@ -107,11 +107,11 @@ async function run(server, size) {
           const el = document.querySelector("[data-v3-call]");
           if (!el) return null;
           const r = el.getBoundingClientRect();
-          return { text: el.textContent.trim().toUpperCase(), bg: getComputedStyle(el).backgroundColor, right: innerWidth - r.right, top: r.top };
+          return { text: el.textContent.trim(), icon: !!el.querySelector("svg"), aria: el.getAttribute("aria-label") ?? "", title: el.getAttribute("title") ?? "", bg: getComputedStyle(el).backgroundColor, right: innerWidth - r.right, top: r.top };
         })()`);
         check(
-          call !== null && call.text === "CALL" && call.bg === "rgb(255, 225, 53)" && call.right < 40 && call.top < 60,
-          `${tab}: yellow CALL top right (${JSON.stringify(call)})`,
+          call !== null && call.text === "" && call.icon && /start a call/i.test(call.aria) && call.title.length > 0 && call.bg === "rgb(255, 225, 53)" && call.right < 40 && call.top < 60,
+          `${tab}: yellow icon-only CALL top right (${JSON.stringify(call)})`,
         );
       }
     }
@@ -167,7 +167,9 @@ async function run(server, size) {
         return {
           rect: box(sel),
           icon: !!el?.querySelector("svg"),
-          label: el?.querySelector("span")?.textContent.trim().toUpperCase() ?? "",
+          text: el?.textContent.trim() ?? "",
+          aria: el?.getAttribute("aria-label") ?? "",
+          title: el?.getAttribute("title") ?? "",
         };
       });
       return {
@@ -181,8 +183,8 @@ async function run(server, size) {
     check(layout.inside && layout.topClearsChar, "every part of the call is on screen without overlap");
     check(!layout.hasRoute, "audio-device / Bluetooth button removed from call view");
     check(
-      layout.topBtns.every((b) => b.icon && b.label.length > 0),
-      `call top buttons have icon + label (${layout.topBtns.map((b) => b.label).join(", ")})`,
+      layout.topBtns.every((b) => b.icon && b.text === "" && b.aria.length > 0 && b.title.length > 0),
+      `call top buttons are icon-only with aria-label & title (${layout.topBtns.map((b) => b.aria).join(", ")})`,
     );
     check(
       layout.ctl.every((r) => r && Math.round(r.width) === 78 && Math.round(r.height) === 78),
@@ -199,21 +201,24 @@ async function run(server, size) {
     // ── controls ──
     const controls = await chrome.page(`(() => {
       const s = (selector) => getComputedStyle(document.querySelector(selector));
+      const all = ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].map((sel) => document.querySelector(sel));
       return {
         settingsIcon: s("[data-v3-call-settings]").color,
         settingsBg: s("[data-v3-call-settings]").backgroundColor,
-        settingsLabel: document.querySelector("[data-v3-call-settings]")?.parentElement?.querySelector("span")?.textContent.trim().toUpperCase() ?? "",
+        settingsAria: document.querySelector("[data-v3-call-settings]")?.getAttribute("aria-label") ?? "",
         end: s("[data-v3-call-end]").backgroundColor,
         muteBg: s("[data-v3-call-mute]").backgroundColor,
         muteIcon: s("[data-v3-call-mute]").color,
+        ctlText: document.querySelector(".v3-ctl")?.textContent.trim() ?? "",
+        allArias: all.every((b) => (b?.getAttribute("aria-label") ?? "").length > 0 && (b?.getAttribute("title") ?? "").length > 0),
         cut: ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => /polygon/.test(s(sel).clipPath)),
         icons: ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => !!document.querySelector(sel + " svg")),
       };
     })()`);
-    check(controls.settingsLabel === "SETTINGS" && controls.settingsIcon === "rgb(255, 94, 84)" && controls.settingsBg !== "rgb(255, 94, 84)", `Settings: visible in call view (${controls.settingsLabel})`);
+    check(controls.settingsAria === "Settings" && controls.settingsIcon === "rgb(255, 94, 84)" && controls.settingsBg !== "rgb(255, 94, 84)", `Settings: visible icon-only in call view (${controls.settingsAria})`);
     check(controls.end === "rgb(255, 94, 84)", "End: solid signal red");
     check(controls.muteIcon === "rgb(255, 94, 84)" && controls.muteBg !== "rgb(255, 94, 84)", "Mute: red outline, not filled");
-    check(controls.cut && controls.icons, "controls are cut-corner with icons");
+    check(controls.cut && controls.icons && controls.ctlText === "" && controls.allArias, "controls are cut-corner, icon-only with aria-label & title");
 
     // ── the timer and the wave ──
     const timer = await chrome.page(`(() => {
@@ -406,8 +411,8 @@ async function run(server, size) {
     // ── mute ──
     await chrome.click("[data-v3-call-mute]");
     await waitState("MUTED", 5_000).catch(() => {});
-    const muted = await chrome.page(`(() => { const b = document.querySelector("[data-v3-call-mute]"); const s = getComputedStyle(b); return { pressed: b.getAttribute("aria-pressed"), on: b.hasAttribute("data-on"), bg: s.backgroundColor, state: document.querySelector("[data-v3-incall]").dataset.state, label: b.parentElement.textContent.trim() }; })()`);
-    check(muted.pressed === "true" && muted.on && muted.state === "MUTED" && muted.label.toUpperCase() === "MUTED", `Mute mutes, clearly marked (${JSON.stringify(muted)})`);
+    const muted = await chrome.page(`(() => { const b = document.querySelector("[data-v3-call-mute]"); const s = getComputedStyle(b); return { pressed: b.getAttribute("aria-pressed"), on: b.hasAttribute("data-on"), bg: s.backgroundColor, state: document.querySelector("[data-v3-incall]").dataset.state, aria: b.getAttribute("aria-label") ?? "", text: b.textContent.trim() }; })()`);
+    check(muted.pressed === "true" && muted.on && muted.state === "MUTED" && muted.aria === "Unmute" && muted.text === "", `Mute mutes, clearly marked (${JSON.stringify(muted)})`);
     await chrome.click("[data-v3-call-mute]");
     await waitState(["LISTENING", "HEARING"], 8_000);
     check(true, "Mute again unmutes");
@@ -423,12 +428,12 @@ async function run(server, size) {
         strip: !!document.querySelector("[data-v3-strip]"),
         char: !!document.querySelector("[data-v3-char]"),
         live: btn.hasAttribute("data-live"),
-        text: btn.textContent.trim().toUpperCase(),
+        text: btn.textContent.trim(),
         aria: btn.getAttribute("aria-label") ?? "",
+        title: btn.getAttribute("title") ?? "",
         color: s.color,
         bg: s.backgroundColor,
         hasWave: !!wave && wave.querySelectorAll("i").length === 3,
-        hasTimerDigits: /\\d\\d:\\d\\d/.test(btn.textContent),
         topButtons: document.querySelectorAll("[data-v3-top] .v3-top-r button").length,
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
@@ -437,12 +442,12 @@ async function run(server, size) {
     check(
       minimized.live &&
         minimized.hasWave &&
-        !minimized.hasTimerDigits &&
+        minimized.text === "" &&
         minimized.color === CYAN &&
         minimized.bg !== "rgb(255, 94, 84)" &&
         /back to the call/i.test(minimized.aria) &&
-        minimized.text === "IN CALL",
-      `minimized: compact cyan live top-right indicator returns to call (${JSON.stringify(minimized)})`,
+        /back to the call/i.test(minimized.title),
+      `minimized: compact icon-only cyan live indicator returns to call (${JSON.stringify(minimized)})`,
     );
     check(minimized.topButtons <= 4 && minimized.overflow <= 0, `minimized: top bar <= 4 buttons (${minimized.topButtons}), no overflow (${minimized.overflow})`);
     if (size.mobile) await chrome.screenshot(NodePath.join(SHOTS, "phase2-phone-minimized.png"));
@@ -467,8 +472,8 @@ async function run(server, size) {
     // ── End ──
     await chrome.click("[data-v3-call-end]");
     await chrome.until(`!document.querySelector("[data-v3-incall]") && !document.querySelector("[data-v3-strip]") && !document.querySelector("[data-v3-call]").hasAttribute("data-live")`, "the call to end", 8_000);
-    const ended = await chrome.page(`document.querySelector("[data-v3-call]").textContent.trim().toUpperCase()`);
-    check(ended === "CALL", "End ends the call: no screen, no strip, CALL again");
+    const ended = await chrome.page(`(() => { const b = document.querySelector("[data-v3-call]"); return { text: b.textContent.trim(), icon: !!b.querySelector("svg"), aria: b.getAttribute("aria-label") ?? "" }; })()`);
+    check(ended.text === "" && ended.icon && /start a call/i.test(ended.aria), "End ends the call: no screen, no strip, icon-only CALL again");
 
     // ── Ctrl+Option+V starts one and opens it full screen ──
     const key = { modifiers: 3, code: "KeyV", key: "v", windowsVirtualKeyCode: 86 };

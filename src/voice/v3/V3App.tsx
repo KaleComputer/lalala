@@ -404,11 +404,11 @@ const TopBar = memo(function TopBar({
                 className="v3-act"
                 data-cut=""
                 data-v3-compact=""
+                aria-label="Compact chat"
                 title="Compact chat (keeps a summary)"
                 onClick={() => void runCompact()}
               >
                 <Icon name="fold-vertical" />
-                <span>Compact</span>
               </button>
               <button
                 ref={resetBtnRef}
@@ -417,11 +417,11 @@ const TopBar = memo(function TopBar({
                 data-cut=""
                 data-v3-reset=""
                 data-hot={confirmReset ? "" : undefined}
+                aria-label={confirmReset ? "Confirm reset chat" : "Reset chat"}
                 title={confirmReset ? "Tap again to start clean (old chat stays in T3)" : "Reset chat"}
                 onClick={() => void runReset()}
               >
-                <Icon name="rotate-ccw" />
-                <span>{confirmReset ? "Confirm" : "Reset"}</span>
+                <Icon name={confirmReset ? "check" : "rotate-ccw"} />
               </button>
             </>
           ) : null}
@@ -430,10 +430,11 @@ const TopBar = memo(function TopBar({
             className="v3-act"
             data-cut=""
             data-v3-settings=""
+            aria-label="Settings"
+            title="Settings"
             onClick={() => openVoiceSettings("")}
           >
             <Icon name="settings" />
-            <span>Settings</span>
           </button>
           <button
             type="button"
@@ -447,19 +448,13 @@ const TopBar = memo(function TopBar({
             onClick={onCall}
           >
             {live ? (
-              <>
-                <span className="v3-live-wave" data-v3-live-wave="" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span>In call</span>
-              </>
+              <span className="v3-live-wave" data-v3-live-wave="" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
             ) : (
-              <>
-                <Icon name="phone" />
-                <span>Call</span>
-              </>
+              <Icon name="phone" />
             )}
           </button>
         </div>

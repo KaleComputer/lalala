@@ -67,7 +67,7 @@ async function run(server, size) {
     })()`);
     check(overflow.page <= 0 && overflow.list <= 0 && overflow.wide.length === 0, `no sideways overflow (${JSON.stringify(overflow)})`);
 
-    // ── top bar: at most 4 labelled icon+text buttons, no "…" dots menu ──
+    // ── top bar: at most 4 icon-only buttons with aria-label & title, no "…" dots menu ──
     const top = await chrome.page(`(() => {
       const topEl = document.querySelector("[data-v3-top]");
       const buttons = [...topEl.querySelectorAll(".v3-top-r button")];
@@ -89,11 +89,18 @@ async function run(server, size) {
         hasDotsMenu: !!document.querySelector("[data-v3-menu-button]"),
         hasModelChip: !!document.querySelector("[data-v3-model]"),
         buttonCount: buttons.length,
-        labels: buttons.map((b) => b.querySelector("span")?.textContent.trim().toUpperCase() ?? ""),
-        allIconAndText: buttons.every((b) => !!b.querySelector("svg") && (b.querySelector("span")?.textContent.trim().length ?? 0) > 0),
+        arias: buttons.map((b) => b.getAttribute("aria-label") ?? ""),
+        allIconOnly: buttons.every(
+          (b) =>
+            !!b.querySelector("svg") &&
+            b.textContent.trim() === "" &&
+            (b.getAttribute("aria-label") ?? "").length > 0 &&
+            (b.getAttribute("title") ?? "").length > 0,
+        ),
         heights: buttons.map((b) => b.getBoundingClientRect().height),
         cuts: buttons.map(cutOf),
-        call: call?.textContent.trim().toUpperCase(),
+        callText: call?.textContent.trim() ?? "",
+        callAria: call?.getAttribute("aria-label") ?? "",
         callBg: call && getComputedStyle(call).backgroundColor,
       };
     })()`);
@@ -101,18 +108,18 @@ async function run(server, size) {
     check(!top.hasDotsMenu && !top.hasModelChip, "top bar: no dots menu and no extra model chip");
     check(
       top.buttonCount <= 4 &&
-        JSON.stringify(top.labels) === JSON.stringify(["COMPACT", "RESET", "SETTINGS", "CALL"]) &&
-        top.allIconAndText,
-      `top bar: 4 labelled icon+text buttons (${top.labels.join(", ")})`,
+        top.allIconOnly &&
+        JSON.stringify(top.arias) === JSON.stringify(["Compact chat", "Reset chat", "Settings", "Start a call (Ctrl+Option+V)"]),
+      `top bar: 4 icon-only buttons with aria-label & title (${top.arias.join(", ")})`,
     );
-    check(top.call === "CALL" && top.callBg === "rgb(255, 225, 53)", `top bar: yellow CALL (${top.call}, ${top.callBg})`);
+    check(top.callText === "" && /start a call/i.test(top.callAria) && top.callBg === "rgb(255, 225, 53)", `top bar: yellow icon-only CALL (${top.callAria}, ${top.callBg})`);
     check(Math.max(...top.heights) - Math.min(...top.heights) <= 1, `top bar: matching button heights (${top.heights.map((h) => h.toFixed(1)).join(", ")} px)`);
     const isCut8 = (c) => c !== null && c.tl === "8px" && c.br === "8px" && /^polygon\(0px 8px,\s*8px 0px/.test(c.clip);
     check(top.cuts.every(isCut8), `top bar: shared 8px TL+BR cuts (${top.cuts.map((c) => c?.tl).join(", ")})`);
     await chrome.click("[data-v3-reset]");
     await chrome.until(`document.querySelector("[data-v3-reset]")?.hasAttribute("data-hot")`, "reset armed");
-    const armedLabel = await chrome.page(`document.querySelector("[data-v3-reset] span")?.textContent.trim().toUpperCase()`);
-    check(armedLabel === "CONFIRM", `Reset button arms on first tap (${armedLabel})`);
+    const armed = await chrome.page(`(() => { const b = document.querySelector("[data-v3-reset]"); return { text: b?.textContent.trim() ?? "", aria: b?.getAttribute("aria-label") ?? "" }; })()`);
+    check(armed.text === "" && /confirm reset/i.test(armed.aria), `Reset button arms icon-only on first tap (${armed.aria})`);
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await chrome.until(`!document.querySelector("[data-v3-reset]")?.hasAttribute("data-hot")`, "reset disarmed");
 

@@ -47,7 +47,7 @@ export default function Lightbox({
   return (
     <div className="v3-lightbox" role="dialog" aria-label="Picture" data-v3-lightbox="" onClick={onClose}>
       <img src={src} alt="" decoding="async" fetchPriority="high" />
-      <button type="button" aria-label="Close" data-cut="" onClick={onClose}>
+      <button type="button" aria-label="Close" title="Close" data-cut="" onClick={onClose}>
         <Icon name="x" />
       </button>
     </div>

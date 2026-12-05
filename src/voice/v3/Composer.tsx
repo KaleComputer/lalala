@@ -465,6 +465,7 @@ export const Composer = memo(function Composer(props: {
         data-cut=""
         data-v3-plus=""
         aria-label="Attach pictures or files"
+        title="Attach pictures or files"
         onClick={() => fileRef.current?.click()}
       >
         <Icon name="plus" />
@@ -526,6 +527,7 @@ export const Composer = memo(function Composer(props: {
           className="v3-send"
           data-cut=""
           aria-label="Send"
+          title="Send"
           onClick={submit}
         >
           <Icon name="arrow-up" />
