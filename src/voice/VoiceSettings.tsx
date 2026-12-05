@@ -1666,7 +1666,7 @@ export function SoundSection() {
           <>
             {named.length === 0 && mics !== null
               ? "Start a call once to let the page name this device's microphones."
-              : "Used from the next call."}
+              : "Switches immediately during a call."}
             {liveMic ? (
               <>
                 <br />

@@ -67,12 +67,12 @@ async function run(server, size) {
     })()`);
     check(overflow.page <= 0 && overflow.list <= 0 && overflow.wide.length === 0, `no sideways overflow (${JSON.stringify(overflow)})`);
 
-    // ── top bar & 3-item menu ──
+    // ── top bar: at most 4 labelled icon+text buttons, no "…" dots menu ──
     const top = await chrome.page(`(() => {
+      const topEl = document.querySelector("[data-v3-top]");
+      const buttons = [...topEl.querySelectorAll(".v3-top-r button")];
       const call = document.querySelector("[data-v3-call]");
-      const menu = document.querySelector("[data-v3-menu-button]");
       const brand = document.querySelector("[data-v3-top] .v3-brand");
-      const model = document.querySelector("[data-v3-model]");
       const cutOf = (el) => {
         if (!el) return null;
         const s = getComputedStyle(el);
@@ -86,31 +86,35 @@ async function run(server, size) {
         mark: !!document.querySelector("[data-v3-top] .v3-mark path"),
         brandText: brand?.textContent.trim() ?? "",
         hasSubtitle: !!document.querySelector("[data-v3-subtitle]"),
+        hasDotsMenu: !!document.querySelector("[data-v3-menu-button]"),
+        hasModelChip: !!document.querySelector("[data-v3-model]"),
+        buttonCount: buttons.length,
+        labels: buttons.map((b) => b.querySelector("span")?.textContent.trim().toUpperCase() ?? ""),
+        allIconAndText: buttons.every((b) => !!b.querySelector("svg") && (b.querySelector("span")?.textContent.trim().length ?? 0) > 0),
+        heights: buttons.map((b) => b.getBoundingClientRect().height),
+        cuts: buttons.map(cutOf),
         call: call?.textContent.trim().toUpperCase(),
         callBg: call && getComputedStyle(call).backgroundColor,
-        callH: call?.getBoundingClientRect().height ?? 0,
-        menuH: menu?.getBoundingClientRect().height ?? 0,
-        callCut: cutOf(call),
-        menuCut: cutOf(menu),
-        modelCut: model && getComputedStyle(model).display !== "none" ? cutOf(model) : null,
       };
     })()`);
     check(top.mark && top.brandText === "" && !top.hasSubtitle, `top bar: Mark only, no LALALA/subtitle ("${top.brandText}")`);
-    check(top.call === "CALL" && top.callBg === "rgb(255, 225, 53)", `top bar: yellow CALL (${top.call}, ${top.callBg})`);
-    check(Math.abs(top.menuH - top.callH) <= 1, `top bar: … height matches CALL (${top.menuH.toFixed(1)} vs ${top.callH.toFixed(1)} px)`);
-    const isCut8 = (c) => c !== null && c.tl === "8px" && c.br === "8px" && /^polygon\(0px 8px,\s*8px 0px/.test(c.clip);
-    check(isCut8(top.callCut) && isCut8(top.menuCut) && (size.mobile || isCut8(top.modelCut)), `top bar: shared 8px TL+BR cuts (${JSON.stringify({ call: top.callCut?.tl, menu: top.menuCut?.tl, model: top.modelCut?.tl })})`);
-    await chrome.click("[data-v3-menu-button]");
-    await chrome.until(`!!document.querySelector("[data-v3-menu]")`, "the menu");
-    const items = await chrome.page(`[...document.querySelectorAll("[data-v3-menu-item] > span")].map((s) => s.textContent)`);
+    check(!top.hasDotsMenu && !top.hasModelChip, "top bar: no dots menu and no extra model chip");
     check(
-      JSON.stringify(items) === JSON.stringify(["Compact chat", "Reset chat", "Settings"]),
-      `menu: ${items.join(", ")}`,
+      top.buttonCount <= 4 &&
+        JSON.stringify(top.labels) === JSON.stringify(["COMPACT", "RESET", "SETTINGS", "CALL"]) &&
+        top.allIconAndText,
+      `top bar: 4 labelled icon+text buttons (${top.labels.join(", ")})`,
     );
-    const menuBox = await chrome.page(`(() => { const r = document.querySelector("[data-v3-menu]").getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth }; })()`);
-    check(menuBox.l >= 0 && menuBox.r <= menuBox.w, "menu stays on screen");
+    check(top.call === "CALL" && top.callBg === "rgb(255, 225, 53)", `top bar: yellow CALL (${top.call}, ${top.callBg})`);
+    check(Math.max(...top.heights) - Math.min(...top.heights) <= 1, `top bar: matching button heights (${top.heights.map((h) => h.toFixed(1)).join(", ")} px)`);
+    const isCut8 = (c) => c !== null && c.tl === "8px" && c.br === "8px" && /^polygon\(0px 8px,\s*8px 0px/.test(c.clip);
+    check(top.cuts.every(isCut8), `top bar: shared 8px TL+BR cuts (${top.cuts.map((c) => c?.tl).join(", ")})`);
+    await chrome.click("[data-v3-reset]");
+    await chrome.until(`document.querySelector("[data-v3-reset]")?.hasAttribute("data-hot")`, "reset armed");
+    const armedLabel = await chrome.page(`document.querySelector("[data-v3-reset] span")?.textContent.trim().toUpperCase()`);
+    check(armedLabel === "CONFIRM", `Reset button arms on first tap (${armedLabel})`);
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-    await chrome.until(`!document.querySelector("[data-v3-menu]")`, "the menu closing");
+    await chrome.until(`!document.querySelector("[data-v3-reset]")?.hasAttribute("data-hot")`, "reset disarmed");
 
     // ── the virtualized list ──
     const drawn = await chrome.page(`document.querySelectorAll(".v3-row").length`);

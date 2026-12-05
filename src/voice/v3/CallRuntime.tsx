@@ -1,9 +1,9 @@
-// The call engine + call UI wrapper for v3: mounts useVoiceEngine, CallScreen and CallStrip only
-// when the user starts a call, presses Ctrl+Option+V, has auto-start on, or has a held recording.
+// The call engine + call UI wrapper for v3: mounts useVoiceEngine and CallScreen only when the
+// user starts a call, presses Ctrl+Option+V, has auto-start on, or has a held recording.
 import { memo, useEffect, useRef } from "react";
 
 import { useVoiceEngine, type VoiceEngine } from "../voiceEngine";
-import { CallScreen, CallStrip } from "./call/Call";
+import { CallScreen } from "./call/Call";
 import { setCallRuntimeOwnsOutbox } from "./chatSend";
 import { setCallView, useCallView } from "./stores";
 
@@ -92,12 +92,8 @@ const CallRuntime = memo(function CallRuntime({
   }, [engine, startOnReady, onStarted, actionsRef, onState]);
 
   const live = engine !== null && (engine.phase !== "off" || engine.starting);
-  if (!live || engine === null) return null;
-  return view === "full" ? (
-    <CallScreen engine={engine} startedAt={startedAt} model={model} />
-  ) : (
-    <CallStrip engine={engine} startedAt={startedAt} />
-  );
+  if (!live || engine === null || view !== "full") return null;
+  return <CallScreen engine={engine} startedAt={startedAt} model={model} />;
 });
 
 export default CallRuntime;

@@ -1,7 +1,7 @@
 /* lalala v3's call: full screen over everything, wine-dark, top lighter than bottom, under static 1 px
-   red scanlines every 3 px; Character A slowly turning on the compositor, the state and timer in cyan,
-   full-width flowing waveforms without a bar container, three cut-corner controls. Colours come from
-   the look's tokens (Paper and T3 dress it too). */
+   red scanlines every 3 px; Character A slowly turning in 3D, timer in cyan, full-width flowing
+   waveforms without a bar container, three cut-corner controls (Settings, End, Mute). Colours come
+   from the look's tokens (Paper and T3 dress it too). */
 
 [data-v3] {
   --v3-call-top: #1c0a10;
@@ -52,17 +52,33 @@
   align-self: stretch;
   display: flex;
   justify-content: space-between;
+  align-items: center;
   padding: 10px 14px 0;
 }
-.v3-incall-top .v3-ib {
+.v3-call-top-btn {
+  height: 36px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   background: none;
-  font-size: 19px;
+  color: var(--v3-hud-ink);
+  font: 600 10.5px/1 var(--v3-fd);
+  letter-spacing: var(--v3-track);
+  text-transform: uppercase;
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: var(--v3-line);
+}
+.v3-call-top-btn .v3-icon {
+  color: var(--v3-red);
+  font-size: 15px;
 }
 
 /* ── Character A ── */
 .v3-who {
   flex: none;
-  margin-top: -18px;
+  margin-top: 32px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -173,11 +189,6 @@
   --cut-tl: var(--v3-cut-l);
   --cut-br: var(--v3-cut-l);
 }
-.v3-ctl .v3-route {
-  background: var(--v3-ink);
-  color: var(--v3-on-ink);
-  --cut-line: transparent;
-}
 .v3-ctl .v3-end {
   background: var(--v3-red);
   color: var(--v3-deep);
@@ -191,68 +202,6 @@
   color: var(--v3-ink);
   --cut-line: var(--v3-red);
   --cut-bw: 2px;
-}
-
-/* The microphone picker, over the route button. */
-.v3-route-pick {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 10px);
-  z-index: 2;
-  width: min(290px, calc(100vw - 28px));
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  background: var(--v3-surface);
-  color: var(--v3-ink);
-  text-transform: none;
-  letter-spacing: 0;
-  --cut-tl: var(--v3-cut-m);
-  --cut-br: var(--v3-cut-m);
-  --cut-line: var(--v3-line);
-}
-.v3-route-pick p,
-.v3-route-pick small {
-  padding: 8px 10px 6px;
-  font: 400 9.5px/1 var(--v3-fm);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--v3-ink-faint);
-}
-.v3-ctl .v3-route-pick button {
-  width: 100%;
-  height: 44px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  background: none;
-  color: var(--v3-ink);
-  font: 400 14px/1.2 var(--v3-fs);
-  text-align: left;
-  --cut-tl: 0px;
-  --cut-br: 0px;
-  --cut-line: transparent;
-}
-.v3-route-pick button + button {
-  border-top: 1px solid var(--v3-line-soft);
-}
-.v3-ctl .v3-route-pick button .v3-icon {
-  font-size: 16px;
-  color: var(--v3-red);
-}
-.v3-route-pick button span {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.v3-ctl .v3-route-pick button[data-on] {
-  background: color-mix(in srgb, var(--v3-cyan) 7%, transparent);
-}
-.v3-ctl .v3-route-pick button[data-on] .v3-icon:last-child {
-  color: var(--v3-cyan);
 }
 
 /* ── footer: one line on a phone, the corner readouts on a desktop ── */
@@ -269,64 +218,16 @@
   display: none;
 }
 
-/* ── the strip: the call while the user is on a tab ── */
-.v3-strip {
-  flex: none;
-  margin: 0 10px 8px;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 6px 0 0;
-  background: var(--v3-surface);
-  --cut-tl: 9px;
-  --cut-br: 9px;
-  --cut-line: color-mix(in srgb, var(--v3-cyan) 45%, transparent);
-}
-[data-v3][data-kbd-open] .v3-strip {
-  margin-bottom: 6px;
-}
-.v3-strip-open {
-  flex: none;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  padding: 0 4px 0 12px;
-  text-align: left;
-}
-.v3-strip time {
-  flex: none;
-  font: 600 14px/1 var(--v3-fd);
-  letter-spacing: 0.08em;
-  color: var(--v3-cyan);
-  font-variant-numeric: tabular-nums;
-}
-.v3-strip-mute,
-.v3-strip-end {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  display: grid;
-  place-items: center;
-  font-size: 16px;
-  color: var(--v3-red);
-  outline: 1px solid var(--v3-line);
-  outline-offset: -1px;
-}
-.v3-strip-mute[data-on] {
-  background: color-mix(in srgb, var(--v3-red) 22%, transparent);
-  color: var(--v3-ink);
-  outline-color: var(--v3-red);
-}
-.v3-strip-end {
-  background: var(--v3-red);
-  color: var(--v3-deep);
-  outline: 0;
-}
-
 @media (min-width: 900px) {
   .v3-incall-top {
     padding: 14px 20px 0;
+  }
+  .v3-call-top-btn {
+    height: 38px;
+    padding: 0 14px;
+  }
+  .v3-who {
+    margin-top: 38px;
   }
   .v3-char {
     font-size: 10px;
@@ -362,14 +263,13 @@
     font-weight: 400;
     color: var(--v3-ink-dim);
   }
-  .v3-strip {
-    width: 420px;
-    margin: 0 auto 8px;
-  }
 }
 
 /* Short phones (and a phone's keyboard): the mark and wave shrink before anything is cut. */
 @media (max-height: 760px) {
+  .v3-who {
+    margin-top: 16px;
+  }
   .v3-char {
     font-size: 6.5px;
   }
@@ -386,7 +286,7 @@
 }
 
 /* ── the voice room (VoiceRoom): full-bleed edge-to-edge waveforms in the full call screen without
-   the device bar's box/frame, and compact inside the minimized strip. ── */
+   the device bar's box/frame. ── */
 .v3-room {
   flex: none;
   width: 100%;
@@ -416,24 +316,6 @@
 /* Full-screen call wave reaches above and below its row: keep that room so nothing overlaps it. */
 .v3-room[data-v3-room="call"] {
   padding-block: 48px;
-}
-.v3-strip-room {
-  flex: 1;
-  min-width: 0;
-  max-width: none;
-  padding: 0;
-}
-.v3-strip-room [data-lalala-presence][data-lalala-room="strip"] {
-  --bar-row: 34px;
-  --bar-wave: 44px;
-  --cut: 7px;
-  --plate-h: 20px;
-  --plate-fs: 9px;
-}
-/* The minimized strip sits behind typing in Chat: stop main-thread background-position hatch repaints. */
-.v3-strip-room [data-lalala-presence] .fr-hatch,
-.v3-strip-room [data-lalala-presence] .g-bars i {
-  animation: none;
 }
 @media (min-width: 900px) {
   .v3-room [data-lalala-presence][data-lalala-room="call"] {

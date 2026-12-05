@@ -160,15 +160,30 @@ async function run(server, size) {
 
     const layout = await chrome.page(`(() => {
       const box = (selector) => { const r = document.querySelector(selector)?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null; };
-      const ctl = ["[data-v3-call-route]", "[data-v3-call-end]", "[data-v3-call-mute]"].map(box);
+      const ctl = ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].map(box);
       const char = box("[data-v3-char]");
+      const topBtns = ["[data-v3-call-chat]", "[data-v3-call-min]"].map((sel) => {
+        const el = document.querySelector(sel);
+        return {
+          rect: box(sel),
+          icon: !!el?.querySelector("svg"),
+          label: el?.querySelector("span")?.textContent.trim().toUpperCase() ?? "",
+        };
+      });
       return {
-        ctl, char,
-        inside: [...ctl, char, box("[data-v3-call-timer]"), box("[data-v3-room]"), box("[data-v3-call-chat]"), box("[data-v3-call-min]")].every((r) => r && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5),
+        ctl, char, topBtns,
+        hasRoute: !!document.querySelector("[data-v3-call-route]"),
+        inside: [...ctl, char, box("[data-v3-call-timer]"), box("[data-v3-room]"), ...topBtns.map((b) => b.rect)].every((r) => r && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5),
+        topClearsChar: topBtns.every((b) => b.rect && char && b.rect.bottom <= char.top + 1),
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
     })()`);
-    check(layout.inside, "every part of the call is on screen");
+    check(layout.inside && layout.topClearsChar, "every part of the call is on screen without overlap");
+    check(!layout.hasRoute, "audio-device / Bluetooth button removed from call view");
+    check(
+      layout.topBtns.every((b) => b.icon && b.label.length > 0),
+      `call top buttons have icon + label (${layout.topBtns.map((b) => b.label).join(", ")})`,
+    );
     check(
       layout.ctl.every((r) => r && Math.round(r.width) === 78 && Math.round(r.height) === 78),
       `three 78×78 controls (${layout.ctl.map((r) => r && `${Math.round(r.width)}×${Math.round(r.height)}`).join(", ")})`,
@@ -184,18 +199,18 @@ async function run(server, size) {
     // ── controls ──
     const controls = await chrome.page(`(() => {
       const s = (selector) => getComputedStyle(document.querySelector(selector));
-      const mute = document.querySelector("[data-v3-call-mute]");
       return {
-        route: s("[data-v3-call-route]").backgroundColor,
-        routeName: document.querySelector("[data-v3-route-name]")?.textContent ?? "",
+        settingsIcon: s("[data-v3-call-settings]").color,
+        settingsBg: s("[data-v3-call-settings]").backgroundColor,
+        settingsLabel: document.querySelector("[data-v3-call-settings]")?.parentElement?.querySelector("span")?.textContent.trim().toUpperCase() ?? "",
         end: s("[data-v3-call-end]").backgroundColor,
         muteBg: s("[data-v3-call-mute]").backgroundColor,
         muteIcon: s("[data-v3-call-mute]").color,
-        cut: ["[data-v3-call-route]", "[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => /polygon/.test(s(sel).clipPath)),
-        icons: ["[data-v3-call-route]", "[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => !!document.querySelector(sel + " svg")),
+        cut: ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => /polygon/.test(s(sel).clipPath)),
+        icons: ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => !!document.querySelector(sel + " svg")),
       };
     })()`);
-    check(controls.route === "rgb(245, 238, 226)" && controls.routeName.length > 0, `audio route: warm white, named (${controls.routeName})`);
+    check(controls.settingsLabel === "SETTINGS" && controls.settingsIcon === "rgb(255, 94, 84)" && controls.settingsBg !== "rgb(255, 94, 84)", `Settings: visible in call view (${controls.settingsLabel})`);
     check(controls.end === "rgb(255, 94, 84)", "End: solid signal red");
     check(controls.muteIcon === "rgb(255, 94, 84)" && controls.muteBg !== "rgb(255, 94, 84)", "Mute: red outline, not filled");
     check(controls.cut && controls.icons, "controls are cut-corner with icons");
@@ -351,29 +366,42 @@ async function run(server, size) {
     await waitState(["LISTENING", "HEARING"], 20_000);
     check(true, "back to listening once the link is up");
 
-    // ── the audio route picker ──
-    await chrome.click("[data-v3-call-route]");
-    await chrome.until(`document.querySelectorAll("[data-v3-route-option]").length >= 2`, "the microphone picker");
-    const picker = await chrome.page(`(() => {
-      const el = document.querySelector("[data-v3-route-picker]");
-      const r = el.getBoundingClientRect();
-      return { options: [...el.querySelectorAll("[data-v3-route-option]")].map((o) => ({ id: o.dataset.v3RouteOption, text: o.textContent, on: o.hasAttribute("data-on") })), inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0, cut: /polygon/.test(getComputedStyle(el).clipPath) };
+    // ── Settings from call view (opens over the call; microphone switches live) ──
+    await chrome.click("[data-v3-call-settings]");
+    await chrome.until(`!!document.querySelector("[data-lalala-settings-panel]")`, "Settings over call", 30_000);
+    const settingsOverCall = await chrome.page(`(() => {
+      const panel = document.querySelector("[data-lalala-settings-panel]");
+      const incall = document.querySelector("[data-v3-incall]");
+      const pZ = Number(getComputedStyle(panel.closest("[data-lalala-settings]")).zIndex || 0);
+      const cZ = Number(getComputedStyle(incall).zIndex || 0);
+      return { both: !!panel && !!incall, over: pZ > cZ };
     })()`);
-    check(picker.inside && picker.cut, `cut-corner picker on screen with ${picker.options.length} choices (${picker.options.map((o) => o.text).join(", ")})`);
-    const other = picker.options.find((o) => o.id !== "default" && !o.on);
+    check(settingsOverCall.both && settingsOverCall.over, "Settings opens directly over the live call");
+    await chrome.page(`[...document.querySelectorAll("[data-lalala-settings-pages] button")].find((b) => b.textContent.trim().startsWith("Sound & mic"))?.click()`);
+    await chrome.until(`!!document.querySelector("[data-lalala-settings-pick][aria-label='Call microphone']")`, "Call microphone selector in Settings");
+    await chrome.click("[data-lalala-settings-pick][aria-label='Call microphone']");
+    await chrome.until(`document.querySelectorAll("[data-lalala-settings-list] [role='option']").length >= 2`, "microphone options in Settings");
+    const mics = await chrome.page(`[...document.querySelectorAll("[data-lalala-settings-list] [role='option']")].map((o) => ({ text: o.textContent.trim(), selected: o.getAttribute("aria-selected") === "true" }))`);
+    const other = mics.find((o) => !/system default/i.test(o.text) && !o.selected);
     if (other) {
-      await chrome.click(`[data-v3-route-option="${other.id}"]`);
+      await chrome.page(`[...document.querySelectorAll("[data-lalala-settings-list] [role='option']")].find((o) => o.textContent.trim() === ${JSON.stringify(other.text)})?.click()`);
       await sleep(1_500);
-      const picked = await chrome.page(`({ open: !!document.querySelector("[data-v3-route-picker]"), stored: Object.entries(localStorage).find(([, value]) => value === ${JSON.stringify(other.id)})?.[0] ?? null })`);
-      check(!picked.open && picked.stored !== null, `picking ${other.text} switches the mic now and keeps it (${picked.stored})`);
+      const picked = await chrome.page(`localStorage.getItem("lalala:mic")`);
+      check(picked !== null && picked !== "", `picking ${other.text} in Settings switches the live mic and keeps it (lalala:mic)`);
       await waitState(["LISTENING", "HEARING"], 10_000);
       check(true, "the call goes on on the new mic");
-      await chrome.click("[data-v3-call-route]");
-      await chrome.until(`!!document.querySelector("[data-v3-route-option='default']")`, "the picker again");
-      await chrome.click(`[data-v3-route-option="default"]`);
+      await chrome.click("[data-lalala-settings-pick][aria-label='Call microphone']");
+      await chrome.until(`document.querySelectorAll("[data-lalala-settings-list] [role='option']").length >= 2`, "microphone options again");
+      await chrome.page(`[...document.querySelectorAll("[data-lalala-settings-list] [role='option']")].find((o) => /system default/i.test(o.textContent))?.click()`);
       await sleep(800);
-    } else check(false, "a second microphone to pick");
-    await chrome.page(`document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`);
+    } else check(false, "a second microphone to pick in Settings");
+    if (size.mobile) {
+      await chrome.page(`document.querySelector("[aria-label='Close settings']")?.click()`);
+    } else {
+      await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    }
+    await chrome.until(`!document.querySelector("[data-lalala-settings-panel]")`, "Settings closing");
+    check(await chrome.page(`!!document.querySelector("[data-v3-incall]")`), "closing Settings keeps the call open full screen");
 
     // ── mute ──
     await chrome.click("[data-v3-call-mute]");
@@ -384,45 +412,57 @@ async function run(server, size) {
     await waitState(["LISTENING", "HEARING"], 8_000);
     check(true, "Mute again unmutes");
 
-    // ── minimize to the strip ──
+    // ── minimize: NO bottom call strip; compact live top-right indicator returns to call ──
     await chrome.click("[data-v3-call-min]");
-    await chrome.until(`!document.querySelector("[data-v3-incall]") && !!document.querySelector("[data-v3-strip]")`, "the strip");
-    const strip = await chrome.page(`(() => {
-      const s = document.querySelector("[data-v3-strip]").getBoundingClientRect();
-      const n = document.querySelector("[data-v3-nav]").getBoundingClientRect();
-      const t = document.querySelector("[data-v3-strip-timer]");
-      return { gap: n.top - s.bottom, above: s.bottom <= n.top + 0.5, timer: t.textContent, timerColor: getComputedStyle(t).color, room: !!document.querySelector("[data-v3-strip] [data-lalala-presence][data-lalala-room='strip'] canvas[data-light]"), mute: !!document.querySelector("[data-v3-strip-mute]"), end: getComputedStyle(document.querySelector("[data-v3-strip-end]")).backgroundColor, char: !!document.querySelector("[data-v3-char]"), overflow: document.documentElement.scrollWidth - innerWidth };
+    await chrome.until(`!document.querySelector("[data-v3-incall]")`, "call minimized");
+    const minimized = await chrome.page(`(() => {
+      const btn = document.querySelector("[data-v3-call]");
+      const s = getComputedStyle(btn);
+      const wave = btn.querySelector("[data-v3-live-wave]");
+      return {
+        strip: !!document.querySelector("[data-v3-strip]"),
+        char: !!document.querySelector("[data-v3-char]"),
+        live: btn.hasAttribute("data-live"),
+        text: btn.textContent.trim().toUpperCase(),
+        aria: btn.getAttribute("aria-label") ?? "",
+        color: s.color,
+        bg: s.backgroundColor,
+        hasWave: !!wave && wave.querySelectorAll("i").length === 3,
+        hasTimerDigits: /\\d\\d:\\d\\d/.test(btn.textContent),
+        topButtons: document.querySelectorAll("[data-v3-top] .v3-top-r button").length,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
     })()`);
-    check(strip.above && strip.gap <= 12, `the strip sits right above the tabs (${strip.gap.toFixed(1)} px)`);
-    check(/^\d\d:\d\d$/.test(strip.timer) && strip.timerColor === CYAN, `strip: cyan timer (${strip.timer})`);
-    check(strip.room && strip.mute && strip.end === "rgb(255, 94, 84)", "strip: the device bar's room (Presence's wave canvas), mute, solid red end");
-    check(!strip.char && strip.overflow <= 0, "minimized: Character A is gone, nothing overflows");
-    const stripFrame = await chrome.page(`document.querySelector("[data-v3-strip] .fr")?.dataset.state ?? null`);
-    check(stripFrame === "listening", `strip: Presence's frame follows the call (${stripFrame})`);
-    await chrome.click("[data-v3-strip-mute]");
-    await sleep(300);
-    const stripMuted = await chrome.page(`document.querySelector("[data-v3-strip-mute]").getAttribute("aria-pressed")`);
-    await chrome.click("[data-v3-strip-mute]");
-    await sleep(300);
-    const stripUnmuted = await chrome.page(`document.querySelector("[data-v3-strip-mute]").getAttribute("aria-pressed")`);
-    check(stripMuted === "true" && stripUnmuted === "false", "strip: mute toggles");
+    check(!minimized.strip && !minimized.char, "minimized: bottom call strip is completely gone, Character A gone");
+    check(
+      minimized.live &&
+        minimized.hasWave &&
+        !minimized.hasTimerDigits &&
+        minimized.color === CYAN &&
+        minimized.bg !== "rgb(255, 94, 84)" &&
+        /back to the call/i.test(minimized.aria) &&
+        minimized.text === "IN CALL",
+      `minimized: compact cyan live top-right indicator returns to call (${JSON.stringify(minimized)})`,
+    );
+    check(minimized.topButtons <= 4 && minimized.overflow <= 0, `minimized: top bar <= 4 buttons (${minimized.topButtons}), no overflow (${minimized.overflow})`);
+    if (size.mobile) await chrome.screenshot(NodePath.join(SHOTS, "phase2-phone-minimized.png"));
     for (const tab of ["canvas", "agents"]) {
       await chrome.click(`[data-v3-tab='${tab}']`);
-      await sleep(tab === "canvas" ? 800 : 200);
-      const onTab = await chrome.page(`(() => { const s = document.querySelector("[data-v3-strip]")?.getBoundingClientRect(); const n = document.querySelector("[data-v3-nav]").getBoundingClientRect(); return s ? n.top - s.bottom : null; })()`);
-      check(onTab !== null && onTab >= -0.5 && onTab <= 12, `${tab}: the strip stays above the tabs`);
+      await chrome.until(`!!document.querySelector("[data-v3-call][data-live]") && !!document.querySelector("[data-v3-nav]")`, `${tab} tab with live indicator`, 15_000);
+      const onTab = await chrome.page(`({ strip: !!document.querySelector("[data-v3-strip]"), live: !!document.querySelector("[data-v3-call][data-live]"), settings: !!document.querySelector("[data-v3-settings]") })`);
+      check(!onTab.strip && onTab.live && onTab.settings, `${tab}: live indicator + Settings stay in top bar with no bottom strip`);
     }
 
-    // ── the strip opens the call again; the call's chat button goes to Chat ──
-    await chrome.click("[data-v3-strip-open]");
-    await chrome.until(`!!document.querySelector("[data-v3-incall]") && !document.querySelector("[data-v3-strip]")`, "the call again");
-    check(true, "tapping the strip opens the full call");
-    await chrome.click("[data-v3-call-chat]");
-    await chrome.until(`!!document.querySelector("[data-v3-strip]") && document.querySelector("[data-v3-tab='chat']").hasAttribute("data-on")`, "Chat with the strip");
-    check(true, "the call's chat button minimizes it and opens Chat");
+    // ── top-right live indicator returns to call; call's Chat button minimizes and opens Chat ──
     await chrome.click("[data-v3-call]");
-    await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "the call from CALL");
-    check(true, "CALL during a call opens it full screen");
+    await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "back to the full call");
+    check(true, "tapping the live top-right indicator returns to the full call");
+    await chrome.click("[data-v3-call-chat]");
+    await chrome.until(`!document.querySelector("[data-v3-incall]") && document.querySelector("[data-v3-tab='chat']").hasAttribute("data-on") && !!document.querySelector("[data-v3-call][data-live]")`, "Chat with live top-right indicator");
+    check(true, "the call's Chat button minimizes it and opens Chat");
+    await chrome.click("[data-v3-call]");
+    await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "the call from top-right live indicator");
+    check(true, "tapping top-right live indicator from Chat opens the call full screen");
 
     // ── End ──
     await chrome.click("[data-v3-call-end]");
@@ -547,13 +587,6 @@ async function roomStates(server) {
     check(defrag.length > 0, `compacting: the defrag in the room (${defrag.join(", ")})`);
     await sleep(1_200);
     await shot("compacting", "the compacting defrag");
-    await chrome.click("[data-v3-call-min]");
-    await chrome.until(`!!document.querySelector("[data-v3-strip]")`, "the strip");
-    const stripDefrag = await chrome
-      .until(`(() => { const line = document.querySelector("[data-v3-strip] .bar-line"); return !!line && [...line.children].some((el) => !el.matches(".bar-wash, .fr-idle, .bar-talk")); })()`, "the strip's defrag", 5_000)
-      .then(() => true, () => false);
-    check(stripDefrag, "compacting: the same defrag in the strip");
-    await chrome.click("[data-v3-strip-open]");
     // The compaction finishes: the defrag goes, the room is back.
     await bridge({ type: "context", context: { ...compacting, compacting: false, compactedAt: Date.now(), compactStartedAt: null } });
     await chrome.until(`(() => { const line = document.querySelector("[data-v3-incall] [data-v3-room] .bar-line"); return !!line && ![...line.children].some((el) => !el.matches(".bar-wash, .fr-idle, .bar-talk")); })()`, "the defrag to go", 15_000)
@@ -572,20 +605,15 @@ async function roomStates(server) {
     await chrome.page(seedSource({ turns: 20 }));
     await waitState(["LISTENING", "HEARING"], 20_000);
 
-    // the strip over the Canvas tab while lalala speaks
-    await chrome.click("[data-v3-call-min]");
-    await chrome.click("[data-v3-tab='canvas']");
-    await sleep(1_000);
-    await reply("st-strip", SENTENCES.replace("The bench", "The strip"));
-    await chrome.until(`document.querySelector("[data-v3-strip]")?.dataset.state === "SPEAKING"`, "the strip speaking", 60_000);
-    await sleep(1_200);
-    const stripSpeaking = await chrome.page(`document.querySelector("[data-v3-strip] .fr")?.dataset.state`);
-    check(stripSpeaking === "speaking", `strip: Presence's frame speaks over the Canvas tab (${stripSpeaking})`);
-    await shot("strip-speaking", "the call strip over Canvas, the reply's wave live");
-    await chrome.click("[data-v3-tab='chat']");
-    await waitState(["LISTENING", "HEARING"], 60_000).catch(() => {});
+    // minimized in chat: no bottom strip, only the compact live top-right indicator returning to call
+    await chrome.click("[data-v3-call-chat]");
+    await chrome.until(`!document.querySelector("[data-v3-incall]") && !!document.querySelector("[data-v3-call][data-live]")`, "minimized in chat");
+    await sleep(400);
+    check(await chrome.page(`!document.querySelector("[data-v3-strip]") && !!document.querySelector("[data-v3-call][data-live] [data-v3-live-wave]")`), "minimized-in-chat: live top-right indicator only, no bottom strip");
+    await shot("minimized-in-chat", "minimized call in chat with compact live indicator");
 
-    await chrome.click("[data-v3-strip-open]");
+    await chrome.click("[data-v3-call]");
+    await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "back to call");
     await chrome.click("[data-v3-call-end]");
     await chrome.until(`!document.querySelector("[data-v3-incall]") && !document.querySelector("[data-v3-call]").hasAttribute("data-live")`, "the call to end");
 
@@ -611,11 +639,12 @@ async function roomStates(server) {
     // held words: the brain can't be reached from the test server, so a typed send waits in the outbox
     await waitState(["LISTENING", "HEARING"], LISTENING_MS);
     await chrome.click("[data-v3-call-chat]");
-    await chrome.until(`!!document.querySelector("[data-v3-strip]")`, "the strip over Chat");
+    await chrome.until(`!document.querySelector("[data-v3-incall]") && !!document.querySelector("[data-v3-call][data-live]")`, "minimized over Chat");
     await chrome.page(`document.querySelector("[data-v3-composer] textarea").focus()`);
     await chrome.cdp("Input.insertText", { text: "and the pricing page too" });
     await chrome.click("[data-v3-composer] .v3-send");
-    await chrome.click("[data-v3-strip-open]");
+    await chrome.click("[data-v3-call]");
+    await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "back to call for holding note");
     await noteIs("holding", 40_000);
     const holding = await chrome.page(`document.querySelector("[data-v3-room] [data-lalala-note='holding']").textContent`);
     check(/Words held/i.test(holding) && /Holding 1 message/.test(holding) && /pricing page/.test(holding), `holding: words held, how many, the latest (${holding})`);
@@ -754,7 +783,7 @@ try {
   await roomStates(server);
   await hearingState(server);
   await heldRecordingState(server);
-  const missing = ["listening", "hearing", "thinking", "speaking", "stopped", "connecting", "loading", "models", "compacting", "holding", "holding-recording", "offline", "reconnecting", "paused", "topic", "error", "strip-speaking"].filter((name) => !shotsTaken.includes(name));
+  const missing = ["listening", "hearing", "thinking", "speaking", "stopped", "connecting", "loading", "models", "compacting", "holding", "holding-recording", "offline", "reconnecting", "paused", "topic", "error", "minimized-in-chat"].filter((name) => !shotsTaken.includes(name));
   check(missing.length === 0, `a screenshot of every state${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
 } finally {
   server.stop();

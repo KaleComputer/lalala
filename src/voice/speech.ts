@@ -901,7 +901,15 @@ export class VoiceSession {
     // A touch anywhere is the surest way to get a stalled iOS context running again.
     document.addEventListener("touchend", this.onTouch, { passive: true });
     this.clockTimer = window.setInterval(this.watchClock, 1_000);
-    this.duplexSettingsUnsub = subscribeSettings(() => this.syncDuplexPolicy());
+    let pickedMicId = micDeviceId();
+    this.duplexSettingsUnsub = subscribeSettings(() => {
+      this.syncDuplexPolicy();
+      const nextMicId = micDeviceId();
+      if (nextMicId !== pickedMicId) {
+        pickedMicId = nextMicId;
+        this.switchMic();
+      }
+    });
     this.syncDuplexPolicy();
     this.updatePhase();
     this.sounds.connected();
