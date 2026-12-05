@@ -152,7 +152,6 @@ export function V3App() {
         model={model}
         onCall={startOrOpenCall}
         onCompact={compactNow}
-        working={working}
         tab={tab}
       />
       <main className="v3-main">
@@ -283,7 +282,6 @@ const TopBar = memo(function TopBar({
   model,
   onCall,
   onCompact,
-  working,
   tab,
 }: {
   readonly live: boolean;
@@ -292,7 +290,6 @@ const TopBar = memo(function TopBar({
   readonly model: string | null;
   readonly onCall: () => void;
   readonly onCompact: () => Promise<boolean>;
-  readonly working: number;
   readonly tab: Tab;
 }) {
   const [menu, setMenu] = useState(false);
@@ -303,9 +300,6 @@ const TopBar = memo(function TopBar({
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, [live]);
-  const subtitle = [model, working > 0 ? `${working} ${working === 1 ? "agent" : "agents"} working` : null]
-    .filter(Boolean)
-    .join(" · ");
 
   return (
     <header className="v3-top" data-v3-top="" data-tab={tab}>
@@ -313,12 +307,8 @@ const TopBar = memo(function TopBar({
         // The Canvas tab's row of canvases (CanvasRow, with the canvas's code) goes here.
         <div className="v3-top-l" ref={setCanvasRowHost} data-v3-canvas-row-host="" />
       ) : (
-        <div className="v3-brand">
-          <Mark />
-          <div>
-            <b>LALALA</b>
-            <small data-v3-subtitle="">{subtitle || "one chat"}</small>
-          </div>
+        <div className="v3-brand" aria-label="lalala">
+          <Mark size={26} />
         </div>
       )}
       <div className="v3-top-r">
@@ -328,7 +318,7 @@ const TopBar = memo(function TopBar({
           data-cut=""
           data-v3-model=""
           onClick={() => openVoiceSettings("Voice brain")}
-          title="Models and connections"
+          title="Voice brain settings"
         >
           <Icon name="cpu" />
           <span>{model ?? "Model"}</span>

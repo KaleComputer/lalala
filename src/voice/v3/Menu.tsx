@@ -69,15 +69,6 @@ export default function Menu({
       },
     },
     {
-      id: "models",
-      icon: "plug",
-      label: "Models and connections",
-      run: () => {
-        openVoiceSettings("Connection");
-        onClose();
-      },
-    },
-    {
       id: "settings",
       icon: "settings",
       label: "Settings",
