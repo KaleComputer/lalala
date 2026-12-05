@@ -344,8 +344,60 @@ export type ChatInput = {
   readonly now: number;
 };
 
+let lastChatCall: {
+  readonly input: ChatInput;
+  readonly result: ChatEntry[];
+} | null = null;
+
+/** Fast path: if only the last streaming assistant row changed, replace just the tail entry in O(1). */
+function tryTailStreamingFastPath(input: ChatInput): ChatEntry[] | null {
+  if (lastChatCall === null) return null;
+  const prev = lastChatCall.input;
+  const prevOut = lastChatCall.result;
+  const n = input.rows.length;
+  if (
+    n === 0 ||
+    n !== prev.rows.length ||
+    prevOut.length === 0 ||
+    input.held !== prev.held ||
+    input.heldLong !== prev.heldLong ||
+    input.agents !== prev.agents ||
+    input.calls !== prev.calls ||
+    input.compacting !== prev.compacting ||
+    input.lastSeenAt !== prev.lastSeenAt
+  ) {
+    return null;
+  }
+  const prevTailRow = prev.rows[n - 1]!;
+  const nextTailRow = input.rows[n - 1]!;
+  if (prevTailRow === nextTailRow) return prevOut;
+  if (
+    nextTailRow.item.type !== "assistant_message" ||
+    nextTailRow.item.id !== prevTailRow.item.id ||
+    nextTailRow.item.startedAt !== prevTailRow.item.startedAt
+  ) {
+    return null;
+  }
+  const lastOut = prevOut[prevOut.length - 1]!;
+  if (lastOut.kind !== "assistant" || lastOut.id !== nextTailRow.item.id) return null;
+  for (let i = 0; i < n - 1; i += 1) {
+    if (input.rows[i] !== prev.rows[i]) return null;
+  }
+  const parsed = parseRow(nextTailRow);
+  if (parsed.entry === null || parsed.entry.kind !== "assistant" || parsed.entry.at !== lastOut.at) {
+    return null;
+  }
+  const nextOut = prevOut.slice();
+  nextOut[nextOut.length - 1] = parsed.entry;
+  lastChatCall = { input, result: nextOut };
+  return nextOut;
+}
+
 /** The chat's entries, oldest first. */
 export function chatEntries(input: ChatInput): ChatEntry[] {
+  const fast = tryTailStreamingFastPath(input);
+  if (fast !== null) return fast;
+
   const entries: ChatEntry[] = [];
   const onThread = input.held.length > 0 ? new Set<string>() : null;
   const hasCalls = input.calls.length > 0;
@@ -448,6 +500,7 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
     }
     withDays.push(entry);
   }
+  lastChatCall = { input, result: withDays };
   return withDays;
 }
 

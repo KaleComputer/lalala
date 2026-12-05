@@ -22,7 +22,14 @@ import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
-import { buildOffsets, computeRange, OVERSCAN_PX, type VirtualRange } from "./virtualList";
+import {
+  buildOffsets,
+  computeRange,
+  OVERSCAN_PX,
+  patchOffsetsFrom,
+  rangeCoversViewport,
+  type VirtualRange,
+} from "./virtualList";
 
 const SecretAskCard = lazy(() => import("./SecretAskCard"));
 const Lightbox = lazy(() => import("./Lightbox"));
@@ -126,7 +133,7 @@ export function Chat({
   const bottomSpacerRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
   const heightsRef = useRef(new Map<string, number>());
-  const offsetsRef = useRef(new Float64Array(1));
+  const offsetsRef = useRef<Float64Array>(new Float64Array(1));
   const viewportRef = useRef({
     width: typeof window !== "undefined" ? window.innerWidth : 393,
     height: typeof window !== "undefined" ? Math.max(320, window.innerHeight - 180) : 670,
@@ -208,7 +215,7 @@ export function Chat({
     const heights = heightsRef.current;
     const offsets = offsetsRef.current;
     const scrollTop = list.scrollTop;
-    let changed = false;
+    let firstChanged = n;
     let deltaAbove = 0;
 
     for (let node = msgs.firstElementChild; node !== null; node = node.nextElementSibling) {
@@ -217,27 +224,31 @@ export function Chat({
       const idx = Number(idxAttr);
       const entry = entries[idx];
       if (!entry) continue;
+      // Skip DOM layout read for static rows already measured at this viewport width.
+      const prevMeasured = heights.get(entry.id);
+      if (prevMeasured !== undefined && !(entry.kind === "assistant" && entry.streaming)) continue;
       const actual = (node as HTMLElement).offsetHeight;
       if (actual <= 0) continue;
-      const prev = heights.get(entry.id) ?? (offsets[idx + 1]! - offsets[idx]!);
+      const prev = prevMeasured ?? (offsets[idx + 1]! - offsets[idx]!);
       const diff = actual - prev;
       if (Math.abs(diff) >= 0.5) {
         heights.set(entry.id, actual);
-        changed = true;
+        if (idx < firstChanged) firstChanged = idx;
         if (!atBottomRef.current && offsets[idx]! < scrollTop) {
           deltaAbove += diff;
         }
+      } else if (prevMeasured === undefined) {
+        heights.set(entry.id, actual);
       }
     }
 
-    if (changed) {
+    if (firstChanged < n) {
       const vp = viewportRef.current;
       const gap = vp.width >= 900 ? 22 : 18;
-      const updated = buildOffsets(entries, heights, vp.width, gap, offsetsRef.current);
-      offsetsRef.current = updated;
-      const total = updated[n]!;
-      const nextTop = Math.round(updated[sliceRange.start]!);
-      const nextBottom = Math.round(Math.max(0, total - updated[sliceRange.end]!));
+      patchOffsetsFrom(offsets, entries, heights, vp.width, gap, firstChanged);
+      const total = offsets[n]!;
+      const nextTop = Math.round(offsets[sliceRange.start]!);
+      const nextBottom = Math.round(Math.max(0, total - offsets[sliceRange.end]!));
       if (topSpacerRef.current) topSpacerRef.current.style.height = `${nextTop}px`;
       if (bottomSpacerRef.current) bottomSpacerRef.current.style.height = `${nextBottom}px`;
       rangeRef.current = {
@@ -292,7 +303,8 @@ export function Chat({
     });
     msgsObserver.observe(msgs);
 
-    // Passive scroll listener: schedules at most one rAF check and only re-renders on window boundary crossings.
+    // Passive scroll listener: schedules at most one rAF check and skips re-renders while the
+    // currently mounted overscan slice still has comfortable headroom above and below the viewport.
     const onScroll = () => {
       const distFromBottom = list.scrollHeight - list.scrollTop - list.clientHeight;
       atBottomRef.current = distFromBottom < STICK_PX;
@@ -301,8 +313,11 @@ export function Chat({
         scrollRafRef.current = 0;
         const offsets = offsetsRef.current;
         if (offsets.length <= 1) return;
-        const next = computeRange(offsets, list.scrollTop, list.clientHeight, OVERSCAN_PX);
         const cur = rangeRef.current;
+        const top = list.scrollTop;
+        const vh = list.clientHeight;
+        if (rangeCoversViewport(offsets, cur, top, vh)) return;
+        const next = computeRange(offsets, top, vh, OVERSCAN_PX);
         if (next.start !== cur.start || next.end !== cur.end) {
           rangeRef.current = next;
           setRange({ ...next, version: offsetsVersionRef.current });

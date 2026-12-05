@@ -6,7 +6,7 @@ import { useAnswerVoiceSecret } from "../../state/voiceSecretRequests";
 import { Icon } from "./Icon";
 import "./ask.css";
 
-export default function SecretAskCard({ ask }: { readonly ask: SecretAsk }) {
+export function SecretAskCard({ ask }: { readonly ask: SecretAsk }) {
   const answer = useAnswerVoiceSecret();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,3 +57,5 @@ export default function SecretAskCard({ ask }: { readonly ask: SecretAsk }) {
     </form>
   );
 }
+
+export default SecretAskCard;

@@ -3,6 +3,8 @@
 import type { ChatEntry } from "./chatModel";
 
 export const OVERSCAN_PX = 1200;
+/** Only shift the mounted slice once the viewport nears within this many px of a rendered edge. */
+export const RECOMPUTE_MARGIN_PX = 400;
 const MIN_ROWS = 18;
 
 /** Fast line-count estimate for pre-measurement height prediction (within ~10% of actual height). */
@@ -142,4 +144,37 @@ export function computeRange(
     bottomPad: Math.round(Math.max(0, totalHeight - offsets[end]!)),
     totalHeight: Math.round(totalHeight),
   };
+}
+
+/** True when `cur` still has at least `margin` px of rendered headroom above and below the viewport. */
+export function rangeCoversViewport(
+  offsets: Float64Array,
+  cur: VirtualRange,
+  scrollTop: number,
+  viewportHeight: number,
+  margin = RECOMPUTE_MARGIN_PX,
+): boolean {
+  const count = offsets.length - 1;
+  if (count <= 0 || cur.end > count || cur.start >= cur.end) return false;
+  const topOk = cur.start === 0 || offsets[cur.start]! <= scrollTop - margin;
+  const bottomOk = cur.end === count || offsets[cur.end]! >= scrollTop + viewportHeight + margin;
+  return topOk && bottomOk;
+}
+
+/** Updates cumulative offsets in-place from `fromIndex` after row heights changed. */
+export function patchOffsetsFrom(
+  offsets: Float64Array,
+  entries: ReadonlyArray<ChatEntry>,
+  measured: ReadonlyMap<string, number>,
+  viewportWidth: number,
+  gap: number,
+  fromIndex: number,
+): void {
+  const n = entries.length;
+  let y = offsets[fromIndex]!;
+  for (let i = fromIndex; i < n; i += 1) {
+    const entry = entries[i]!;
+    y += measured.get(entry.id) ?? estimateEntryHeight(entry, viewportWidth, gap);
+    offsets[i + 1] = y;
+  }
 }
