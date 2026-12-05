@@ -122,9 +122,11 @@
   letter-spacing: 0.12em;
   color: var(--v3-cyan);
 }
-.v3-incall[data-state="ERROR"] .v3-who-state,
-.v3-incall[data-state="RECONNECTING"] .v3-who-state {
+.v3-incall:is([data-state="ERROR"], [data-state="RECONNECTING"], [data-state="OFFLINE"]) .v3-who-state {
   color: var(--v3-red);
+}
+.v3-incall[data-state="HOLDING"] .v3-who-state {
+  color: var(--v3-yellow);
 }
 .v3-timer {
   margin-top: 22px;
@@ -147,16 +149,6 @@
   padding: 0 22px;
   overflow: hidden;
 }
-.v3-wave {
-  flex: none;
-  margin: 0;
-  max-width: 100%;
-  overflow: hidden;
-  font: 400 9px/1 var(--v3-fm);
-  color: var(--v3-cyan);
-  white-space: pre;
-  contain: content;
-}
 .v3-said {
   max-width: 30em;
   min-height: 1.4em;
@@ -175,22 +167,6 @@
 .v3-said em {
   font-style: normal;
   color: var(--v3-ink-faint);
-}
-.v3-notice {
-  font: 400 11px/1.5 var(--v3-fm);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--v3-hud-ink);
-}
-.v3-notice[data-kind="error"] {
-  color: var(--v3-red);
-}
-.v3-notice[data-kind="held"],
-.v3-notice[data-kind="paused"] {
-  color: var(--v3-yellow);
-}
-.v3-notice[data-kind="models"] {
-  color: var(--v3-cyan);
 }
 
 /* ── the three controls ── */
@@ -347,13 +323,11 @@
   --cut-line: color-mix(in srgb, var(--v3-cyan) 45%, transparent);
 }
 .v3-strip-open {
-  flex: 1;
-  min-width: 0;
+  flex: none;
   height: 100%;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 0 0 12px;
+  padding: 0 4px 0 12px;
   text-align: left;
 }
 .v3-strip time {
@@ -362,16 +336,6 @@
   letter-spacing: 0.08em;
   color: var(--v3-cyan);
   font-variant-numeric: tabular-nums;
-}
-.v3-strip-wave {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  font: 400 7px/1 var(--v3-fm);
-  color: var(--v3-cyan);
-  white-space: pre;
-  contain: content;
 }
 .v3-strip-mute,
 .v3-strip-end {
@@ -405,9 +369,6 @@
   }
   .v3-timer {
     font-size: 56px;
-  }
-  .v3-wave {
-    font-size: 11px;
   }
   .v3-said {
     font-size: 20px;
@@ -457,5 +418,60 @@
   }
   .v3-live {
     gap: 12px;
+  }
+}
+
+/* ── the device bar's room (VoiceRoom: Presence's frame, its wave, the wash, the notes, the defrag), as it
+   is on the bar, placed in the call and in the strip: only where it sits and how tall changes. The bar's
+   call timer, tabs, rail and START plate stay out (the call has its own timer and controls). ── */
+.v3-room {
+  flex: none;
+  width: 100%;
+  max-width: 780px;
+  padding: 0 12px;
+}
+.v3-room [data-lalala-presence] .bar {
+  position: relative;
+  inset: auto;
+  z-index: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+.v3-room [data-lalala-presence] :is(.fr-tab, .fr-tmr, .fr-rl, .bar-incoming, .fr-idle, .bar-up) {
+  display: none;
+}
+.v3-room [data-lalala-presence][data-lalala-room] {
+  --key-w: 0px;
+  --rl-end: 8px;
+}
+.v3-room [data-lalala-presence][data-lalala-room="call"] {
+  --bar-row: 60px;
+  --bar-wave: 128px;
+}
+/* The wave reaches above and below its row: the room keeps that space so nothing overlaps it. */
+.v3-room[data-v3-room="call"] {
+  padding-block: 34px;
+}
+.v3-strip-room {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  padding: 0;
+}
+.v3-strip-room [data-lalala-presence][data-lalala-room="strip"] {
+  --bar-row: 34px;
+  --bar-wave: 44px;
+  --cut: 7px;
+  --plate-h: 20px;
+  --plate-fs: 9px;
+}
+@media (min-width: 900px) {
+  .v3-room [data-lalala-presence][data-lalala-room="call"] {
+    --bar-row: 68px;
+    --bar-wave: 150px;
+  }
+  .v3-room[data-v3-room="call"] {
+    padding-block: 40px;
   }
 }

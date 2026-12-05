@@ -8,12 +8,13 @@ import { narrowbandCall } from "../../callRoute";
 import { onAir, subscribeOnAir } from "../../onAir";
 import { replyVoice, setMicDeviceId, speechModelName, useMicDeviceId } from "../../settingsStore";
 import { micLabel, subscribeMicLabel } from "../../speech";
-import type { VoiceBarAnalysis } from "../../VoiceBar";
+import { SIGNED_OUT_TEXT } from "../../voiceErrors";
 import type { VoiceEngine } from "../../voiceEngine";
+import { VoiceRoom } from "../../VoiceRoom";
 import { Icon } from "../Icon";
 import { openTab, setCallView } from "../stores";
 import { type CallState, callClock, callState, characterMode, type Route, routeOf, shortMicName } from "../callFormat";
-import { runCharacter, runWave } from "./ascii";
+import { runCharacter } from "./ascii";
 import "./call.css";
 
 export { callClock, callState, routeOf, shortMicName } from "../callFormat";
@@ -32,45 +33,60 @@ function useClock(startedAt: number | null): string {
   return callClock(startedAt === null ? 0 : now - startedAt);
 }
 
-/** The engine's analysis, read by the wave each frame without re-rendering it. */
-function useAnalysis(engine: VoiceEngine) {
-  const latest = useRef(engine.bar.analysis);
-  latest.current = engine.bar.analysis;
-  return useRef(() => latest.current?.() ?? null).current;
-}
-
-function Wave({
-  read,
-  cols,
-  rows,
-  className,
+/**
+ * The device bar's room (VoiceRoom: Presence's frame, its wave, the listening wash, the room's notes and
+ * the compacting defrag), fed exactly what the bar gets from the engine. A tap on it never ends the
+ * call (End does): it brings a paused mic back, stops a reply, tries held words again, signs in, or
+ * (`onRest`, the strip) opens the call.
+ */
+function CallRoom({
+  engine,
+  variant,
+  onRest,
 }: {
-  readonly read: () => VoiceBarAnalysis | null;
-  readonly cols: number;
-  readonly rows: number;
-  readonly className: string;
+  readonly engine: VoiceEngine;
+  readonly variant: "call" | "strip";
+  readonly onRest?: () => void;
 }) {
-  const ref = useRef<HTMLPreElement>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws the wave as text from the audio analysis (a frame loop outside React)
-  useEffect(() => {
-    const driver = runWave(ref.current!, cols, rows, read);
-    return driver.stop;
-  }, [cols, rows, read]);
-  return <pre ref={ref} className={className} data-v3-wave="" aria-hidden="true" />;
+  const { bar } = engine;
+  const press = () => {
+    if (bar.message === SIGNED_OUT_TEXT) return bar.onPress();
+    if (bar.paused) return engine.revive();
+    if (bar.held !== null || bar.message !== null) return engine.retryHeld();
+    if (bar.state === "speaking") return engine.stopReply();
+    onRest?.();
+  };
+  const label = bar.paused
+    ? "Resume the mic"
+    : bar.held !== null
+      ? "Try the held words now"
+      : bar.state === "speaking"
+        ? "Stop the reply"
+        : onRest
+          ? "Open the call"
+          : "The call's voice";
+  return (
+    <div className={variant === "call" ? "v3-room" : "v3-room v3-strip-room"} data-v3-room={variant}>
+      <VoiceRoom
+        variant={variant}
+        state={bar.state}
+        message={bar.message}
+        disabled={false}
+        label={label}
+        onPress={press}
+        analysis={bar.analysis}
+        stoppedAt={bar.stoppedAt}
+        live={bar.live}
+        compacting={bar.compacting}
+        models={bar.models}
+        reconnecting={bar.reconnecting}
+        paused={bar.paused}
+        tapToStart={bar.tapToStart}
+        held={bar.held}
+      />
+    </div>
+  );
 }
-
-/** The wave's width in glyphs for the space it has. */
-function useWaveCols(phone: number, desk: number): number {
-  const wide = useSyncExternalStore(subscribeWide, isWide, () => false);
-  return wide ? desk : phone;
-}
-const WIDE = "(min-width: 900px)";
-const isWide = () => typeof matchMedia === "function" && matchMedia(WIDE).matches;
-const subscribeWide = (listener: () => void) => {
-  const query = matchMedia(WIDE);
-  query.addEventListener("change", listener);
-  return () => query.removeEventListener("change", listener);
-};
 
 // ── the audio route ──
 
@@ -191,45 +207,9 @@ const plain = (text: string) => text.replace(/ /g, " ");
 
 // ── the full screen ──
 
-/** What shows under the wave: a notice when something needs the user, else the last sentence. */
+/** The sentence being said under the room, the one before it dim; a tap while it speaks stops the reply. */
 function Said({ engine, state }: { readonly engine: VoiceEngine; readonly state: CallState }) {
   const said = useSyncExternalStore(subscribeOnAir, onAir, onAir);
-  const { bar } = engine;
-  const downloading = bar.models?.filter((model) => !model.done) ?? [];
-  let notice: { readonly text: string; readonly kind: string; readonly tap?: () => void } | null = null;
-  if (bar.message !== null) {
-    notice = bar.held
-      ? { text: `${bar.message} · tap to try again`, kind: "held", tap: engine.retryHeld }
-      : { text: bar.message, kind: "error" };
-  } else if (bar.reconnecting) {
-    notice = { text: "Reconnecting to lalala…", kind: "error" };
-  } else if (state === "PAUSED") {
-    notice = { text: "The mic is paused · tap to bring it back", kind: "paused", tap: engine.revive };
-  } else if (downloading.length > 0) {
-    const loaded = downloading.reduce((sum, model) => sum + model.loaded, 0);
-    const total = downloading.reduce((sum, model) => sum + model.total, 0);
-    const percent = total > 0 ? ` · ${Math.min(99, Math.floor((loaded / total) * 100))}%` : "";
-    notice = { text: `Loading ${downloading.map((model) => plain(model.name)).join(", ")}${percent}`, kind: "models" };
-  } else if (bar.held) {
-    notice = {
-      text: `${bar.held.words} ${bar.held.words === 1 ? "message" : "messages"} waiting to send · tap to try now`,
-      kind: "held",
-      tap: engine.retryHeld,
-    };
-  }
-  if (notice !== null)
-    return (
-      <button
-        type="button"
-        className="v3-said v3-notice"
-        data-v3-said=""
-        data-kind={notice.kind}
-        disabled={notice.tap === undefined}
-        onClick={notice.tap}
-      >
-        {notice.text}
-      </button>
-    );
   const speaking = state === "SPEAKING";
   return (
     <button
@@ -259,8 +239,6 @@ export function CallScreen({
   const state = callState(engine);
   const mode = characterMode(state);
   const clock = useClock(startedAt);
-  const read = useAnalysis(engine);
-  const cols = useWaveCols(38, 96);
   const { label, route } = useRoute();
   const speech = useSpeech();
   const [picking, setPicking] = useState(false);
@@ -343,7 +321,7 @@ export function CallScreen({
       </div>
 
       <div className="v3-live">
-        <Wave read={read} cols={cols} rows={cols > 60 ? 11 : 9} className="v3-wave" />
+        <CallRoom engine={engine} variant="call" />
         <Said engine={engine} state={state} />
       </div>
 
@@ -421,7 +399,6 @@ export function CallScreen({
 
 export function CallStrip({ engine, startedAt }: { readonly engine: VoiceEngine; readonly startedAt: number | null }) {
   const clock = useClock(startedAt);
-  const read = useAnalysis(engine);
   const state = callState(engine);
   return (
     <div className="v3-strip" data-cut="" data-v3-strip="" data-state={state}>
@@ -433,8 +410,8 @@ export function CallStrip({ engine, startedAt }: { readonly engine: VoiceEngine;
         onClick={() => setCallView("full")}
       >
         <time data-v3-strip-timer="">{clock}</time>
-        <Wave read={read} cols={52} rows={5} className="v3-strip-wave" />
       </button>
+      <CallRoom engine={engine} variant="strip" onRest={() => setCallView("full")} />
       <button
         type="button"
         className="v3-strip-mute"

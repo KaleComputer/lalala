@@ -197,6 +197,9 @@ export const NOT_ON_CHAT = [
   /\/src\/voice\/VoiceExtrasSlot\.tsx/,
   /\/src\/voice\/VoiceSettings\.tsx/,
   /\/src\/voice\/VoiceBar\.tsx/,
+  /\/src\/voice\/VoiceRoom\.tsx/,
+  // Presence's code and styles (its fonts folder also holds v3's own fonts).
+  /\/src\/voice\/presence\/[^/]+\.(js|css)/,
   /\/src\/voice\/voiceEngine\.ts/,
   /\/src\/voice\/brainCards\.ts/,
   /\/src\/voice\/templates\/registry\.ts/,

@@ -73,7 +73,8 @@ const { chatEntries, replyCards } = await import("../../src/voice/v3/chatModel.t
 const { groupFleets, splitTitle, tallyFleets, runTime, runClock, deskTree, phoneTree } = await import("../../src/voice/v3/fleets.ts");
 const factories = await import("../../src/voice/v3/factories.ts");
 const { callClock, callState, characterMode, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
-const { waveText } = await import("../../src/voice/v3/call/ascii.ts");
+const { roomNote, presenceState, INFO_MOTION, downloadFill } = await import("../../src/voice/voiceRoomState.ts");
+const voiceErrors = await import("../../src/voice/voiceErrors.ts");
 
 const NOW = Date.parse("2026-12-05T12:00:00Z");
 const iso = (ms) => new Date(ms).toISOString();
@@ -234,19 +235,41 @@ test("call: the clock, the state in one word, the mark's mode, the audio route",
   assert.equal(characterMode("ERROR"), "glitch");
   assert.equal(characterMode("LISTENING"), "rest");
   assert.equal(characterMode("THINKING"), "spin");
+  const errorEngine = (message, reconnecting = false) => ({ starting: false, phase: "listening", muted: false, bar: { state: "error", message, reconnecting, paused: false } });
+  assert.equal(callState(errorEngine(voiceErrors.OFFLINE_TEXT)), "OFFLINE");
+  assert.equal(callState(errorEngine(voiceErrors.HELD_TEXT)), "HOLDING");
+  assert.equal(callState(errorEngine("x", true)), "RECONNECTING");
+  assert.equal(callState(errorEngine("Speech recognition failed")), "ERROR");
+  assert.equal(characterMode("OFFLINE"), "glitch");
+  assert.equal(characterMode("HOLDING"), "rest");
   assert.equal(shortMicName("AirPods Pro (Bluetooth) (05ac:200e)"), "AirPods Pro");
   assert.deepEqual(routeOf("MacBook Pro Microphone (Built-in)", false), { icon: "volume-2", name: "Speaker" });
   assert.equal(routeOf("AirPods Pro", false).icon, "bluetooth");
   assert.equal(routeOf(null, false).name, "Audio");
 });
 
-test("call: the wave is a symmetric band of glyphs, flat when quiet", () => {
-  const quiet = waveText(new Float32Array(8), 5).split("\n");
-  assert.deepEqual(quiet, ["        ", "        ", "--------", "        ", "        "]);
-  const loud = waveText([0, 1, 2.5, 1, 0], 5).split("\n");
-  assert.equal(loud.length, 5);
-  assert.deepEqual(loud[0], loud[4]);
-  assert.deepEqual(loud[1], loud[3]);
-  assert.equal(loud[2][2], "#");
-  assert.ok(loud.every((line) => line.length === 5));
+test("call: the room says every state the device bar says (one note derivation)", () => {
+  const base = { state: "listening", message: null, live: true };
+  const held = { words: 2, recordings: 1, latest: "and the pricing page" };
+  assert.equal(roomNote(base, 0), null);
+  assert.deepEqual(roomNote({ ...base, reconnecting: true }, 0), { kind: "reconnecting" });
+  assert.deepEqual(roomNote({ ...base, state: "error", message: voiceErrors.UNREACHABLE_TEXT }, 0), { kind: "reconnecting" });
+  assert.deepEqual(roomNote({ ...base, state: "error", message: voiceErrors.OFFLINE_TEXT, held }, 0), { kind: "holding", offline: true, held });
+  assert.deepEqual(roomNote({ ...base, state: "error", message: voiceErrors.HELD_TEXT, held }, 0), { kind: "holding", offline: false, held });
+  const error = roomNote({ ...base, state: "error", message: "Speech recognition failed" }, 0);
+  assert.equal(error.kind, "error");
+  assert.ok(error.error.tag.length > 0);
+  assert.equal(roomNote({ ...base, state: "error", message: voiceErrors.SIGNED_OUT_TEXT, held }, 0).held, held);
+  const models = [{ name: "Parakeet 110M", loaded: 30e6, total: 100e6, done: false }];
+  assert.deepEqual(roomNote({ ...base, state: "connecting", models }, 0), { kind: "models", models });
+  assert.deepEqual(roomNote({ ...base, state: "connecting", models: [] }, 0), { kind: "loading" });
+  assert.deepEqual(roomNote({ ...base, state: "connecting", paused: true }, 0), { kind: "paused" });
+  assert.deepEqual(roomNote({ ...base, state: "off", tapToStart: true }, 0), { kind: "tap" });
+  assert.deepEqual(roomNote({ ...base, state: "speaking" }, 900), { kind: "topic", ms: 900 });
+  assert.deepEqual(roomNote({ ...base, state: "connecting" }, 0), { kind: "connecting", text: "Connecting" });
+  assert.deepEqual(presenceState("error", true), { line: "error", voice: "reconnecting" });
+  assert.deepEqual(presenceState("hearing", true), { line: "listening", voice: "listening" });
+  assert.equal(INFO_MOTION.models, "scan");
+  assert.equal(downloadFill(models), 0.3);
+  assert.equal(downloadFill([]), null);
 });

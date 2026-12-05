@@ -1,14 +1,19 @@
 // lalala v3, phase 2: the call. CALL (top right, on every tab) and Ctrl+Option+V open the full-screen
 // call: the wine backdrop under static scanlines, Character A (the mark turning as text) in four
-// corner brackets, the state in cyan, the timer, the live wave, the last sentence and three controls
-// (audio route with its microphone picker, End, Mute). Character A turns at 25 frames a second at most
-// while lalala thinks or speaks, rests and stops drawing while it listens, stops while the page is
-// hidden and tears up on an error. Minimize shrinks the call to the strip above the tabs (timer, mini
-// wave, mute, end); the strip opens it again; End ends the session.
+// corner brackets, the state in cyan, the timer, the device bar's own room (VoiceRoom: Presence's
+// frame and wave, the listening wash, the room's notes, the compacting defrag), the last sentence and
+// three controls (audio route with its microphone picker, End, Mute). Character A turns at 25 frames
+// a second at most while lalala thinks or speaks, rests and stops drawing while it listens, stops
+// while the page is hidden and tears up on an error. Minimize shrinks the call to the strip above the
+// tabs (timer, the same room, mute, end); the strip opens it again; End ends the session.
+// Then every state of the room, driven through the real pipeline, with a phone screenshot each in
+// $LALALA_V3_SHOTS/states/ (listening, hearing, thinking, speaking, stopped, connecting, loading,
+// models, compacting, holding, offline, reconnecting, paused, topic, error, strip-speaking).
 // Starts its own lalala (temp cards and state, its own port) and a headless, muted Chrome with a fake
 // microphone; the brain thread is a fixture (scripts/v3/fixture.mjs), the real event stream blocked,
 // so the call runs the real voice pipeline against a thread no T3 Code ever sees.
 // Run: node scripts/v3/phase2.browser.mjs   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { seedSource } from "./fixture.mjs";
@@ -121,11 +126,13 @@ async function run(server, size) {
       const r = el.getBoundingClientRect();
       const style = getComputedStyle(el);
       const scan = getComputedStyle(el, "::before");
-      const bad = [el, ...el.querySelectorAll("*")].filter((node) => {
+      // v3's own parts only: the device bar's room keeps its own look (presence.css, voiceBar.css).
+      const own = [el, ...el.querySelectorAll("*")].filter((node) => !node.closest("[data-lalala-presence]"));
+      const bad = own.filter((node) => {
         const s = getComputedStyle(node);
         return s.boxShadow !== "none" || s.textShadow !== "none" || s.filter !== "none" || (s.backdropFilter && s.backdropFilter !== "none");
       }).length;
-      const animated = [el, ...el.querySelectorAll("*")].filter((node) => getComputedStyle(node).animationName !== "none").length;
+      const animated = own.filter((node) => getComputedStyle(node).animationName !== "none").length;
       const brackets = ["tl", "tr", "bl", "br"].filter((corner) => el.querySelector(".v3-brk." + corner)).length;
       return {
         full: Math.round(r.width) === innerWidth && Math.round(r.height) === innerHeight && r.top === 0 && r.left === 0,
@@ -138,7 +145,7 @@ async function run(server, size) {
     })()`);
     check(screen.full, "the call covers the whole screen");
     check(screen.wine && screen.scan, `wine gradient (#1c0a10 → #100407 → #060303) under 1px/3px scanlines`);
-    check(screen.bad === 0 && screen.animated === 0, `no shadow, filter, blur or CSS animation on the call (${screen.bad}, ${screen.animated})`);
+    check(screen.bad === 0 && screen.animated === 0, `no shadow, filter, blur or CSS animation on v3's own parts of the call (${screen.bad}, ${screen.animated})`);
     check(screen.brackets === 4 && screen.name === "LALALA", "Character A in four corner brackets, LALALA under it");
     check(screen.overflow <= 0, `no sideways overflow (${screen.overflow})`);
 
@@ -146,6 +153,8 @@ async function run(server, size) {
     const first = await state();
     check(["CONNECTING", "LISTENING"].includes(first), `state shows at once (${first})`);
     await waitState("LISTENING", LISTENING_MS);
+    // The models settle (a last one may report once more after the first LISTENING): listening for 2 s straight.
+    await chrome.page(`new Promise((resolve) => { let since = Date.now(); const end = Date.now() + 60000; const look = () => { if (document.querySelector("[data-v3-call-state]")?.textContent !== "LISTENING" || document.querySelector("[data-v3-room] [data-lalala-note]")) since = Date.now(); if (Date.now() - since > 2000 || Date.now() > end) resolve(); else setTimeout(look, 50); }; look(); })`);
     check(true, "the call connects and listens (fake microphone, real pipeline)");
 
     const layout = await chrome.page(`(() => {
@@ -154,7 +163,7 @@ async function run(server, size) {
       const char = box("[data-v3-char]");
       return {
         ctl, char,
-        inside: [...ctl, char, box("[data-v3-call-timer]"), box("[data-v3-wave]"), box("[data-v3-call-chat]"), box("[data-v3-call-min]")].every((r) => r && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5),
+        inside: [...ctl, char, box("[data-v3-call-timer]"), box("[data-v3-room]"), box("[data-v3-call-chat]"), box("[data-v3-call-min]")].every((r) => r && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5),
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
     })()`);
@@ -204,15 +213,22 @@ async function run(server, size) {
     const later = await chrome.page(`document.querySelector("[data-v3-call-timer]").textContent`);
     check(later > timer.text, `timer runs (${timer.text} → ${later})`);
 
-    const wave = await chrome.page(`(() => {
-      const el = document.querySelector("[data-v3-wave]");
-      const lines = el.textContent.split("\\n");
-      return { rows: lines.length, glyphs: /^[#!.\\- \\n]+$/.test(el.textContent), centre: lines[(lines.length - 1) / 2], color: getComputedStyle(el).color };
+    const room = await chrome.page(`(() => {
+      const el = document.querySelector("[data-v3-incall] [data-v3-room]");
+      const presence = el?.querySelector("[data-lalala-presence][data-lalala-room='call']");
+      const canvas = presence?.querySelector(".fr-wv canvas[data-light]");
+      const r = canvas?.getBoundingClientRect();
+      return {
+        presence: !!presence,
+        canvas: !!canvas && r.width > 200 && r.height > 60 && canvas.width > 0,
+        frame: presence?.querySelector(".fr")?.dataset.state ?? null,
+        wash: !!presence?.querySelector("[data-wash] .lalala-voice"),
+        ascii: /[#!]{3}/.test(el?.textContent ?? ""),
+      };
     })()`);
-    check(wave.rows === size.rows && wave.glyphs && wave.color === CYAN, `cyan wave of # ! . - in ${wave.rows} rows`);
-    check(/^[#-]+$/.test(wave.centre.trim()), "the wave's centre line is # and -");
-    const waveFrames = await frames("[data-v3-wave]", 2_000);
-    check(waveFrames > 0 && waveFrames <= 52, `wave follows the microphone, ≤ 25 fps (${waveFrames} frames in 2 s)`);
+    check(room.presence && room.canvas && room.wash, `the device bar's room: Presence's frame, its wave canvas and the listening wash (${JSON.stringify(room)})`);
+    check(room.frame === "listening", `Presence's frame follows the call (${room.frame})`);
+    check(!room.ascii && !(await chrome.page(`!!document.querySelector("[data-v3-wave]")`)), "no ASCII imitation of the wave");
 
     // ── Character A: rests while listening ──
     await sleep(1_200);
@@ -230,10 +246,9 @@ async function run(server, size) {
     await hidden(true);
     await sleep(150);
     const whileHidden = await frames("[data-v3-char]", 1_000);
-    const waveHidden = await frames("[data-v3-wave]", 1_000);
     await hidden(false);
     const back = await frames("[data-v3-char]", 800);
-    check(whileHidden === 0 && waveHidden === 0, `hidden page: Character A and the wave stop (${whileHidden}, ${waveHidden} frames)`);
+    check(whileHidden === 0, `hidden page: Character A stops (${whileHidden} frames)`);
     check(back > 0, `shown again: it turns again (${back} frames)`);
 
     // ── speaking: the last sentence, a tap stops the reply ──
@@ -276,8 +291,8 @@ async function run(server, size) {
     })`);
     check(torn.mode === "glitch" && torn.tears >= 3, `${torn.state}: Character A glitches (${torn.tears}/10 frames torn)`);
     check(torn.color === "rgb(255, 94, 84)", "the error state in red");
-    const notice = await chrome.page(`document.querySelector("[data-v3-said]")?.textContent ?? ""`);
-    check(notice.length > 0, `the notice under the wave (${notice})`);
+    const notice = await chrome.page(`(() => { const n = document.querySelector("[data-v3-room] [data-lalala-note]"); return { kind: n?.dataset.lalalaNote ?? null, text: n?.textContent ?? "", frame: document.querySelector("[data-v3-room] .fr")?.dataset.state }; })()`);
+    check(notice.kind === "reconnecting" && notice.frame === "nosignal", `the room's own note and no-signal frame (${JSON.stringify(notice)})`);
     await chrome.page(seedSource({ turns: 20 }));
     await waitState(["LISTENING", "HEARING"], 20_000);
     check(true, "back to listening once the link is up");
@@ -322,14 +337,14 @@ async function run(server, size) {
       const s = document.querySelector("[data-v3-strip]").getBoundingClientRect();
       const n = document.querySelector("[data-v3-nav]").getBoundingClientRect();
       const t = document.querySelector("[data-v3-strip-timer]");
-      return { gap: n.top - s.bottom, above: s.bottom <= n.top + 0.5, timer: t.textContent, timerColor: getComputedStyle(t).color, wave: !!document.querySelector("[data-v3-strip] [data-v3-wave]"), mute: !!document.querySelector("[data-v3-strip-mute]"), end: getComputedStyle(document.querySelector("[data-v3-strip-end]")).backgroundColor, char: !!document.querySelector("[data-v3-char]"), overflow: document.documentElement.scrollWidth - innerWidth };
+      return { gap: n.top - s.bottom, above: s.bottom <= n.top + 0.5, timer: t.textContent, timerColor: getComputedStyle(t).color, room: !!document.querySelector("[data-v3-strip] [data-lalala-presence][data-lalala-room='strip'] canvas[data-light]"), mute: !!document.querySelector("[data-v3-strip-mute]"), end: getComputedStyle(document.querySelector("[data-v3-strip-end]")).backgroundColor, char: !!document.querySelector("[data-v3-char]"), overflow: document.documentElement.scrollWidth - innerWidth };
     })()`);
     check(strip.above && strip.gap <= 12, `the strip sits right above the tabs (${strip.gap.toFixed(1)} px)`);
     check(/^\d\d:\d\d$/.test(strip.timer) && strip.timerColor === CYAN, `strip: cyan timer (${strip.timer})`);
-    check(strip.wave && strip.mute && strip.end === "rgb(255, 94, 84)", "strip: mini wave, mute, solid red end");
+    check(strip.room && strip.mute && strip.end === "rgb(255, 94, 84)", "strip: the device bar's room (Presence's wave canvas), mute, solid red end");
     check(!strip.char && strip.overflow <= 0, "minimized: Character A is gone, nothing overflows");
-    const stripFrames = await frames("[data-v3-strip] [data-v3-wave]", 2_000);
-    check(stripFrames > 0 && stripFrames <= 52, `strip wave is live, ≤ 25 fps (${stripFrames} frames in 2 s)`);
+    const stripFrame = await chrome.page(`document.querySelector("[data-v3-strip] .fr")?.dataset.state ?? null`);
+    check(stripFrame === "listening", `strip: Presence's frame follows the call (${stripFrame})`);
     await chrome.click("[data-v3-strip-mute]");
     await sleep(300);
     const stripMuted = await chrome.page(`document.querySelector("[data-v3-strip-mute]").getAttribute("aria-pressed")`);
@@ -385,9 +400,233 @@ async function run(server, size) {
   }
 }
 
+
+// ── every state of the room, one phone screenshot each ──
+
+const MIC_ARGS = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"];
+const STATE_SIZE = { width: 393, height: 852 };
+const shotsTaken = [];
+
+/** A phone page on the test server with the fixture thread, ready to call. */
+async function phonePage(server, { block = [], before = null } = {}) {
+  const chrome = await launchChrome({ args: MIC_ARGS });
+  const exceptions = [];
+  chrome.on("Runtime.exceptionThrown", (params) =>
+    exceptions.push(params.exceptionDetails?.exception?.description ?? params.exceptionDetails?.text),
+  );
+  await chrome.size(STATE_SIZE.width, STATE_SIZE.height, true);
+  await chrome.cdp("Network.enable");
+  await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*", ...block] });
+  await chrome.navigate(server.url);
+  await chrome.until(`!!document.querySelector("[data-v3-call]") && !document.querySelector("[data-v3-call]").disabled && !document.getElementById("lala-boot")`, "the chat and its CALL");
+  await chrome.page(seedSource({ turns: 20 }));
+  if (before) await chrome.page(before);
+  const shot = async (name, what) => {
+    await chrome.screenshot(NodePath.join(SHOTS, "states", `${name}.png`));
+    shotsTaken.push(name);
+    check(true, `${name}: ${what} (states/${name}.png)`);
+  };
+  const noteIs = (kind, ms = 30_000, where = "[data-v3-incall]") =>
+    chrome.until(`!!document.querySelector(${JSON.stringify(`${where} [data-v3-room] [data-lalala-note='${kind}']`)})`, `the room's ${kind} note`, ms);
+  // Waits in the page for a moment that may be short (UPDATE shows for the update sound's length).
+  const catchNote = (kind, ms) =>
+    chrome.page(`new Promise((resolve) => { const end = Date.now() + ${ms}; const look = () => document.querySelector("[data-v3-incall] [data-lalala-note='${kind}']") ? resolve(true) : Date.now() > end ? resolve(false) : setTimeout(look, 15); look(); })`);
+  const state = () => chrome.page(`document.querySelector("[data-v3-call-state]")?.textContent ?? null`);
+  const waitState = (wanted, ms = 20_000) =>
+    chrome.until(`${JSON.stringify([wanted].flat())}.includes(document.querySelector("[data-v3-call-state]")?.textContent)`, `state ${[wanted].flat().join("/")}`, ms);
+  const frameState = () => chrome.page(`document.querySelector("[data-v3-room] .fr")?.dataset.state ?? null`);
+  const bridge = (event) => chrome.page(`import("/src/t3/bridge.ts").then((b) => b.applyBridgeEvent(${JSON.stringify(event)}))`);
+  const reply = (id, text) => {
+    const now = new Date().toISOString();
+    return bridge({ type: "row", row: { visibility: "local", item: { id, type: "assistant_message", text, streaming: false, parentItemId: null, startedAt: now, updatedAt: now, runId: `run-${id}` } } });
+  };
+  return { chrome, exceptions, shot, noteIs, catchNote, state, waitState, frameState, bridge, reply };
+}
+
+async function roomStates(server) {
+  console.log("\nstates (393×852): the device bar's room in the call, one screenshot each");
+  const page = await phonePage(server);
+  const { chrome, shot, noteIs, catchNote, waitState, frameState, bridge, reply } = page;
+  try {
+    // models: the first call downloads the speech models, a row each with its bytes
+    await chrome.click("[data-v3-call]");
+    await noteIs("models", 60_000);
+    await chrome.until(`/MB/.test(document.querySelector("[data-v3-room] [data-lalala-note='models']")?.textContent ?? "")`, "a model's bytes", 60_000).catch(() => {});
+    await shot("models", "speech models downloading, a row each on the connecting line");
+    await waitState("LISTENING", LISTENING_MS);
+    await sleep(1_200);
+    check((await frameState()) === "listening", "listening: Presence's frame listens");
+    await shot("listening", "the room at rest, the listening wash");
+
+    await bridge({ type: "active", value: true });
+    await waitState("THINKING");
+    await sleep(700);
+    const thinkingFrame = await frameState();
+    check(thinkingFrame === "working", `thinking: Presence's frame works (${thinkingFrame})`);
+    await shot("thinking", "the thinking sweep");
+
+    await reply("st-speak", SENTENCES);
+    await bridge({ type: "active", value: false });
+    await waitState("SPEAKING", 60_000);
+    await sleep(1_500);
+    check((await frameState()) === "speaking", "speaking: Presence's frame speaks");
+    await shot("speaking", "the reply's wave and its sentence");
+    if ((await page.state()) === "SPEAKING") {
+      await chrome.click("[data-v3-said]");
+      const stopped = await chrome.page(`new Promise((resolve) => { const end = Date.now() + 3000; const look = () => document.querySelector("[data-v3-room] .fr")?.dataset.state === "stopped" ? resolve(true) : Date.now() > end ? resolve(false) : setTimeout(look, 15); look(); })`);
+      check(stopped, "stopped: a tap stops the reply, Presence's stopped flash");
+      if (stopped) await shot("stopped", "the reply cut off (Presence's stopped look)");
+    } else check(false, "stopped: the reply was still playing to stop");
+    await waitState(["LISTENING", "HEARING"], 30_000);
+
+    await sleep(800);
+    await reply("st-topic", "[new topic] Beta lead: the build is green and the release is ready.");
+    const topic = await catchNote("topic", 30_000);
+    check(topic, "topic: UPDATE wipes over the room as an update starts");
+    if (topic) await shot("topic", "the UPDATE wipe");
+    await waitState(["LISTENING", "HEARING"], 40_000);
+
+    const compacting = { usedTokens: 300_000, maxTokens: 400_000, reportedAt: Date.now(), cacheTtlMs: null, claude: true, compacting: true, compactedAt: null, compactStartedAt: Date.now(), compactTookMs: [60_000] };
+    await bridge({ type: "context", context: compacting });
+    await chrome.until(`!!document.querySelector("[data-v3-incall] [data-v3-room] .bar-line canvas:not([data-light])") || !!document.querySelector("[data-v3-incall] [data-v3-room] [data-lalala-defrag]")`, "the compacting defrag", 10_000).catch(() => {});
+    const defrag = await chrome.page(`(() => { const line = document.querySelector("[data-v3-incall] [data-v3-room] .bar-line"); return line ? [...line.children].filter((el) => !el.matches(".bar-wash, .fr-idle, .bar-talk")).map((el) => el.className || el.tagName) : []; })()`);
+    check(defrag.length > 0, `compacting: the defrag in the room (${defrag.join(", ")})`);
+    await sleep(1_200);
+    await shot("compacting", "the compacting defrag");
+    await chrome.click("[data-v3-call-min]");
+    await chrome.until(`!!document.querySelector("[data-v3-strip]")`, "the strip");
+    const stripDefrag = await chrome
+      .until(`(() => { const line = document.querySelector("[data-v3-strip] .bar-line"); return !!line && [...line.children].some((el) => !el.matches(".bar-wash, .fr-idle, .bar-talk")); })()`, "the strip's defrag", 5_000)
+      .then(() => true, () => false);
+    check(stripDefrag, "compacting: the same defrag in the strip");
+    await chrome.click("[data-v3-strip-open]");
+    // The compaction finishes: the defrag goes, the room is back.
+    await bridge({ type: "context", context: { ...compacting, compacting: false, compactedAt: Date.now(), compactStartedAt: null } });
+    await chrome.until(`(() => { const line = document.querySelector("[data-v3-incall] [data-v3-room] .bar-line"); return !!line && ![...line.children].some((el) => !el.matches(".bar-wash, .fr-idle, .bar-talk")); })()`, "the defrag to go", 15_000)
+      .then(() => check(true, "compacting: done, the defrag goes"), () => check(false, "compacting: done, the defrag goes"));
+
+    await chrome.page(`(() => { Object.defineProperty(MediaStreamTrack.prototype, "muted", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); })()`);
+    await noteIs("paused", 8_000);
+    await shot("paused", "the platform took the mic: tap to resume");
+    await chrome.page(`(() => { delete MediaStreamTrack.prototype.muted; document.dispatchEvent(new Event("visibilitychange")); })()`);
+    await waitState(["LISTENING", "HEARING"], 10_000);
+
+    await bridge({ type: "hello", connected: false, error: "T3 Code is unreachable" });
+    await noteIs("reconnecting", 10_000);
+    await sleep(500);
+    await shot("reconnecting", "the link to T3 dropped: RECONNECTING, no signal");
+    await chrome.page(seedSource({ turns: 20 }));
+    await waitState(["LISTENING", "HEARING"], 20_000);
+
+    // the strip over the Canvas tab while lalala speaks
+    await chrome.click("[data-v3-call-min]");
+    await chrome.click("[data-v3-tab='canvas']");
+    await sleep(1_000);
+    await reply("st-strip", SENTENCES.replace("The bench", "The strip"));
+    await chrome.until(`document.querySelector("[data-v3-strip]")?.dataset.state === "SPEAKING"`, "the strip speaking", 60_000);
+    await sleep(1_200);
+    const stripSpeaking = await chrome.page(`document.querySelector("[data-v3-strip] .fr")?.dataset.state`);
+    check(stripSpeaking === "speaking", `strip: Presence's frame speaks over the Canvas tab (${stripSpeaking})`);
+    await shot("strip-speaking", "the call strip over Canvas, the reply's wave live");
+    await chrome.click("[data-v3-tab='chat']");
+    await waitState(["LISTENING", "HEARING"], 60_000).catch(() => {});
+
+    await chrome.click("[data-v3-strip-open]");
+    await chrome.click("[data-v3-call-end]");
+    await chrome.until(`!document.querySelector("[data-v3-incall]") && !document.querySelector("[data-v3-call]").hasAttribute("data-live")`, "the call to end");
+
+    // connecting: a slow microphone (as on a first permission) holds the call in CONNECTING
+    await chrome.page(`(() => { const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); window.__realGum = real; navigator.mediaDevices.getUserMedia = (c) => new Promise((r) => setTimeout(r, 4000)).then(() => real(c)); })()`);
+    await chrome.click("[data-v3-call]");
+    await noteIs("connecting", 10_000);
+    await shot("connecting", "CONNECTING while the mic opens");
+    await chrome.page(`navigator.mediaDevices.getUserMedia = window.__realGum`);
+    await waitState(["LISTENING", "HEARING"], 30_000);
+    await chrome.click("[data-v3-call-end]");
+    await chrome.until(`!document.querySelector("[data-v3-incall]") && !document.querySelector("[data-v3-call]").hasAttribute("data-live")`, "the call to end");
+
+    // loading: a fresh page loads the models it already has from this device: VOICE LOADING
+    await chrome.navigate(server.url);
+    await chrome.until(`!!document.querySelector("[data-v3-call]") && !document.querySelector("[data-v3-call]").disabled && !document.getElementById("lala-boot")`, "the chat again");
+    await chrome.page(seedSource({ turns: 20 }));
+    await chrome.click("[data-v3-call]");
+    const loading = await catchNote("loading", 20_000);
+    check(loading, "loading: VOICE LOADING while the models load from this device");
+    if (loading) await shot("loading", "VOICE LOADING");
+
+    // held words: the brain can't be reached from the test server, so a typed send waits in the outbox
+    await waitState(["LISTENING", "HEARING"], LISTENING_MS);
+    await chrome.click("[data-v3-call-chat]");
+    await chrome.until(`!!document.querySelector("[data-v3-strip]")`, "the strip over Chat");
+    await chrome.page(`document.querySelector("[data-v3-composer] textarea").focus()`);
+    await chrome.cdp("Input.insertText", { text: "and the pricing page too" });
+    await chrome.click("[data-v3-composer] .v3-send");
+    await chrome.click("[data-v3-strip-open]");
+    await noteIs("holding", 40_000);
+    const holding = await chrome.page(`document.querySelector("[data-v3-room] [data-lalala-note='holding']").textContent`);
+    check(/Words held/i.test(holding) && /Holding 1 message/.test(holding) && /pricing page/.test(holding), `holding: words held, how many, the latest (${holding})`);
+    await shot("holding", "held words with the latest");
+
+    // Still not sent after its tries: the room's error tag and hint ("Not sent yet")
+    await noteIs("error", 180_000);
+    const tag = await chrome.page(`(() => { const b = document.querySelector("[data-v3-room] [data-lalala-note='error'] [data-lalala-tag]"); return { tag: b?.querySelector("span")?.textContent ?? "", hint: b?.querySelector("small")?.textContent ?? "" }; })()`);
+    check(tag.tag.length > 0 && tag.hint.length > 0, `error: the tag and its hint (${tag.tag} · ${tag.hint})`);
+    const mode = await chrome.page(`document.querySelector("[data-v3-char]")?.dataset.mode`);
+    check(mode === "glitch", `error: Character A glitches (${mode})`);
+    await sleep(500);
+    await shot("error", "an error's tag and hint");
+
+    await chrome.cdp("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await chrome.until(`/Offline/i.test(document.querySelector("[data-v3-room] [data-lalala-note='holding']")?.textContent ?? "")`, "OFFLINE", 30_000);
+    await shot("offline", "offline, holding the words");
+    await chrome.cdp("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await chrome.click("[data-v3-call-end]");
+    check(page.exceptions.length === 0, `states: no page errors${page.exceptions.length ? ` (${page.exceptions.slice(0, 3).join(" | ")})` : ""}`);
+  } catch (error) {
+    check(false, `states: ${error.message}`);
+  } finally {
+    await chrome.close();
+  }
+}
+
+/** Hearing: the microphone plays recorded speech (scripts/barge-in/talk.wav) through a mock stream. */
+async function hearingState(server) {
+  console.log("\nstates: hearing (a mock microphone stream of recorded speech)");
+  const page = await phonePage(server, {
+    before: `(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const context = new AudioContext();
+        const buffer = await context.decodeAudioData(await (await fetch("/scripts/barge-in/talk.wav")).arrayBuffer());
+        const out = context.createMediaStreamDestination();
+        const play = () => { const source = context.createBufferSource(); source.buffer = buffer; source.connect(out); source.start(); source.onended = () => setTimeout(play, 1500); };
+        play();
+        return out.stream;
+      };
+    })()`,
+  });
+  try {
+    await page.chrome.click("[data-v3-call]");
+    await page.waitState("HEARING", LISTENING_MS);
+    await sleep(400);
+    const wash = await page.chrome.page(`Number(document.querySelector("[data-v3-room] .lalala-voice")?.style.opacity || 0)`);
+    check(wash > 0, `hearing: the user's voice fills the wash (${wash})`);
+    await page.shot("hearing", "the user's voice in the room");
+  } catch (error) {
+    check(false, `hearing: ${error.message}`);
+  } finally {
+    await page.chrome.close();
+  }
+}
+
 const server = await startServer(root);
 try {
-  for (const size of SIZES) await run(server, size);
+  // LALALA_V3_ONLY=states runs only the states' screenshots.
+  if (process.env.LALALA_V3_ONLY !== "states") for (const size of SIZES) await run(server, size);
+  NodeFS.rmSync(NodePath.join(SHOTS, "states"), { recursive: true, force: true });
+  await roomStates(server);
+  await hearingState(server);
+  const missing = ["listening", "hearing", "thinking", "speaking", "stopped", "connecting", "loading", "models", "compacting", "holding", "offline", "reconnecting", "paused", "topic", "error", "strip-speaking"].filter((name) => !shotsTaken.includes(name));
+  check(missing.length === 0, `a screenshot of every state${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
 } finally {
   server.stop();
 }
