@@ -88,8 +88,8 @@ async function nav(chrome, size) {
     const on = nav.querySelector("[data-on]");
     const bar = on && getComputedStyle(on, "::after");
     return {
-      labels: buttons.map((b) => (b.getAttribute("aria-label") ?? "").toUpperCase()),
-      visibleText: buttons.map((b) => [...b.childNodes].filter((n) => n.nodeType === 3 || (n.nodeType === 1 && !n.matches("svg, .v3-badge"))).map((n) => n.textContent.trim()).join("")).join(""),
+      labels: buttons.map((b) => b.querySelector("span")?.textContent.trim().toUpperCase() ?? ""),
+      icons: buttons.every((b) => !!b.querySelector("svg")),
       widths: buttons.map((b) => Math.round(b.getBoundingClientRect().width)),
       rail: getComputedStyle(nav, "::before").backgroundImage,
       inTop: !!nav.closest("[data-v3-top]"),
@@ -101,7 +101,7 @@ async function nav(chrome, size) {
       bottom: Math.round(innerHeight - nav.getBoundingClientRect().bottom),
     };
   })()`);
-  check(JSON.stringify(tabs.labels) === JSON.stringify(["CHAT", "CANVAS", "AGENTS"]) && tabs.visibleText === "", `three icon-only tabs, named by aria-label: ${tabs.labels.join(", ")}`);
+  check(JSON.stringify(tabs.labels) === JSON.stringify(["CHAT", "CANVAS", "AGENTS"]) && tabs.icons, `three tabs, icon and name (the one exception to icon-only): ${tabs.labels.join(", ")}`);
   check(Math.max(...tabs.widths) - Math.min(...tabs.widths) <= 1, `tabs equal (${tabs.widths.join(" / ")} px)`);
   check(!/repeating-linear-gradient/.test(tabs.rail), "no tick rail over the tabs");
   check(tabs.on === "chat" && tabs.onColor === CYAN && tabs.bar?.bg === CYAN && tabs.bar?.h === "2px", `open tab cyan with a 2 px cyan bar (${JSON.stringify(tabs.bar)})`);

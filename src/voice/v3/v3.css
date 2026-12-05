@@ -840,17 +840,22 @@
   position: relative;
   background: var(--v3-deep);
 }
-/* Icons only: each tab's name is its aria-label and title. */
+/* The tabs keep their names under the icon: the one exception to icon-only buttons (Tim). */
 .v3-nav button {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   position: relative;
   color: var(--v3-nav-ink);
+  font: 600 10px/1 var(--v3-fd);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
 }
 .v3-nav button .v3-icon {
-  font-size: 22px;
+  font-size: 20px;
 }
 .v3-nav button + button {
   border-left: 1px solid var(--v3-line-soft);
@@ -945,7 +950,7 @@
     justify-self: end;
   }
   .v3-top .v3-nav {
-    width: 210px;
+    width: 390px;
     height: 38px;
     padding: 0;
     border: 1px solid var(--v3-line);
@@ -954,12 +959,16 @@
     top: auto;
     bottom: -1px;
   }
+  .v3-nav button {
+    flex-direction: row;
+    gap: 9px;
+  }
   .v3-nav button .v3-icon {
-    font-size: 18px;
+    font-size: 16px;
   }
   .v3-badge {
-    top: 3px;
-    left: calc(50% + 7px);
+    position: static;
+    margin-left: 2px;
   }
 }
 

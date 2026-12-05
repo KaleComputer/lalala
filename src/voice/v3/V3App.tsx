@@ -491,11 +491,11 @@ const BottomNav = memo(function BottomNav({ tab, needsYou }: { readonly tab: Tab
           data-v3-tab={item.id}
           data-on={tab === item.id ? "" : undefined}
           aria-current={tab === item.id ? "page" : undefined}
-          aria-label={item.label}
-          title={item.label}
           onClick={() => openTab(item.id)}
         >
           <Icon name={item.icon} />
+          {/* The one exception to icon-only buttons (Tim): the tabs keep their names. */}
+          <span>{item.label}</span>
           {item.id === "agents" && needsYou > 0 ? (
             <b className="v3-badge" data-v3-badge="">
               {needsYou}
