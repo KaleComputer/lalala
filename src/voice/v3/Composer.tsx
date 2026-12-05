@@ -2,23 +2,32 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
-import { memo, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
-import { randomUUID } from "~/lib/ids";
 import type { VoiceFileRef } from "../VoiceInput";
+import {
+  addDraftFile,
+  addDraftImage,
+  clearDraft,
+  draftItems,
+  draftText,
+  flushDraftText,
+  noteDraftText,
+  removeDraftItem,
+  restoreDraftItems,
+  setDraftProblemSink,
+  subscribeDraft,
+} from "./composerDraft";
 import { Icon } from "./Icon";
-import { releaseUnsentImageUrl, rememberSentImages, retainLocalImageUrl } from "./imageCache";
-
-type Picked =
-  | { readonly id: string; readonly kind: "image"; readonly file: File; readonly url: string }
-  | {
-      readonly id: string;
-      readonly kind: "file";
-      readonly name: string;
-      readonly progress: number;
-      readonly ref: VoiceFileRef | null;
-      readonly error: string | null;
-    };
+import { rememberSentImages } from "./imageCache";
 
 const isImage = (file: File) => file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name);
 const MAX_FILE_MB = PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024;
@@ -56,7 +65,8 @@ export type AddFiles = (files: ReadonlyArray<File>) => void;
  * The chat's one field: a wine plate that grows with the text to about 40% of the screen, then
  * scrolls. Completely isolated from React during typing (native DOM listeners, direct send-button
  * DOM sync, strict CSS containment, cached canvas text measurement) so every keystroke runs with
- * zero React renders and zero DOM layout reads on the hot path.
+ * zero React renders and zero DOM layout reads on the hot path. The draft (words, pictures, files)
+ * lives in composerDraft, so it outlasts this component, a reload and a crash until it is sent.
  */
 export const Composer = memo(function Composer(props: {
   readonly onSend: (text: string, images: ReadonlyArray<File>, files: ReadonlyArray<VoiceFileRef>) => boolean;
@@ -64,7 +74,7 @@ export const Composer = memo(function Composer(props: {
   readonly canUpload: boolean;
   readonly addRef: (add: AddFiles | null) => void;
 }) {
-  const [picked, setPicked] = useState<ReadonlyArray<Picked>>([]);
+  const picked = useSyncExternalStore(subscribeDraft, draftItems, draftItems);
   const [problem, setProblem] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -91,9 +101,8 @@ export const Composer = memo(function Composer(props: {
     font: '400 16px "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif',
   });
 
-  const pickedRef = useRef<ReadonlyArray<Picked>>(picked);
+  const pickedRef = useRef(picked);
   pickedRef.current = picked;
-  const [aborts] = useState(() => new Map<string, () => void>());
 
   const files = picked.filter((item) => item.kind === "file");
   const uploading = files.some((item) => item.ref === null && item.error === null);
@@ -289,59 +298,24 @@ export const Composer = memo(function Composer(props: {
     };
   }, []);
 
-  const update = (id: string, change: (item: Picked & { kind: "file" }) => Picked) =>
-    setPicked((current) => current.map((item) => (item.id === id && item.kind === "file" ? change(item) : item)));
-
-  const free = (item: Picked) => {
-    if (item.kind === "image") releaseUnsentImageUrl(item.file, item.url);
-    else {
-      aborts.get(item.id)?.();
-      aborts.delete(item.id);
-    }
-  };
-
-  const startUpload = (file: File): Picked => {
-    const id = randomUUID();
-    let step = -1;
-    let cancelled = false;
-    aborts.set(id, () => {
-      cancelled = true;
-    });
-    void import("../../state/voiceUpload").then(({ uploadVoiceFile }) => {
-      if (cancelled) return;
-      const handle = uploadVoiceFile("standalone", file, (fraction) => {
-        const next = Math.floor(fraction * 20);
-        if (next === step) return;
-        step = next;
-        update(id, (item) => ({ ...item, progress: next / 20 }));
-      });
-      aborts.set(id, handle.abort);
-      handle.done.then(
-        (ref) => {
-          aborts.delete(id);
-          update(id, (item) => ({ ...item, ref, progress: 1 }));
-        },
-        (cause: unknown) => {
-          if (!aborts.delete(id)) return;
-          const reason = cause instanceof Error && cause.message ? cause.message : "upload failed";
-          setProblem(`${file.name || "file"} didn't upload (${reason})`);
-          update(id, (item) => ({ ...item, error: reason }));
-        },
-      );
-    });
-    return { id, kind: "file", name: file.name || "file", progress: 0, ref: null, error: null };
-  };
+  // Puts the unsent words back (after a tab switch, a reload or a crash), once metrics are known.
+  useLayoutEffect(() => {
+    const field = fieldRef.current;
+    const words = draftText();
+    if (!field || words === "" || field.value !== "") return;
+    field.value = words;
+    syncField(field);
+  }, []);
 
   const add = async (incoming: ReadonlyArray<File>) => {
     if (incoming.length === 0) return;
     setProblem(null);
-    const next: Picked[] = [];
     for (const file of incoming) {
       if (!isImage(file)) {
         if (!props.canUpload) setProblem("Pictures only here");
         else if (file.size === 0) setProblem("Empty file");
         else if (file.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) setProblem(`File too large (${MAX_FILE_MB} MB max)`);
-        else next.push(startUpload(file));
+        else addDraftFile(file);
         continue;
       }
       // Made small for the send (HEIC too) by code that loads with the first picture.
@@ -353,9 +327,8 @@ export const Composer = memo(function Composer(props: {
         setProblem(result.reason === "unreadable" ? "Not a readable image" : "Image too large");
         continue;
       }
-      next.push({ id: randomUUID(), kind: "image", file: result.file, url: retainLocalImageUrl(result.file) });
+      addDraftImage(result.file);
     }
-    setPicked((current) => [...current, ...next]);
     fieldRef.current?.focus({ preventScroll: true });
   };
   const addFromOutside = useEffectEvent((incoming: ReadonlyArray<File>) => void add(incoming));
@@ -364,16 +337,15 @@ export const Composer = memo(function Composer(props: {
     props.addRef((incoming) => addFromOutside(incoming));
     return () => props.addRef(null);
   }, [props.addRef]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- frees running uploads and unsent image URLs when the chat unmounts
-  useEffect(
-    () => () => {
-      for (const abort of aborts.values()) abort();
-      for (const item of pickedRef.current) {
-        if (item.kind === "image") releaseUnsentImageUrl(item.file, item.url);
-      }
-    },
-    [],
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft outlives Chat: uploads keep running, the words are written as it unmounts
+  useEffect(() => {
+    setDraftProblemSink(setProblem);
+    void restoreDraftItems();
+    return () => {
+      setDraftProblemSink(null);
+      flushDraftText();
+    };
+  }, []);
 
   const submit = useEffectEvent(() => {
     const { uploading: busy, hasReadyAttachment: hasAtt } = attachmentStateRef.current;
@@ -390,7 +362,7 @@ export const Composer = memo(function Composer(props: {
       setProblem("Not sent");
       return;
     }
-    if (curPicked.length > 0) setPicked([]);
+    clearDraft();
     if (field) {
       field.value = "";
       if (field.style.height !== "") field.style.height = "";
@@ -420,6 +392,7 @@ export const Composer = memo(function Composer(props: {
 
     const onInput = (event: Event) => {
       event.stopPropagation();
+      noteDraftText(field.value);
       syncField(field);
     };
     const onStop = (event: Event) => {
@@ -508,10 +481,7 @@ export const Composer = memo(function Composer(props: {
                     type="button"
                     className="v3-att-x"
                     aria-label="Remove picture"
-                    onClick={() => {
-                      free(item);
-                      setPicked((current) => current.filter((other) => other.id !== item.id));
-                    }}
+                    onClick={() => removeDraftItem(item.id)}
                   >
                     <Icon name="x" />
                   </button>
@@ -533,10 +503,7 @@ export const Composer = memo(function Composer(props: {
                     type="button"
                     className="v3-att-x"
                     aria-label="Remove file"
-                    onClick={() => {
-                      free(item);
-                      setPicked((current) => current.filter((other) => other.id !== item.id));
-                    }}
+                    onClick={() => removeDraftItem(item.id)}
                   >
                     <Icon name="x" />
                   </button>
