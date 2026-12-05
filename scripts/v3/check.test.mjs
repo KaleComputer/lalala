@@ -4,6 +4,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { chatReplyText, chatUserText } from "../../src/voice/chatText.ts";
+import {
+  buildOffsets,
+  computeRange,
+  patchOffsetsFrom,
+  rangeCoversViewport,
+} from "../../src/voice/v3/virtualList.ts";
 
 test("the user's words lose the rules link and the page's tags", () => {
   assert.equal(
@@ -22,4 +28,41 @@ test("the brain's replies lose their tags; a tag still coming in is held back", 
   assert.equal(chatReplyText('Made it. [card id="bench" title="Bench"]'), "Made it.");
   assert.equal(chatReplyText("Yes it is [new to", true), "Yes it is");
   assert.equal(chatReplyText("A list [1] stays"), "A list [1] stays");
+});
+
+test("virtualList keeps rendered slice bounded across 1,000 entries and updates offsets incrementally", () => {
+  const entries = Array.from({ length: 1000 }, (_, i) => ({
+    kind: i % 2 === 0 ? "user" : "assistant",
+    id: `m${i}`,
+    at: 1_700_000_000_000 + i * 60_000,
+    text: `Message number ${i} with enough words to wrap cleanly on mobile screens.`,
+    attachments: [],
+    pending: null,
+    streaming: false,
+    cards: [],
+  }));
+  const measured = new Map();
+  const offsets = buildOffsets(entries, measured, 393, 18);
+  assert.equal(offsets.length, 1001);
+  assert.ok(offsets[1000] > 50_000);
+
+  const bottom = computeRange(offsets, offsets[1000] - 650, 650);
+  assert.equal(bottom.end, 1000);
+  assert.equal(bottom.bottomPad, 0);
+  assert.ok(bottom.end - bottom.start >= 18 && bottom.end - bottom.start <= 45);
+  assert.ok(rangeCoversViewport(offsets, bottom, offsets[1000] - 650, 650));
+
+  const top = computeRange(offsets, 0, 650);
+  assert.equal(top.start, 0);
+  assert.equal(top.topPad, 0);
+  assert.ok(top.end - top.start >= 18 && top.end - top.start <= 45);
+  assert.equal(rangeCoversViewport(offsets, bottom, 0, 650), false);
+
+  // Patching a measured height propagates cleanly to all following offsets.
+  const prevTotal = offsets[1000];
+  const prevRow0 = offsets[1] - offsets[0];
+  measured.set("m0", prevRow0 + 40);
+  patchOffsetsFrom(offsets, entries, measured, 393, 18, 0);
+  assert.equal(offsets[1], prevRow0 + 40);
+  assert.equal(offsets[1000], prevTotal + 40);
 });
