@@ -65,7 +65,6 @@ const HER_STYLE = Object.freeze({ width: 1.9, blur: 16, stroke: `rgba(${AMB},0.9
 const LISTEN_EASE = Object.freeze({ ...WAVE_EASE, up: 110, down: 12 });
 
 const CYAN_FALLBACK = "38, 243, 236";
-const YELLOW_FALLBACK = "255, 225, 53";
 const RED_FALLBACK = "255, 94, 84";
 /** How fast the full-bleed waveform envelope flows left to right (samples/sec across N points). */
 const FLOW_HZ = 110;
@@ -85,7 +84,7 @@ function rgbOf(color, fallback) {
 }
 
 /** Which wave the frame's look draws: `look` and `audio` (whose sound is on the line) from frame.mjs, a reading in parts, the frame open to type. */
-export function waveKind({ look, audio = "", hearing = false, reading = false, open = false }, fullBleed = false) {
+export function waveKind({ look, audio = "", reading = false, open = false }) {
   if (open) return "none";
   const voice = reading ? "voice-soft" : "voice";
   switch (look) {
@@ -97,10 +96,10 @@ export function waveKind({ look, audio = "", hearing = false, reading = false, o
     case "thread": return voice;
     case "stopped": return "cut";
     case "nosignal": return "glitch";
-    // Listening: full-bleed call renders a calm idle ribbon or reactive hearing wave; bar/strip keep wash alone.
-    case "listening": return fullBleed ? (hearing ? "hear" : "listen") : "quiet";
-    // A motion moment over the call: her line while she speaks, else listening.
-    case "learning": return audio === "her" ? voice : fullBleed ? (hearing ? "hear" : "listen") : "quiet";
+    // Listening and hearing: no line at all, only the warm yellow wash/gradient.
+    case "listening": return "quiet";
+    // A motion moment over the call: her line while she speaks, else no line.
+    case "learning": return audio === "her" ? voice : "quiet";
     default: return "none";
   }
 }
@@ -136,18 +135,16 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
   const outSoft = new Float32Array(WAVE_N);
   const inBands = new Float32Array(WAVE_N);
   const inSoft = new Float32Array(WAVE_N);
-  // Live oscilloscope lines (N+1 points, -1..1) and left-to-right flowing audio envelopes (fullBleed).
+  // Live oscilloscope line (N+1 points, -1..1) and left-to-right flowing audio envelope (fullBleed).
   const herScope = new Float32Array(N + 1);
   const herLine = new Float32Array(N + 1);
   const herGhost = new Float32Array(N + 1);
   const timScope = new Float32Array(N + 1);
-  const timLine = new Float32Array(N + 1);
   const outFlow = new Float32Array(N + 1);
-  const inFlow = new Float32Array(N + 1);
   const flat = new Float32Array(N + 1);
   let flowAcc = 0;
   let paletteLook = null;
-  let palette = { cyan: CYAN_FALLBACK, yellow: YELLOW_FALLBACK, red: RED_FALLBACK };
+  let palette = { cyan: CYAN_FALLBACK, red: RED_FALLBACK };
   let W = 0;
   let H = 0;
   let dpr = 1;
@@ -194,7 +191,6 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     const style = cs ?? (typeof getComputedStyle === "function" && canvas instanceof Element ? getComputedStyle(canvas) : null);
     palette = {
       cyan: rgbOf(style?.getPropertyValue("--v3-cyan"), CYAN_FALLBACK),
-      yellow: rgbOf(style?.getPropertyValue("--v3-yellow"), YELLOW_FALLBACK),
       red: rgbOf(style?.getPropertyValue("--v3-red"), RED_FALLBACK),
     };
   }
@@ -388,38 +384,6 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     span = [a, b];
     const lineCol = fullBleed ? palette.cyan : AMB;
     const lineGlow = fullBleed ? `rgba(${palette.cyan},0.85)` : GLOW;
-    if (k === "listen") {
-      // Idle listening in full-screen call: calm, sleek cyan ribbon drifting gently left to right.
-      const amp = 0.085 * H;
-      stroke(
-        a,
-        b,
-        (u) => (Math.sin(u * 8 - (t - 0.24) * 2.1) * 0.62 + Math.sin(u * 15 - (t - 0.24) * 3.4) * 0.38) * amp * 0.62,
-        1,
-        0.16,
-        0,
-        palette.cyan,
-        lineGlow,
-      );
-      stroke(
-        a,
-        b,
-        (u) => (Math.sin(u * 8 - t * 2.1) * 0.62 + Math.sin(u * 15 - t * 3.4) * 0.38) * amp,
-        1.6,
-        0.46,
-        8,
-        palette.cyan,
-        lineGlow,
-      );
-      return;
-    }
-    if (k === "hear") {
-      // Hearing the user in full-screen call: large yellow waveform flowing left to right with mic audio.
-      const amp = 0.38 * H;
-      const hearFloor = reduced ? 0.58 : Math.max(0.24, inp * 0.65);
-      drawnAmp = flowWave(a, b, amp, inFlow, reduced ? flat : timLine, palette.yellow, t, hearFloor);
-      return;
-    }
     if (k === "ascii") {
       // The old ASCII shader (the user, 23 Oct: "the one we had before"), copied into the room's clip.
       // Lightweight mode (minimized strip) skips offscreen WebGL->2D blits to keep chat typing at 60fps.
@@ -581,7 +545,7 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     last = now;
     const t = (now - start) / 1000 + 1.3;
     const st = state();
-    const k = info !== null && !st.open ? "ascii" : waveKind(st, fullBleed);
+    const k = info !== null && !st.open ? "ascii" : waveKind(st);
     if (k !== kind) {
       fromKind = reduced ? "" : kind;
       fromLt = (now - kindAt) / 1000;
@@ -618,7 +582,6 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     for (let i = 0; i <= N; i++) {
       herLine[i] += (herScope[i] - herLine[i]) * le;
       herGhost[i] += (herLine[i] - herGhost[i]) * ge;
-      timLine[i] += (timScope[i] - timLine[i]) * le;
       if (!moving && Math.abs(herGhost[i]) > 1e-3) moving = true;
     }
     if (fullBleed && !reduced) {
@@ -626,16 +589,12 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
       if (steps > 0) {
         flowAcc -= steps;
         const liveOut = Math.min(1, Math.max(out, rms.her * 8));
-        const liveIn = Math.min(1, Math.max(inp, rms.tim * 10));
         for (let i = N; i >= steps; i--) {
           outFlow[i] = outFlow[i - steps];
-          inFlow[i] = inFlow[i - steps];
         }
         for (let i = steps - 1; i >= 0; i--) {
           const prevO = i + 1 <= N ? outFlow[i + 1] : liveOut;
-          const prevI = i + 1 <= N ? inFlow[i + 1] : liveIn;
           outFlow[i] = prevO + (liveOut - prevO) * 0.32;
-          inFlow[i] = prevI + (liveIn - prevI) * 0.32;
         }
       }
     }

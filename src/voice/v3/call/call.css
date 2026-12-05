@@ -60,14 +60,6 @@
 }
 
 /* ── Character A ── */
-@keyframes v3-char-spin {
-  from {
-    transform: perspective(520px) rotateY(0deg);
-  }
-  to {
-    transform: perspective(520px) rotateY(360deg);
-  }
-}
 .v3-who {
   flex: none;
   margin-top: -18px;
@@ -87,30 +79,16 @@
   height: 24em;
   overflow: hidden;
   contain: strict;
-  transform-origin: 50% 50%;
-  animation: v3-char-spin 14s linear infinite;
 }
-.v3-char[data-hidden] {
-  animation-play-state: paused;
-}
-.v3-who-state {
+.v3-timer {
   margin-top: 10px;
   font: 400 10px/1 var(--v3-fm);
   letter-spacing: 0.12em;
   color: var(--v3-cyan);
-}
-.v3-incall:is([data-state="ERROR"], [data-state="RECONNECTING"], [data-state="OFFLINE"]) .v3-who-state {
-  color: var(--v3-red);
-}
-.v3-incall[data-state="HOLDING"] .v3-who-state {
-  color: var(--v3-yellow);
-}
-.v3-timer {
-  margin-top: 6px;
-  font: 400 10px/1 var(--v3-fm);
-  letter-spacing: 0.12em;
-  color: var(--v3-cyan);
   font-variant-numeric: tabular-nums;
+}
+.v3-incall:is([data-state="ERROR"], [data-state="RECONNECTING"], [data-state="OFFLINE"]) .v3-timer {
+  color: var(--v3-red);
 }
 
 /* ── the wave and the last sentence ── */
@@ -404,12 +382,6 @@
   }
   .v3-room[data-v3-room="call"] {
     padding-block: 36px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .v3-char {
-    animation: none;
   }
 }
 

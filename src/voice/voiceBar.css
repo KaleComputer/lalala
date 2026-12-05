@@ -1874,19 +1874,21 @@
     overflow: visible;
   }
   & .bar-wash {
-    inset: -36px 0;
+    inset: -44px 0;
     background: radial-gradient(
-      ellipse 46% 38% at 50% 50%,
-      color-mix(in srgb, var(--v3-yellow, #ffe135) 16%, transparent) 0%,
-      color-mix(in srgb, var(--v3-yellow, #ffe135) 7%, transparent) 52%,
+      ellipse 48% 42% at 50% 50%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 26%, transparent) 0%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 12%, transparent) 48%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 3%, transparent) 78%,
       transparent 100%
     );
   }
   & .lalala-voice {
     background: radial-gradient(
-      ellipse 40% 34% at 50% 50%,
-      color-mix(in srgb, var(--v3-yellow, #ffe135) 40%, transparent) 0%,
-      color-mix(in srgb, var(--v3-yellow, #ffe135) 16%, transparent) 48%,
+      ellipse 42% 38% at 50% 50%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 62%, transparent) 0%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 30%, transparent) 42%,
+      color-mix(in srgb, var(--v3-yellow, #ffe135) 8%, transparent) 74%,
       transparent 100%
     );
   }

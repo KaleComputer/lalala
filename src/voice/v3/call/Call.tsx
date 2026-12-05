@@ -340,9 +340,9 @@ export function CallScreen({
 
       <div className="v3-who">
         <pre ref={character} className="v3-char" data-v3-char="" aria-hidden="true" />
-        <div className="v3-who-state" data-v3-call-state="" role="status">
+        <span data-lalala-sr="" role="status">
           {state}
-        </div>
+        </span>
         <CallClock
           startedAt={startedAt}
           className="v3-timer"
