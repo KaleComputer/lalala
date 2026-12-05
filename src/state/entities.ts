@@ -48,9 +48,11 @@ export function useThreadShells() {
   );
 }
 
+const selectRows = (state: { readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem> }) => state.rows;
+const selectNoRows = () => NO_ROWS;
+
 export function useThreadVisibleTurnItems(ref: unknown) {
-  const rows = useBridge((state) => state.rows);
-  return ref === null ? NO_ROWS : rows;
+  return useBridge(ref === null ? selectNoRows : selectRows);
 }
 
 /** Live and recently completed delegate threads of the brain, active first. */

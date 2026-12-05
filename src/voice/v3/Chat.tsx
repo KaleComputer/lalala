@@ -1,11 +1,11 @@
-import { type DragEvent, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
 import type { AgentRun } from "../agents/model";
 import { StreamerText } from "../streamerMode";
 import type { VoiceFileRef } from "../VoiceInput";
-import { type ChatEntry, chatEntries, WINDOW, WINDOW_STEP } from "./chatModel";
+import { type ChatEntry, chatEntries, formatClock, WINDOW, WINDOW_STEP } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
@@ -17,6 +17,32 @@ const Lightbox = lazy(() => import("./Lightbox"));
 const selectRows = (state: BridgeState) => state.rows;
 const selectAgents = (state: BridgeState) => state.agents;
 const selectAsks = (state: BridgeState) => state.asks;
+
+// One shared 1-second timer across all running AgentLine rows (0 timers when idle).
+let tickNow = Date.now();
+let tickTimer = 0;
+const tickListeners = new Set<() => void>();
+const subscribeTick = (listener: () => void) => {
+  tickListeners.add(listener);
+  if (tickTimer === 0) {
+    tickNow = Date.now();
+    tickTimer = window.setInterval(() => {
+      tickNow = Date.now();
+      for (const fn of tickListeners) fn();
+    }, 1_000);
+  }
+  return () => {
+    tickListeners.delete(listener);
+    if (tickListeners.size === 0 && tickTimer !== 0) {
+      window.clearInterval(tickTimer);
+      tickTimer = 0;
+    }
+  };
+};
+const noopSubscribe = () => () => {};
+const getTickNow = () => tickNow;
+const useSecondTick = (enabled: boolean) =>
+  useSyncExternalStore(enabled ? subscribeTick : noopSubscribe, getTickNow, getTickNow);
 
 const formatElapsed = (startedAt: string, endMs: number): string => {
   const start = Date.parse(startedAt);
@@ -30,8 +56,7 @@ const formatElapsed = (startedAt: string, endMs: number): string => {
   return `${hours}h ${String(mins % 60).padStart(2, "0")}m`;
 };
 
-const clock = (at: number) =>
-  at > 0 ? new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+const clock = formatClock;
 // Near the bottom (px): new messages keep the list at its end; further up, the user is reading.
 const STICK_PX = 120;
 // Near the top (px): the list draws older messages.
@@ -366,14 +391,8 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
 }
 
 function AgentLine({ agent }: { readonly agent: AgentRun }) {
-  const [now, setNow] = useState(Date.now);
   const running = agent.status === "running" || agent.status === "waiting";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a running agent's clock ticks once a second (a browser timer)
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [running]);
+  const now = useSecondTick(running);
   const time = running ? formatElapsed(agent.startedAt, now) : agent.status === "completed" ? "done" : agent.status;
   return (
     <button

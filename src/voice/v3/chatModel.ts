@@ -1,7 +1,8 @@
 /**
  * v3's one chat, as a list: the brain thread's rows (the bridge's), the user's words still in the
  * outbox, the agents the brain started, finished calls, compactions and the "new since you left"
- * line, in time order. Pure (no React, no DOM), so the list is cheap to rebuild and easy to test.
+ * line, in time order. Pure (no React, no DOM) with structural-sharing caches so streaming frames
+ * only allocate for the single changed row and React.memo skips every unchanged message.
  */
 import type { ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
 import type { AgentRun } from "../agents/model";
@@ -68,7 +69,6 @@ const epoch = (iso: string | null | undefined) => {
   const value = iso ? Date.parse(iso) : Number.NaN;
   return Number.isFinite(value) ? value : 0;
 };
-const startOf = ({ item }: OrchestrationV2ProjectedTurnItem) => epoch(item.startedAt ?? item.updatedAt);
 /** The brain's "..." (its silence) and replies left empty by their tags show nothing. */
 const SILENT = /^[\s.…]*$/;
 
@@ -79,6 +79,8 @@ const CARD_ATTR = /(\w+)\s*=\s*"([^"]*)"/g;
 const CARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 const FOCUS_TAG = /\[focus:\s*([^\]]*)\]/gi;
 const ABOUT_TAG = /\[about:\s*([^\]]*)\]/gi;
+const EMPTY_CARDS: ReadonlyArray<CardRef> = [];
+const EMPTY_ATTACHMENTS: ReadonlyArray<ChatAttachmentRef> = [];
 const TEMPLATE_TITLES: Readonly<Record<string, string>> = {
   todo: "Todo",
   todos: "Todo",
@@ -107,8 +109,8 @@ const TEMPLATE_TITLES: Readonly<Record<string, string>> = {
 };
 
 /** The cards a reply names: the ones it made, and the ones it points the user at. */
-export function replyCards(text: string): CardRef[] {
-  if (!text.includes("[")) return [];
+export function replyCards(text: string): ReadonlyArray<CardRef> {
+  if (!text.includes("[")) return EMPTY_CARDS;
   const seen = new Map<string, CardRef>();
   for (const match of text.matchAll(CARD_TAG)) {
     const body = match[1] ?? "";
@@ -144,7 +146,7 @@ export function replyCards(text: string): CardRef[] {
     const card = (match[1] ?? "").replace(/[`"']/g, "").replace(/#.*$/, "").trim();
     if (card !== "" && !seen.has(card)) seen.set(card, { id: card, title: humanize(card) });
   }
-  return [...seen.values()];
+  return seen.size === 0 ? EMPTY_CARDS : [...seen.values()];
 }
 
 const TRIGGER_LABEL: Record<string, string> = {
@@ -153,16 +155,181 @@ const TRIGGER_LABEL: Record<string, string> = {
   scheduled: "Scheduled",
 };
 
-const dayLabel = (at: number, now: number) => {
-  const day = new Date(at);
-  const today = new Date(now);
-  const same = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-  if (same(day, today)) return "Today";
-  const yesterday = new Date(now - 86_400_000);
-  if (same(day, yesterday)) return "Yesterday";
-  return day.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+// Fast 24-hour HH:MM formatter cached by minute bucket (avoids Intl/toLocaleTimeString per row).
+const clockCache = new Map<number, string>();
+export function formatClock(at: number): string {
+  if (at <= 0) return "";
+  const minute = Math.floor(at / 60_000);
+  const hit = clockCache.get(minute);
+  if (hit !== undefined) return hit;
+  const date = new Date(at);
+  const h = date.getHours();
+  const m = date.getMinutes();
+  const text = `${h < 10 ? "0" : ""}${h}:${m < 10 ? "0" : ""}${m}`;
+  if (clockCache.size > 512) clockCache.clear();
+  clockCache.set(minute, text);
+  return text;
+}
+
+// Fast calendar-day label cache: avoids calling toLocaleDateString() on every row every frame.
+let todayMidnight = 0;
+let tomorrowMidnight = 0;
+let yesterdayMidnight = 0;
+const dayLabelCache = new Map<number, string>();
+
+function ensureDayBounds(now: number) {
+  if (now >= todayMidnight && now < tomorrowMidnight) return;
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  todayMidnight = d.getTime();
+  tomorrowMidnight = todayMidnight + 86_400_000;
+  yesterdayMidnight = todayMidnight - 86_400_000;
+  dayLabelCache.clear();
+}
+
+function dayLabelFast(at: number, now: number): string {
+  ensureDayBounds(now);
+  if (at >= todayMidnight && at < tomorrowMidnight) return "Today";
+  if (at >= yesterdayMidnight && at < todayMidnight) return "Yesterday";
+  // Bucket by 6-hour slice for non-today dates, then verify exact YMD once per unique date.
+  const d = new Date(at);
+  const key = d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
+  const cached = dayLabelCache.get(key);
+  if (cached !== undefined) return cached;
+  const label = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  if (dayLabelCache.size > 128) dayLabelCache.clear();
+  dayLabelCache.set(key, label);
+  return label;
+}
+
+// Structural-sharing caches: unchanged bridge rows, agents, calls, held words and day dividers
+// keep identical object references across streaming frames so React.memo skips them completely.
+type ParsedRow = {
+  readonly at: number;
+  readonly messageId: string | null;
+  readonly entry: ChatEntry | null;
 };
+
+const rowCache = new WeakMap<OrchestrationV2ProjectedTurnItem, ParsedRow>();
+const agentCache = new WeakMap<AgentRun, Extract<ChatEntry, { kind: "agent" }>>();
+const callCache = new WeakMap<CallRecord, { readonly turns: number; readonly entry: Extract<ChatEntry, { kind: "call" }> }>();
+const heldCache = new WeakMap<
+  PendingWords,
+  { readonly pending: "sending" | "held"; readonly entry: Extract<ChatEntry, { kind: "user" }> }
+>();
+const dayEntryCache = new Map<string, Extract<ChatEntry, { kind: "day" }>>();
+let lastSinceEntry: Extract<ChatEntry, { kind: "since" }> | null = null;
+let lastCompactingEntry: Extract<ChatEntry, { kind: "compaction" }> | null = null;
+
+function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
+  const cached = rowCache.get(row);
+  if (cached !== undefined) return cached;
+  const { item } = row;
+  if (row.visibility === "synthetic") {
+    const res: ParsedRow = { at: 0, messageId: null, entry: null };
+    rowCache.set(row, res);
+    return res;
+  }
+  const at = epoch(item.startedAt ?? item.updatedAt);
+  const trigger = (item.trigger ?? null) as Trigger | null;
+  let messageId: string | null = null;
+  let entry: ChatEntry | null = null;
+
+  if (item.type === "user_message") {
+    messageId = item.messageId ?? null;
+    if (trigger !== null && trigger.kind !== "session") {
+      entry = {
+        kind: "result",
+        id: item.id,
+        at,
+        label: TRIGGER_LABEL[trigger.kind ?? ""] ?? "Result",
+        text: trigger.lead ?? "",
+        outcome: trigger.outcome ?? null,
+      };
+    } else {
+      const text = item.text.trim();
+      const attachments = item.attachments ?? EMPTY_ATTACHMENTS;
+      // `/compact` is the compaction's own message: its row shows instead.
+      if (!/^\/compact\b/.test(text) && (text !== "" || attachments.length > 0)) {
+        entry = { kind: "user", id: item.id, at, text, attachments, pending: null };
+      }
+    }
+  } else if (item.type === "notification") {
+    if (trigger !== null && trigger.kind === "delegated") {
+      entry = {
+        kind: "result",
+        id: item.id,
+        at,
+        label: "Agent",
+        text: trigger.lead ?? "",
+        outcome: trigger.outcome ?? null,
+      };
+    }
+  } else if (item.type === "assistant_message") {
+    if (item.parentItemId === null) {
+      const text = chatReplyText(item.text, item.streaming);
+      const cards = item.streaming ? EMPTY_CARDS : replyCards(item.text);
+      if ((!SILENT.test(text) || cards.length > 0 || item.streaming) && (text !== "" || cards.length > 0)) {
+        entry = { kind: "assistant", id: item.id, at, text, streaming: item.streaming, cards };
+      }
+    }
+  } else if (item.type === "compaction") {
+    entry = { kind: "compaction", id: item.id, at, running: false };
+  }
+
+  const res: ParsedRow = { at, messageId, entry };
+  rowCache.set(row, res);
+  return res;
+}
+
+function getAgentEntry(agent: AgentRun): Extract<ChatEntry, { kind: "agent" }> {
+  let cached = agentCache.get(agent);
+  if (cached === undefined) {
+    cached = { kind: "agent", id: `agent:${agent.id}`, at: epoch(agent.startedAt), agent };
+    agentCache.set(agent, cached);
+  }
+  return cached;
+}
+
+function getCallEntry(call: CallRecord, turns: number): Extract<ChatEntry, { kind: "call" }> {
+  const cached = callCache.get(call);
+  if (cached !== undefined && cached.turns === turns) return cached.entry;
+  const entry: Extract<ChatEntry, { kind: "call" }> = {
+    kind: "call",
+    id: `call:${call.id}`,
+    at: call.startedAt,
+    minutes: Math.max(1, Math.round((call.endedAt - call.startedAt) / 60_000)),
+    turns,
+  };
+  callCache.set(call, { turns, entry });
+  return entry;
+}
+
+function getHeldEntry(words: PendingWords, pending: "sending" | "held"): Extract<ChatEntry, { kind: "user" }> {
+  const cached = heldCache.get(words);
+  if (cached !== undefined && cached.pending === pending) return cached.entry;
+  const entry: Extract<ChatEntry, { kind: "user" }> = {
+    kind: "user",
+    id: `held:${words.id}`,
+    at: words.at,
+    text: words.text,
+    attachments: EMPTY_ATTACHMENTS,
+    pending,
+    localImages: words.images,
+  };
+  heldCache.set(words, { pending, entry });
+  return entry;
+}
+
+function getDayEntry(label: string, firstId: string, at: number): Extract<ChatEntry, { kind: "day" }> {
+  const id = `day:${label}:${firstId}`;
+  const cached = dayEntryCache.get(id);
+  if (cached !== undefined && cached.at === at) return cached;
+  const entry: Extract<ChatEntry, { kind: "day" }> = { kind: "day", id, at, label };
+  if (dayEntryCache.size > 256) dayEntryCache.clear();
+  dayEntryCache.set(id, entry);
+  return entry;
+}
 
 export type ChatInput = {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
@@ -180,115 +347,104 @@ export type ChatInput = {
 /** The chat's entries, oldest first. */
 export function chatEntries(input: ChatInput): ChatEntry[] {
   const entries: ChatEntry[] = [];
-  const onThread = new Set<string>();
-  const rows = input.rows.toSorted((a, b) => startOf(a) - startOf(b));
-  for (const row of rows) {
-    const { item } = row;
-    if (row.visibility === "synthetic") continue;
-    const at = startOf(row);
-    const trigger = (item.trigger ?? null) as Trigger | null;
-    if (item.type === "user_message") {
-      if (item.messageId) onThread.add(item.messageId);
-      if (trigger !== null && trigger.kind !== "session") {
-        entries.push({
-          kind: "result",
-          id: item.id,
-          at,
-          label: TRIGGER_LABEL[trigger.kind ?? ""] ?? "Result",
-          text: trigger.lead ?? "",
-          outcome: trigger.outcome ?? null,
-        });
-        continue;
+  const onThread = input.held.length > 0 ? new Set<string>() : null;
+  const hasCalls = input.calls.length > 0;
+  const userAts: number[] | null = hasCalls ? [] : null;
+
+  let sorted = true;
+  let prevAt = -Infinity;
+
+  for (let i = 0; i < input.rows.length; i += 1) {
+    const parsed = parseRow(input.rows[i]!);
+    if (onThread !== null && parsed.messageId !== null) onThread.add(parsed.messageId);
+    const entry = parsed.entry;
+    if (entry === null) continue;
+    if (entry.at < prevAt) sorted = false;
+    prevAt = entry.at;
+    entries.push(entry);
+    if (userAts !== null && entry.kind === "user") userAts.push(entry.at);
+  }
+
+  for (let i = 0; i < input.agents.length; i += 1) {
+    const entry = getAgentEntry(input.agents[i]!);
+    if (entry.at < prevAt) sorted = false;
+    prevAt = entry.at;
+    entries.push(entry);
+  }
+
+  if (hasCalls && userAts !== null) {
+    for (let i = 0; i < input.calls.length; i += 1) {
+      const call = input.calls[i]!;
+      let turns = 0;
+      for (let j = 0; j < userAts.length; j += 1) {
+        const at = userAts[j]!;
+        if (at >= call.startedAt && at <= call.endedAt) turns += 1;
       }
-      const text = item.text.trim();
-      const attachments = item.attachments ?? [];
-      // `/compact` is the compaction's own message: its row shows instead.
-      if (/^\/compact\b/.test(text) || (text === "" && attachments.length === 0)) continue;
-      entries.push({ kind: "user", id: item.id, at, text, attachments, pending: null });
-      continue;
-    }
-    if (item.type === "notification") {
-      if (trigger === null || trigger.kind !== "delegated") continue;
-      entries.push({
-        kind: "result",
-        id: item.id,
-        at,
-        label: "Agent",
-        text: trigger.lead ?? "",
-        outcome: trigger.outcome ?? null,
-      });
-      continue;
-    }
-    if (item.type === "assistant_message") {
-      if (item.parentItemId !== null) continue;
-      const text = chatReplyText(item.text, item.streaming);
-      const cards = item.streaming ? [] : replyCards(item.text);
-      if (SILENT.test(text) && cards.length === 0 && !item.streaming) continue;
-      if (text === "" && cards.length === 0) continue;
-      entries.push({ kind: "assistant", id: item.id, at, text, streaming: item.streaming, cards });
-      continue;
-    }
-    if (item.type === "compaction") {
-      entries.push({ kind: "compaction", id: item.id, at, running: false });
+      const entry = getCallEntry(call, turns);
+      if (entry.at < prevAt) sorted = false;
+      prevAt = entry.at;
+      entries.push(entry);
     }
   }
 
-  for (const agent of input.agents) {
-    entries.push({ kind: "agent", id: `agent:${agent.id}`, at: epoch(agent.startedAt), agent });
-  }
-  const userAts = entries.filter((entry) => entry.kind === "user").map((entry) => entry.at);
-  for (const call of input.calls) {
-    const turns = userAts.filter((at) => at >= call.startedAt && at <= call.endedAt).length;
-    entries.push({
-      kind: "call",
-      id: `call:${call.id}`,
-      at: call.startedAt,
-      minutes: Math.max(1, Math.round((call.endedAt - call.startedAt) / 60_000)),
-      turns,
-    });
-  }
-
-  entries.sort((a, b) => a.at - b.at);
+  if (!sorted) entries.sort((a, b) => a.at - b.at);
 
   // The user's words not on the thread yet: at the end, in the order they were said.
-  for (const words of input.held) {
-    if (onThread.has(words.messageId)) continue;
-    if (words.text.trim() === "" && words.images.length === 0) continue;
-    entries.push({
-      kind: "user",
-      id: `held:${words.id}`,
-      at: words.at,
-      text: words.text,
-      attachments: [],
-      pending: input.heldLong || words.recording !== null ? "held" : "sending",
-      localImages: words.images,
-    });
+  if (input.held.length > 0 && onThread !== null) {
+    for (let i = 0; i < input.held.length; i += 1) {
+      const words = input.held[i]!;
+      if (onThread.has(words.messageId)) continue;
+      if (words.text.trim() === "" && words.images.length === 0) continue;
+      const pending = input.heldLong || words.recording !== null ? "held" : "sending";
+      entries.push(getHeldEntry(words, pending));
+    }
   }
   if (input.compacting) {
-    entries.push({ kind: "compaction", id: "compacting", at: input.now, running: true });
+    if (lastCompactingEntry === null) {
+      lastCompactingEntry = { kind: "compaction", id: "compacting", at: input.now, running: true };
+    }
+    entries.push(lastCompactingEntry);
+  } else {
+    lastCompactingEntry = null;
   }
 
   // "New since you left": before the first thing from the brain or outside after the user was last here.
   if (input.lastSeenAt !== null) {
-    const index = entries.findIndex(
-      (entry) =>
-        entry.at > input.lastSeenAt! &&
-        (entry.kind === "assistant" || entry.kind === "result" || entry.kind === "agent"),
-    );
-    const userSince = entries.some((entry, at) => at < index && entry.kind === "user" && entry.at > input.lastSeenAt!);
+    const lastSeen = input.lastSeenAt;
+    let index = -1;
+    let userSince = false;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (entry.at <= lastSeen) continue;
+      if (entry.kind === "user") {
+        userSince = true;
+        break;
+      }
+      if (entry.kind === "assistant" || entry.kind === "result" || entry.kind === "agent") {
+        index = i;
+        break;
+      }
+    }
     if (index >= 0 && !userSince) {
-      entries.splice(index, 0, { kind: "since", id: "since", at: entries[index]!.at });
+      const at = entries[index]!.at;
+      if (lastSinceEntry === null || lastSinceEntry.at !== at) {
+        lastSinceEntry = { kind: "since", id: "since", at };
+      }
+      entries.splice(index, 0, lastSinceEntry);
     }
   }
 
   // A day line where the day changes (and at the top).
   const withDays: ChatEntry[] = [];
   let lastDay = "";
-  for (const entry of entries) {
-    const label = dayLabel(entry.at, input.now);
-    if (label !== lastDay && entry.at > 0) {
-      withDays.push({ kind: "day", id: `day:${label}:${entry.id}`, at: entry.at, label });
-      lastDay = label;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.at > 0) {
+      const label = dayLabelFast(entry.at, input.now);
+      if (label !== lastDay) {
+        withDays.push(getDayEntry(label, entry.id, entry.at));
+        lastDay = label;
+      }
     }
     withDays.push(entry);
   }

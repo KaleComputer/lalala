@@ -5,7 +5,7 @@ import "./streamerMode.css";
 const STORE = "lalala:streamer";
 const EVENT = "lalala:streamer";
 
-const readStreamerMode = () => {
+const readStoredStreamerMode = () => {
   try {
     return localStorage.getItem(STORE) === "on";
   } catch {
@@ -13,12 +13,36 @@ const readStreamerMode = () => {
   }
 };
 
+// Single module-level cache + window listener shared by every <StreamerText>, avoiding
+// O(rows) window listeners and localStorage reads during scroll and streaming.
+let streamerCached = typeof window !== "undefined" ? readStoredStreamerMode() : false;
+const streamerListeners = new Set<() => void>();
+let streamerBound = false;
+
+const syncStreamer = () => {
+  const next = readStoredStreamerMode();
+  if (next === streamerCached) return;
+  streamerCached = next;
+  for (const listener of streamerListeners) listener();
+};
+
+const readStreamerMode = () => (streamerBound ? streamerCached : readStoredStreamerMode());
+
 function subscribe(onChange: () => void) {
-  window.addEventListener("storage", onChange);
-  window.addEventListener(EVENT, onChange);
+  if (!streamerBound && typeof window !== "undefined") {
+    streamerBound = true;
+    streamerCached = readStoredStreamerMode();
+    window.addEventListener("storage", syncStreamer);
+    window.addEventListener(EVENT, syncStreamer);
+  }
+  streamerListeners.add(onChange);
   return () => {
-    window.removeEventListener("storage", onChange);
-    window.removeEventListener(EVENT, onChange);
+    streamerListeners.delete(onChange);
+    if (streamerListeners.size === 0 && streamerBound && typeof window !== "undefined") {
+      streamerBound = false;
+      window.removeEventListener("storage", syncStreamer);
+      window.removeEventListener(EVENT, syncStreamer);
+    }
   };
 }
 
@@ -30,6 +54,7 @@ export function setStreamerMode(on: boolean) {
   } catch {
     return;
   }
+  streamerCached = on;
   window.dispatchEvent(new Event(EVENT));
 }
 

@@ -87,8 +87,26 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
     return { ...current, inbox: event.inbox ?? current.inbox };
   }
   if (event.type === "row" && event.row) {
-    const rows = current.rows.filter((row) => row.item.id !== event.row!.item.id);
-    return { ...current, rows: [...rows, event.row] };
+    const id = event.row.item.id;
+    const prev = current.rows;
+    const len = prev.length;
+    // Streaming rows are almost always at the tail; scan backwards for O(1) hit and single copy.
+    let idx = -1;
+    for (let i = len - 1; i >= 0; i -= 1) {
+      if (prev[i]!.item.id === id) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === len - 1 && len > 0) {
+      const next = prev.slice();
+      next[idx] = event.row;
+      return { ...current, rows: next };
+    }
+    const next = prev.slice();
+    if (idx >= 0) next.splice(idx, 1);
+    next.push(event.row);
+    return { ...current, rows: next };
   }
   if (event.type === "asks") {
     return { ...current, asks: event.asks ?? [] };
