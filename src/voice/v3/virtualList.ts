@@ -53,8 +53,9 @@ export function estimateEntryHeight(entry: ChatEntry, viewportWidth: number, gap
         else files += 1;
       }
       if (imgs > 0) {
-        const picBoxW = Math.min(plateW, desktop ? 300 : 320) - 10;
-        h += imgs === 1 ? Math.round(picBoxW * 0.75) : Math.round(picBoxW * 0.5) * Math.ceil(imgs / 2);
+        // Pictures fill the column, one under the other, 4:3 until one has loaded at its own shape.
+        const picBoxW = colW - 10;
+        h += imgs * (Math.round(picBoxW * 0.75) + 4);
       }
       if (files > 0) h += files * 38;
       return h;

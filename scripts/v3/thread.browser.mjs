@@ -1,6 +1,6 @@
 // lalala v3: the chat shows the whole voice thread as T3 does: Telegram messages in (marked), what the
 // brain sent out with a send command (shown, never spoken), never its silent "..."; a spinner and a clock
-// while its turn runs (no words, gone when it ends); compact and reset in Settings, reset asking first.
+// while its turn runs (no words, gone when it ends); pictures whole and column-wide; compact and reset in Settings, reset asking first.
 // Starts its own lalala (temp state, its own port) and a headless, muted Chrome; the brain thread is a
 // fixture (scripts/v3/fixture.mjs). Run: node scripts/v3/thread.browser.mjs
 import * as NodePath from "node:path";
@@ -68,6 +68,33 @@ async function run(server, size) {
     check(turn.tgText === "are the builds green?" && turn.tgVia, `Telegram message without its tag, with a send icon (${turn.tgText})`);
     check(turn.sentText === "Yes, all green." && turn.sentVia, `what the brain sent shows with a send icon (${turn.sentText})`);
     check(!turn.silentRow, "a silent \"...\" turn shows no row and no time");
+
+    // Pictures whole: a wide screenshot at its own shape, uncropped, as wide as the column.
+    await ev(`
+      const now = Date.now();
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="#335"/><rect x="0" y="0" width="80" height="900" fill="#e8553e"/><rect x="1520" y="0" width="80" height="900" fill="#e8553e"/></svg>';
+      const url = "data:image/svg+xml," + encodeURIComponent(svg);
+      const rows = s.rows.concat([{ visibility: "local", item: { id: "shot1", type: "user_message", text: "see screenshot", streaming: false, parentItemId: null, messageId: "m-shot1", startedAt: new Date(now - 10_000).toISOString(), updatedAt: new Date(now - 10_000).toISOString(), runId: "rs1", attachments: [{ id: "shot1", type: "image", name: "shot.png", mimeType: "image/png", sizeBytes: 5000, url }] } }]);
+      applyBridgeEvent({ type: "hello", connected: true, error: null, workspaceRoot: s.workspaceRoot, shell: s.shell, rows, context: null, asks: [], agents: s.agents, inbox: { items: [], digestAt: null } });
+    `);
+    await chrome.until(`(() => { const t = [...document.querySelectorAll("[data-v3-thumb]")].at(-1); const r = t?.getBoundingClientRect(); return !!r && Math.abs(r.width / r.height - 16 / 9) < 0.03; })()`, "the screenshot at its own shape");
+    const pic = await chrome.page(`(() => {
+      const t = [...document.querySelectorAll("[data-v3-thumb]")].at(-1);
+      const r = t.getBoundingClientRect();
+      const col = document.querySelector(".v3-msgs").getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(document.querySelector(".v3-msgs")).paddingLeft) + parseFloat(getComputedStyle(document.querySelector(".v3-msgs")).paddingRight);
+      return { w: r.width, h: r.height, col: col.width - pad, fit: getComputedStyle(t.querySelector("img")).objectFit };
+    })()`);
+    check(pic.fit === "contain" && Math.abs(pic.w / pic.h - 16 / 9) < 0.03, `a picture shows whole at its own shape (${Math.round(pic.w)}×${Math.round(pic.h)}, ${pic.fit})`);
+    check(pic.w >= pic.col - 24, `a picture is as wide as the chat column (${Math.round(pic.w)} of ${Math.round(pic.col)} px)`);
+    await chrome.page(`[...document.querySelectorAll("[data-v3-thumb]")].at(-1).scrollIntoView({ block: "center" })`);
+    await sleep(200);
+    await chrome.screenshot(NodePath.join(SHOTS, `picture-${size.name}.png`));
+    await chrome.page(`[...document.querySelectorAll("[data-v3-thumb]")].at(-1).click()`);
+    await chrome.until(`!!document.querySelector("[data-v3-lightbox] img")`, "the picture full screen");
+    check(true, "a tap opens the picture full screen");
+    await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await chrome.until(`!document.querySelector("[data-v3-lightbox]")`, "the full picture closing");
 
     // Working: a spinner and a clock, no words; gone when the turn ends.
     check(!(await chrome.page(`!!document.querySelector("[data-v3-working]")`)), "no working clock while idle");

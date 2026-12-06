@@ -22,7 +22,15 @@ import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
-import { chatThumbUrl, findLocalFallbackUrl, retainLocalImageUrl, warmImageUrl } from "./imageCache";
+import {
+  chatThumbSrcSet,
+  chatThumbUrl,
+  findLocalFallbackUrl,
+  imageRatio,
+  rememberImageRatio,
+  retainLocalImageUrl,
+  warmImageUrl,
+} from "./imageCache";
 import Lightbox from "./Lightbox";
 import { showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
 import {
@@ -113,6 +121,9 @@ export const Chat = memo(function Chat({
   const [range, setRange] = useState<VersionedRange>(EMPTY_RANGE);
   const rangeRef = useRef<VirtualRange>(EMPTY_RANGE);
   const [lightbox, setLightbox] = useState<ChatAttachmentRef | null>(null);
+  // A picture took its own shape: its row is measured again (and the list kept where it was).
+  const [remeasured, setRemeasured] = useState(0);
+  const measureAllRef = useRef(false);
   const [dropping, setDropping] = useState(false);
   const addRef = useRef<AddFiles | null>(null);
 
@@ -194,7 +205,7 @@ export const Chat = memo(function Chat({
       if (!entry) continue;
       // Skip DOM layout read for static rows already measured at this viewport width.
       const prevMeasured = heights.get(entry.id);
-      if (prevMeasured !== undefined && !(entry.kind === "assistant" && entry.streaming)) continue;
+      if (prevMeasured !== undefined && !measureAllRef.current && !(entry.kind === "assistant" && entry.streaming)) continue;
       const actual = (node as HTMLElement).offsetHeight;
       if (actual <= 0) continue;
       const prev = prevMeasured ?? (offsets[idx + 1]! - offsets[idx]!);
@@ -210,6 +221,7 @@ export const Chat = memo(function Chat({
       }
     }
 
+    measureAllRef.current = false;
     if (firstChanged < n) {
       const vp = viewportRef.current;
       const gap = vp.width >= 900 ? 26 : 22;
@@ -235,7 +247,26 @@ export const Chat = memo(function Chat({
       const gapToEnd = list.scrollHeight - list.scrollTop - list.clientHeight;
       if (gapToEnd > 1) list.scrollTop = list.scrollHeight;
     }
-  }, [entries, sliceRange.start, sliceRange.end, streamingTailOnly]);
+  }, [entries, sliceRange.start, sliceRange.end, streamingTailOnly, remeasured]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a picture that loads at its own shape changes its row's height (DOM load events)
+  useEffect(() => {
+    const msgs = msgsRef.current;
+    if (!msgs) return;
+    const onLoad = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.tagName !== "IMG") return;
+      const row = target.closest<HTMLElement>(".v3-row");
+      const idx = row?.dataset.v3Idx;
+      if (idx === undefined) return;
+      const entry = prevEntriesRef.current[Number(idx)];
+      if (!entry || heightsRef.current.get(entry.id) === row!.offsetHeight) return;
+      measureAllRef.current = true;
+      setRemeasured((n) => n + 1);
+    };
+    msgs.addEventListener("load", onLoad, true);
+    return () => msgs.removeEventListener("load", onLoad, true);
+  }, []);
 
   // Keep viewport metrics fresh, clear cached heights on width change, and follow bottom on composer/stream growth.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows list & content size via ResizeObserver (outside React)
@@ -471,6 +502,9 @@ function ChatThumb({
   readonly onOpen: () => void;
 }) {
   const [shown, setShown] = useState(() => fallback ?? src);
+  // The picture at its own shape, uncropped: 4:3 until it has loaded once here, then its own.
+  const [ratio, setRatio] = useState(() => imageRatio(fullSrc));
+  const srcSet = shown === src ? chatThumbSrcSet(fullSrc) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- upgrades local blob preview to remote thumbnail once decoded
   useEffect(() => {
     if (fallback === null || shown === src) return;
@@ -497,12 +531,28 @@ function ChatThumb({
       type="button"
       className="v3-pic"
       data-v3-thumb=""
+      style={ratio === undefined ? undefined : { aspectRatio: String(ratio) }}
+      aria-label="Open the picture"
+      title="Open the picture"
       onPointerDown={() => {
         if (fullSrc !== src) warmImageUrl(fullSrc);
       }}
       onClick={onOpen}
     >
-      <img src={shown} alt="" loading="eager" decoding="async" fetchPriority="high" />
+      <img
+        src={shown}
+        srcSet={srcSet ?? undefined}
+        sizes={srcSet ? "(min-width: 900px) 760px, 100vw" : undefined}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onLoad={(event) => {
+          const img = event.currentTarget;
+          rememberImageRatio(fullSrc, img.naturalWidth, img.naturalHeight);
+          const next = imageRatio(fullSrc);
+          if (next !== undefined && next !== ratio) setRatio(next);
+        }}
+      />
     </button>
   );
 }
@@ -542,7 +592,7 @@ function Attachments({
   return (
     <>
       {pictures.length > 0 ? (
-        <div className="v3-pics" data-count={Math.min(pictures.length, 2)}>
+        <div className="v3-pics">
           {pictures.map((picture) => (
             <ChatThumb
               key={picture.key}

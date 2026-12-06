@@ -134,7 +134,8 @@ async function run(server, size) {
     // ── messages, stream minimalism, timestamps below, grouped card line, reading-font results ──
     const messages = await chrome.page(`(() => {
       const list = document.querySelector(".v3-msgs").getBoundingClientRect();
-      const meMsg = [...document.querySelectorAll("[data-v3-message='user']")].at(-1);
+      // A words-only message (one with pictures is as wide as the column).
+      const meMsg = [...document.querySelectorAll("[data-v3-message='user']")].filter((m) => !m.querySelector("[data-pics]")).at(-1);
       const mePlate = meMsg.querySelector(".v3-plate");
       const me = mePlate.getBoundingClientRect();
       const meTime = meMsg.querySelector(".v3-meta");
@@ -254,7 +255,7 @@ async function run(server, size) {
 
     // ── pictures: fixed boxes, a tap opens the full one ──
     const thumb = await chrome.page(`(() => { const t = [...document.querySelectorAll("[data-v3-thumb]")].at(-1); const r = t.getBoundingClientRect(); return { w: r.width, h: r.height, ratio: getComputedStyle(t).aspectRatio }; })()`);
-    check(thumb.w > 100 && Math.abs(thumb.w / thumb.h - 4 / 3) < 0.05, `picture in a fixed 4:3 box (${Math.round(thumb.w)}×${Math.round(thumb.h)})`);
+    check(thumb.w > 100 && Math.abs(thumb.w / thumb.h - 4 / 3) < 0.05, `picture whole at its own 4:3 shape (${Math.round(thumb.w)}×${Math.round(thumb.h)})`);
     check(await chrome.page(`!!document.querySelector("[data-v3-file]")`), "file as a named line");
     await chrome.page(`[...document.querySelectorAll("[data-v3-thumb]")].at(-1).scrollIntoView({ block: "center" })`);
     await chrome.page(`[...document.querySelectorAll("[data-v3-thumb]")].at(-1).click()`);

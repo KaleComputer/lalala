@@ -427,8 +427,10 @@
   /* The cut corners stay; the line is the plate's own colour, so no outline shows. */
   --cut-line: var(--v3-plate);
 }
+/* A message with pictures is as wide as the column, so a screenshot reads whole. */
 .v3-plate[data-pics] {
-  width: min(82%, 320px);
+  width: 100%;
+  max-width: 100%;
   padding: 5px 5px 10px;
 }
 .v3-plate[data-pics] p {
@@ -441,30 +443,26 @@
 .v3-me[data-pending="held"] .v3-meta {
   color: var(--v3-yellow);
 }
-/* Pictures in boxes of known size: one wide, or two a row in squares; the full one opens on a tap. */
+/* Pictures whole, at their own shape (4:3 until one has loaded), one under the other, never cropped;
+   a very tall one stops at 75% of the screen and shows whole inside it. The full one opens on a tap. */
 .v3-pics {
   display: grid;
   grid-template-columns: 1fr;
   gap: 4px;
 }
-.v3-pics[data-count="2"] {
-  grid-template-columns: 1fr 1fr;
-}
 .v3-pic {
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
+  max-height: 75dvh;
   overflow: hidden;
   background: var(--v3-deep);
-}
-.v3-pics[data-count="2"] .v3-pic {
-  aspect-ratio: 1;
 }
 .v3-pic img {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 .v3-file {
   display: flex;
@@ -939,7 +937,7 @@
     max-width: 70%;
   }
   .v3-plate[data-pics] {
-    width: 300px;
+    max-width: 100%;
   }
   .v3-bottom {
     padding: 6px 0 18px;
