@@ -524,6 +524,8 @@ export function projectTopLevelThreadShell(
   nowIso = new Date().toISOString(),
 ): AgentRun | null {
   if (!isTopLevelThread(thread)) return null;
+  // A settled thread is done with (T3's Settle): it leaves the list, unless it is running again.
+  if (thread.settledAt != null && !isShellThreadActive(thread)) return null;
   const title = firstString(
     hasSpecificThreadTitle(thread.title) ? thread.title : null,
     hasSpecificThreadTitle(prev?.title) ? prev?.title : null,

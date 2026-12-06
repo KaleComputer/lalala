@@ -527,6 +527,12 @@ test("isTopLevelThread and projectTopLevelThreadShell track all titled first-lev
   assert.equal(projectedBeta.startedAt, "2026-11-24T14:59:01.000Z"); // uses activityRunStartedAt, not 4-day-old createdAt
   assert.equal(projectedBeta.completedAt, null);
 
+  // A settled thread leaves the list (T3's Settle), live; one that runs again comes back.
+  const settledIdle = { ...betaLead, activeRunId: null, activityRunStatus: "completed", status: "completed", settledAt: "2026-11-25T10:00:00.000Z" };
+  assert.equal(projectTopLevelThreadShell(projectedBeta, settledIdle, null), null);
+  assert.equal(projectTopLevelThreadShell(projectedBeta, shellThreadFromUpdate("settled", { ...settledIdle, settledAt: null }), null), null);
+  assert.ok(projectTopLevelThreadShell(undefined, { ...betaLead, settledAt: "2026-11-25T10:00:00.000Z" }, null), "running again: back in the list");
+
   // Subagents, nested subagents, archived/deleted, and untitled threads are excluded.
   assert.equal(
     isTopLevelThread({
@@ -574,8 +580,8 @@ test("isTopLevelThread and projectTopLevelThreadShell track all titled first-lev
   };
   assert.equal(isShellThreadWaiting(staleSettled), false);
   assert.equal(isShellThreadActive(staleSettled), false);
-  const projectedStale = projectTopLevelThreadShell(undefined, staleSettled, null);
-  assert.equal(projectedStale?.status, "completed");
+  // …and, settled, it is out of the list.
+  assert.equal(projectTopLevelThreadShell(undefined, staleSettled, null), null);
 
   // Unsettled top-level thread waiting on subagents transitions cleanly waiting -> running -> completed.
   const voiceWaiting = {
@@ -613,14 +619,13 @@ test("isTopLevelThread and projectTopLevelThreadShell track all titled first-lev
     latestRunCompletedAt: "2026-11-24T14:59:45.000Z",
     updatedAt: "2026-11-24T14:59:45.000Z",
   });
-  voice = projectTopLevelThreadShell(voice ?? undefined, settledUpdate, null);
-  assert.equal(voice?.status, "completed");
-  assert.equal(voice?.completedAt, "2026-11-24T14:59:45.000Z");
+  // Settled (it moved out of "active"): out of the list.
+  assert.equal(projectTopLevelThreadShell(voice ?? undefined, settledUpdate, null), null);
 
   // Running threads sort ahead of waiting threads, followed by recent finished.
-  assert.ok(projectedStale);
+  const projectedDone = { ...projectedBeta, id: "9ab5ac51-stale", status: "completed", completedAt: "2026-10-19T09:23:16.503Z" };
   const sorted = sortAgents([
-    projectedStale,
+    projectedDone,
     { ...projectedBeta, id: "wait-1", status: "waiting", startedAt: "2026-11-24T15:00:00.000Z" },
     { ...projectedBeta, id: "run-1", status: "running", startedAt: "2026-11-24T14:59:00.000Z" },
   ]);
@@ -730,7 +735,6 @@ test("createBrowserDelegateTracker tracks all active top-level threads across pr
     [
       [betaLeadId, "running"],
       [brainId, "waiting"],
-      ["top-stale", "completed"],
     ],
   );
   assert.equal(tracker.view().filter(isActiveAgent).length, 2);
@@ -760,7 +764,7 @@ test("createBrowserDelegateTracker tracks all active top-level threads across pr
   assert.equal(tracker.view().filter(isActiveAgent).length, 3);
   assert.equal(tracker.view()[0]?.id, researchLeadId);
 
-  // 4) Beta lead settles -> transitions to completed (stays in recent list, leaves Active).
+  // 4) Beta lead settles -> leaves the list (and Active), live.
   shellStream.onChunk({
     kind: "thread.updated",
     location: "settled",
@@ -772,7 +776,7 @@ test("createBrowserDelegateTracker tracks all active top-level threads across pr
       updatedAt: "2026-11-24T15:01:00.000Z",
     },
   });
-  assert.equal(tracker.view().find((t) => t.id === betaLeadId)?.status, "completed");
+  assert.equal(tracker.view().some((t) => t.id === betaLeadId), false);
   assert.equal(tracker.view().filter(isActiveAgent).length, 2);
 
   // 5) Archived or removed thread drops out completely.
