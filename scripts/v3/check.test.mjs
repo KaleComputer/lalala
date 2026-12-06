@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chatReplyText, chatUserText } from "../../src/voice/chatText.ts";
+import { chatLinks, chatReplyText, chatUserText } from "../../src/voice/chatText.ts";
 import {
   buildOffsets,
   computeRange,
@@ -586,4 +586,35 @@ test("onAir: multi-sentence caption and word highlight track AudioContext clock,
   assert.equal(t3End?.state.previous, s2);
   assert.equal(t3End?.state.current, s3);
   assert.equal(t3End?.state.wordIndex, 2);
+});
+
+test("chat links: bare, <…> and markdown http(s) links become links; the sentence's punctuation stays out", () => {
+  assert.deepEqual(chatLinks("Here: https://claude.ai/artifact/R3yKv96CiauPjWKND2PwWA."), [
+    { text: "Here: " },
+    { text: "https://claude.ai/artifact/R3yKv96CiauPjWKND2PwWA", href: "https://claude.ai/artifact/R3yKv96CiauPjWKND2PwWA" },
+    { text: "." },
+  ]);
+  assert.deepEqual(chatLinks("See [the doc](https://example.com/a?b=1#c) now"), [
+    { text: "See " },
+    { text: "the doc", href: "https://example.com/a?b=1#c" },
+    { text: " now" },
+  ]);
+  assert.deepEqual(chatLinks("(at https://example.com/x) and <http://a.io/y>"), [
+    { text: "(at " },
+    { text: "https://example.com/x", href: "https://example.com/x" },
+    { text: ") and " },
+    { text: "http://a.io/y", href: "http://a.io/y" },
+  ]);
+  assert.deepEqual(chatLinks("[Foo](https://en.wikipedia.org/wiki/Foo_(bar))"), [
+    { text: "Foo", href: "https://en.wikipedia.org/wiki/Foo_(bar)" },
+  ]);
+  assert.deepEqual(chatLinks("https://en.wikipedia.org/wiki/Foo_(bar), ok"), [
+    { text: "https://en.wikipedia.org/wiki/Foo_(bar)", href: "https://en.wikipedia.org/wiki/Foo_(bar)" },
+    { text: ", ok" },
+  ]);
+  // Not http(s): stays words (no javascript:, file or t3-context links).
+  assert.deepEqual(chatLinks("[x](javascript:alert(1)) [y](t3-context://v1/a) ftp://h/z https:// done"), [
+    { text: "[x](javascript:alert(1)) [y](t3-context://v1/a) ftp://h/z https:// done" },
+  ]);
+  assert.deepEqual(chatLinks("no links here"), [{ text: "no links here" }]);
 });

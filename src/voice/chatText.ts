@@ -49,3 +49,63 @@ export function chatReplyText(text: string, streaming = false): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
+
+/** A piece of a chat message: plain words, or a link (its shown words and where it goes). */
+export type ChatTextPart = { readonly text: string; readonly href?: string };
+
+/**
+ * Where links start: a markdown link `[words](http…)` (one level of parentheses inside the URL,
+ * as in Wikipedia's), an autolink `<http…>`, or a bare http(s) URL.
+ */
+const LINK =
+  /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)|<(https?:\/\/[^\s<>]+)>|(https?:\/\/[^\s<>"'`]+)/gi;
+/** What usually closes the sentence around a bare URL, not the URL itself. */
+const URL_TAIL = /[.,;:!?'"*_]+$/;
+
+/** A bare URL without the punctuation after it, and without a closing bracket it never opened. */
+function trimBareUrl(url: string): string {
+  let out = url;
+  for (;;) {
+    const before = out;
+    out = out.replace(URL_TAIL, "");
+    for (const [open, close] of [["(", ")"], ["[", "]"], ["{", "}"]] as const) {
+      while (out.endsWith(close) && out.split(close).length > out.split(open).length) out = out.slice(0, -1);
+    }
+    if (out === before) return out;
+  }
+}
+
+/**
+ * The message cut into words and links, for the chat to draw http(s) links as links. Only for
+ * what is shown: what is spoken never goes through here, so a link's words are never read out.
+ */
+export function chatLinks(text: string): ChatTextPart[] {
+  const parts: ChatTextPart[] = [];
+  let last = 0;
+  const push = (part: ChatTextPart) => {
+    if (part.text === "") return;
+    const prev = parts.at(-1);
+    if (part.href === undefined && prev !== undefined && prev.href === undefined) {
+      parts[parts.length - 1] = { text: prev.text + part.text };
+    } else parts.push(part);
+  };
+  for (const match of text.matchAll(LINK)) {
+    const at = match.index;
+    const [whole, label, mdUrl, angleUrl, bareUrl] = match;
+    let end = at + whole.length;
+    let link: ChatTextPart;
+    if (mdUrl !== undefined) link = { text: label!.trim() || mdUrl, href: mdUrl };
+    else if (angleUrl !== undefined) link = { text: angleUrl, href: angleUrl };
+    else {
+      const url = trimBareUrl(bareUrl!);
+      end = at + url.length;
+      if (!/^https?:\/\/[^/?#\s]/i.test(url)) continue;
+      link = { text: url, href: url };
+    }
+    push({ text: text.slice(last, at) });
+    push(link);
+    last = end;
+  }
+  push({ text: text.slice(last) });
+  return parts;
+}

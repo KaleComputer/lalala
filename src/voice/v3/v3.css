@@ -1159,3 +1159,22 @@
 .v3-ai[data-agent-link]:hover .v3-agent-link {
   color: var(--v3-ink-dim);
 }
+
+/* Links in messages (v3/LinkedText.tsx): open in a new tab; a long press still opens the message
+   menu (no system link callout), and a long URL wraps instead of widening the column. */
+.v3-link {
+  color: var(--v3-cyan);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.v3-link:hover {
+  text-decoration-thickness: 2px;
+}
+.v3-link:focus-visible {
+  outline: 2px solid var(--v3-cyan);
+  outline-offset: 2px;
+}

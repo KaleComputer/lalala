@@ -6,6 +6,7 @@ import { StreamerText } from "../streamerMode";
 import { formatClock } from "./chatModel";
 import { type FleetRun, runTime } from "./fleets";
 import { Icon } from "./Icon";
+import { LinkedText } from "./LinkedText";
 
 type ThreadRow = {
   readonly id: string;
@@ -156,7 +157,7 @@ export function AgentThread({
         {thread?.rows.map((row) => (
           <div key={row.id} className="v3-thread-msg" data-role={row.role} data-v3-thread-msg={row.role}>
             <p>
-              <StreamerText text={row.text} />
+              <LinkedText text={row.text} />
             </p>
             <span className="v3-meta">{row.at ? formatClock(Date.parse(row.at)) : ""}</span>
           </div>

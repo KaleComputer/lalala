@@ -22,6 +22,7 @@ import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
+import { LinkedText } from "./LinkedText";
 import {
   chatThumbSrcSet,
   chatThumbUrl,
@@ -719,12 +720,12 @@ function UserMessage({
         {pictures ? <Attachments attachments={entry.attachments} local={entry.localImages ?? []} onOpen={onOpen} /> : null}
         {quote !== null ? (
           <blockquote className="v3-quote" data-v3-quote="">
-            <StreamerText text={quote} />
+            <LinkedText text={quote} />
           </blockquote>
         ) : null}
         {words !== "" ? (
           <p>
-            <StreamerText text={words} />
+            <LinkedText text={words} />
           </p>
         ) : null}
       </div>
@@ -755,7 +756,7 @@ function SentMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind: "se
         ) : null}
         {entry.text !== "" ? (
           <p>
-            <StreamerText text={entry.text} />
+            <LinkedText text={entry.text} />
           </p>
         ) : null}
       </div>
@@ -821,7 +822,7 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
     >
       {entry.text !== "" ? (
         <p>
-          <StreamerText text={entry.text} />
+          <LinkedText text={entry.text} />
           {entry.streaming ? <span className="v3-caret" aria-hidden="true" /> : null}
         </p>
       ) : null}
