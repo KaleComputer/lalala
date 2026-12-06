@@ -1,7 +1,8 @@
-// lalala v3: the composer's box holds the + and the send, grows upward with one layout at every
-// height, and the list keeps its bottom gap (the last time fully shown above the composer) while it
-// grows, shrinks and later on. Starts its own lalala (temp state, its own port) and a headless, muted
-// Chrome; the brain thread is a fixture (scripts/v3/fixture.mjs).
+// lalala v3: the composer lies over the chat's end. Its box holds the + over the send on the right,
+// is tall from the start and grows upward over the chat (the chat never moves); at rest the list
+// keeps the last time whole above it. Reading further up, a button jumps to the end, and new
+// messages leave the reader where they are. Starts its own lalala (temp state, its own port) and a
+// headless, muted Chrome; the brain thread is a fixture (scripts/v3/fixture.mjs).
 // Run: node scripts/v3/composer.browser.mjs   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
 import * as NodePath from "node:path";
 
@@ -21,34 +22,33 @@ const check = (ok, what) => {
   console.log(`${ok ? "  ok  " : "  FAIL"} ${what}`);
 };
 
-// The gap between the last thing in the list and the composer box, and whether the last time shows whole.
 const GEOM = `(() => {
   const list = document.querySelector("[data-v3-list]");
   const box = document.querySelector("[data-v3-composer-box]");
   const plus = document.querySelector("[data-v3-plus]");
   const send = document.querySelector("[data-v3-composer] .v3-send");
   const field = document.querySelector("[data-v3-composer] textarea");
-  // The last thing in the list (a message's time, as in the chat), its own box without the row's spacing.
-  const last = [...document.querySelector(".v3-msgs").children].filter((el) => !el.classList.contains("v3-spacer")).at(-1);
+  // The last thing in the list (a message's time), its own box without the row's spacing.
+  const last = [...document.querySelector(".v3-msgs").children].filter((el) => !el.classList.contains("v3-spacer") && el.offsetHeight > 0).at(-1);
   const lastMeta = (last?.querySelector(".v3-meta:last-of-type") ?? last)?.getBoundingClientRect();
-  const lr = list.getBoundingClientRect();
   const br = box.getBoundingClientRect();
   const pr = plus.getBoundingClientRect();
   const sr = send.getBoundingClientRect();
   const fr = field.getBoundingClientRect();
   return {
     atEnd: list.scrollHeight - list.scrollTop - list.clientHeight,
-    metaToList: lr.bottom - (lastMeta?.bottom ?? 0),
-    listBottom: lr.bottom,
+    scrollTop: list.scrollTop,
+    listH: list.clientHeight,
+    lastTop: lastMeta?.top ?? 0,
+    gap: br.top - (lastMeta?.bottom ?? 0),
     boxTop: br.top,
     boxH: br.height,
     boxBottom: br.bottom,
     plusInBox: pr.left >= br.left && pr.right <= br.right && pr.top >= br.top && pr.bottom <= br.bottom,
-    plusBottom: pr.bottom,
+    plusOverSend: Math.abs(pr.left - sr.left) <= 1 && pr.bottom <= sr.top,
+    rightOfField: pr.left >= fr.right,
     sendBottom: sr.bottom,
-    fieldBottom: fr.bottom,
-    fieldLeft: fr.left,
-    plusRight: pr.right,
+    jump: !!document.querySelector("[data-v3-jump]"),
   };
 })()`;
 
@@ -58,55 +58,66 @@ async function run(server, size) {
   try {
     await chrome.size(size.width, size.height, size.mobile);
     await chrome.cdp("Network.enable");
-    await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*"] });
+    await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*", "*/__lalala/t3/send*"] });
     await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: beforeLoadSource() });
     await chrome.navigate(server.url);
     await chrome.until(`!!document.querySelector("[data-v3-composer] textarea") && !document.getElementById("lala-boot")`, "the chat");
     await chrome.page(seedSource({ turns: 40 }));
     await chrome.until(`document.querySelectorAll("[data-v3-message]").length > 10`, "the seeded messages");
+    const ev = (body) => chrome.page(`(async () => { const { applyBridgeEvent, bridgeState } = await import("/src/t3/bridge.ts"); const s = bridgeState(); ${body} })()`);
     // As in the chat: no card waiting, a message is the last thing.
-    await chrome.page(`(async () => {
-      const { applyBridgeEvent, bridgeState } = await import("/src/t3/bridge.ts");
-      const s = bridgeState();
-      applyBridgeEvent({ type: "hello", connected: s.connected, error: null, workspaceRoot: s.workspaceRoot, shell: s.shell, rows: s.rows, context: null, asks: [], agents: s.agents, inbox: { items: [], digestAt: null } });
-    })()`);
+    await ev(`applyBridgeEvent({ type: "hello", connected: true, error: null, workspaceRoot: s.workspaceRoot, shell: s.shell, rows: s.rows, context: null, asks: [], agents: s.agents, inbox: { items: [], digestAt: null } });`);
     await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event("scroll")); })()`);
     await sleep(600);
 
     const base = await chrome.page(GEOM);
-    check(base.plusInBox, "the + is inside the composer box");
-    check(Math.abs(base.plusBottom - base.sendBottom) <= 1, `the + and send share the bottom line (${base.plusBottom.toFixed(1)} vs ${base.sendBottom.toFixed(1)})`);
-    check(base.atEnd <= 2 && base.metaToList >= 16, `at rest: list at its end, last time whole with a gap (${base.metaToList.toFixed(1)} px)`);
+    check(base.plusInBox && base.plusOverSend && base.rightOfField, "the + is inside the box, over the send, right of the field");
+    check(base.boxH >= 90, `the box is tall from the start (${base.boxH.toFixed(0)} px)`);
+    check(base.atEnd <= 2 && base.gap >= 16, `at rest: the last time shows whole above the composer (${base.gap.toFixed(1)} px)`);
+    check(!base.jump, "no jump button at the end");
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-rest.png`));
 
     await chrome.page(`document.querySelector("[data-v3-composer] textarea").focus()`);
     const steps = [];
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       await chrome.cdp("Input.insertText", { text: i === 0 ? "i think the add button on the left does not feel connected to the rest of the textbox." : " also when the textbox gets larger there is a layout shift." });
       await sleep(120);
       steps.push(await chrome.page(GEOM));
     }
     const grown = steps.at(-1);
-    check(grown.boxH > base.boxH + 20, `the box grows with the text (${base.boxH.toFixed(0)} → ${grown.boxH.toFixed(0)} px)`);
-    check(steps.every((g) => Math.abs(g.boxBottom - base.boxBottom) <= 1), `it grows upward: the box's bottom stays put (${steps.map((g) => g.boxBottom.toFixed(0)).join(", ")})`);
-    // Each step grows only by the new lines (22px each), never by a jump in the layout.
+    check(grown.boxH > base.boxH, `long words: the box grows (${base.boxH.toFixed(0)} → ${grown.boxH.toFixed(0)} px)`);
+    check(steps.every((g) => Math.abs(g.boxBottom - base.boxBottom) <= 1), "it grows upward: the box's bottom stays put");
     const jumps = steps.map((g, i) => g.boxH - (i === 0 ? base.boxH : steps[i - 1].boxH));
-    check(jumps.every((d) => d >= -1 && d % 22 <= 1.5), `grows a line (22 px) at a time, no layout jump (${jumps.map((d) => d.toFixed(0)).join(", ")})`);
-    check(steps.every((g) => Math.abs(g.plusBottom - g.sendBottom) <= 1 && g.plusInBox), "the + and send stay on the bottom line inside the box");
-    check(steps.every((g) => g.atEnd <= 2 && Math.abs(g.metaToList - base.metaToList) <= 1), `growing: the list stays at its end, last time whole (${steps.map((g) => g.metaToList.toFixed(0)).join(", ")} px)`);
+    check(jumps.every((d) => d >= -1 && d % 22 <= 1.5), `a line (22 px) at a time, no layout jump (${jumps.map((d) => d.toFixed(0)).join(", ")})`);
+    check(steps.every((g) => g.plusOverSend && g.plusInBox && Math.abs(g.sendBottom - base.sendBottom) <= 1), "the + and send stay at the box's bottom right");
+    check(steps.every((g) => Math.abs(g.lastTop - base.lastTop) <= 1 && g.scrollTop === base.scrollTop && g.listH === base.listH), "the chat never moves: the composer grows over it");
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-grown.png`));
 
-    await sleep(4_000);
+    await sleep(3_000);
     const later = await chrome.page(GEOM);
-    check(Math.abs(later.metaToList - grown.metaToList) <= 1 && later.atEnd <= 2, `later on: the bottom gap holds (${grown.metaToList.toFixed(1)} → ${later.metaToList.toFixed(1)} px)`);
+    check(Math.abs(later.lastTop - base.lastTop) <= 1, "later on: the chat is still where it was");
 
     await chrome.page(`(() => { const f = document.querySelector("[data-v3-composer] textarea"); f.select(); })()`);
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
     await sleep(300);
     const cleared = await chrome.page(GEOM);
-    check(Math.abs(cleared.boxH - base.boxH) <= 1, `cleared: the box is back to one line (${cleared.boxH.toFixed(0)} px)`);
-    check(cleared.atEnd <= 2 && Math.abs(cleared.metaToList - base.metaToList) <= 1, `cleared: the bottom gap is as at rest (${cleared.metaToList.toFixed(1)} px)`);
+    check(Math.abs(cleared.boxH - base.boxH) <= 1 && Math.abs(cleared.gap - base.gap) <= 1, `cleared: the box and the gap are as at rest (${cleared.gap.toFixed(1)} px)`);
+
+    // Reading further up: a jump button; new messages leave the reader where they are.
+    await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop = l.scrollHeight - l.clientHeight - 900; l.dispatchEvent(new Event("scroll")); })()`);
+    await chrome.until(`!!document.querySelector("[data-v3-jump]")`, "the jump button");
+    const before = await chrome.page(`document.querySelector("[data-v3-list]").scrollTop`);
+    await ev(`const now = new Date().toISOString(); applyBridgeEvent({ type: "row", row: { visibility: "local", item: { id: "late1", type: "assistant_message", text: "A new reply arrives while you read further up, long enough to take a few lines of the chat column.", streaming: false, parentItemId: null, startedAt: now, updatedAt: now, runId: "rl" } } });`);
+    await sleep(500);
+    const after = await chrome.page(`document.querySelector("[data-v3-list]").scrollTop`);
+    check(Math.abs(after - before) <= 1, `a new message leaves the reader where they are (${before} → ${after})`);
+    const jumpIcon = await chrome.page(`(() => { const b = document.querySelector("[data-v3-jump]"); return b.textContent.trim() === "" && !!b.querySelector("svg") && !!b.getAttribute("aria-label"); })()`);
+    check(jumpIcon, "the jump button is icon-only");
+    await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-jump.png`));
+    await chrome.click("[data-v3-jump]");
+    await chrome.until(`(() => { const l = document.querySelector("[data-v3-list]"); return l.scrollHeight - l.scrollTop - l.clientHeight <= 2 && !document.querySelector("[data-v3-jump]"); })()`, "the end");
+    check(true, "the jump button takes the reader to the latest and goes");
   } finally {
     await chrome.close();
   }

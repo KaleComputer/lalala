@@ -117,9 +117,12 @@ try {
   await chrome.cdp("DOM.setFileInputFiles", { nodeId, files: [picture, notes] });
   await settled();
   check(uploads === 1, `the file uploads once (${uploads})`);
+  // The words get only the added picture's and file's names, where the cursor was (the end).
+  const NAMED = await chrome.page(`${FIELD}.value`);
+  check(/^half a thought about the pricing page, keep the middle plan \[image: [^\]]+\] \[file: notes\.txt\] $/.test(NAMED), `the words get the picture's and file's names at the cursor (${NAMED})`);
   await sleep(400);
   const saved = await chrome.page(`localStorage.getItem("lalala:v3:draft:text")`);
-  check(saved === WORDS, "the words are on disk shortly after typing");
+  check(saved === NAMED, "the words are on disk shortly after typing");
 
   // ── tab switches ──
   for (const name of ["canvas", "agents"]) {
@@ -128,7 +131,7 @@ try {
     await tab("chat");
     await settled();
     const d = await draft();
-    check(whole(d, WORDS), `back from ${name}: words, picture and file are all there (${show(d)})`);
+    check(whole(d, NAMED), `back from ${name}: words, picture and file are all there (${show(d)})`);
   }
   check(uploads === 1, `a tab switch never uploads the file again (${uploads})`);
 
@@ -142,7 +145,7 @@ try {
   await settled();
   {
     const d = await draft();
-    check(whole(d, WORDS), `after a call: words, picture and file are all there (${show(d)})`);
+    check(whole(d, NAMED), `after a call: words, picture and file are all there (${show(d)})`);
   }
 
   // ── reload ──
@@ -151,7 +154,7 @@ try {
   await settled();
   {
     const d = await draft();
-    check(whole(d, WORDS), `after a reload: words, picture (shown) and file (uploaded again) are back (${show(d)})`);
+    check(whole(d, NAMED), `after a reload: words, picture (shown) and file (uploaded again) are back (${show(d)})`);
   }
   check(uploads === 2, `the restored file uploads again for a fresh T3 attachment (${uploads})`);
 
@@ -169,7 +172,7 @@ try {
   await settled();
   {
     const d = await draft();
-    check(whole(d, WORDS + MORE), `after a crashed tab: the words typed just before, picture and file are back (${show(d)})`);
+    check(whole(d, NAMED + MORE), `after a crashed tab: the words typed just before, picture and file are back (${show(d)})`);
   }
 
   // ── remove one, then send: the draft is gone, also after a reload ──

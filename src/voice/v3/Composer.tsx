@@ -21,6 +21,7 @@ import {
   draftText,
   flushDraftText,
   noteDraftText,
+  type DraftItem,
   removeDraftItem,
   restoreDraftItems,
   setDraftProblemSink,
@@ -31,7 +32,12 @@ import { rememberSentImages } from "./imageCache";
 
 const isImage = (file: File) => file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name);
 const MAX_FILE_MB = PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024;
-const BASE_HEIGHT = 36;
+/** How an added picture or file shows in the words: only its name, where it was added. */
+const attachmentName = (kind: "image" | "file", name: string) =>
+  `[${kind}: ${name || (kind === "image" ? "picture" : "file")}]`;
+
+// The field starts tall (the + and send stacked beside it), so it never jumps on its first wrap.
+const BASE_HEIGHT = 80;
 // A phone's Enter makes a new line (its send is the button); a keyboard's sends, Shift+Enter breaks.
 const coarse = () => window.matchMedia("(pointer: coarse)").matches;
 
@@ -264,9 +270,9 @@ export const Composer = memo(function Composer(props: {
       const lineHeight = Number.parseFloat(style.lineHeight) || 22;
       const fontFamily = style.fontFamily || "ui-sans-serif, system-ui, -apple-system, sans-serif";
       const boxWidth = box.clientWidth || Math.max(200, window.innerWidth - 90);
-      // One layout at every height (no jump when it grows): 8px padding each side, the + and send
-      // (36px each) with an 8px gap each, and the field's 4px horizontal padding = 108px.
-      const singleWidth = Math.max(80, boxWidth - 108);
+      // One layout at every height (no jump when it grows): 8px padding each side, the + over the
+      // send (36px) with an 8px gap, and the field's 4px horizontal padding = 64px.
+      const singleWidth = Math.max(80, boxWidth - 64);
       const grownWidth = singleWidth;
       const vvH = window.visualViewport?.height;
       const vh = typeof vvH === "number" && vvH > 0 ? vvH : window.innerHeight;
@@ -307,6 +313,33 @@ export const Composer = memo(function Composer(props: {
     syncField(field);
   }, []);
 
+  /** The words get only an added picture's or file's name, where the cursor is (else at the end). */
+  const insertName = (name: string) => {
+    const field = fieldRef.current;
+    if (!field) return;
+    const focused = document.activeElement === field;
+    const start = focused ? field.selectionStart : field.value.length;
+    const end = focused ? field.selectionEnd : field.value.length;
+    const before = field.value.slice(0, start);
+    const space = before === "" || /\s$/.test(before) ? "" : " ";
+    field.setRangeText(`${space}${name} `, start, end, "end");
+    noteDraftText(field.value);
+    syncField(field);
+  };
+  /** Removing a picture or file takes its name out of the words too. */
+  const removeItem = (item: DraftItem) => {
+    removeDraftItem(item.id);
+    const field = fieldRef.current;
+    if (!field) return;
+    const name = attachmentName(item.kind, item.kind === "image" ? item.file.name : item.name);
+    const at = field.value.indexOf(name);
+    if (at < 0) return;
+    const after = field.value.slice(at + name.length).startsWith(" ") ? 1 : 0;
+    field.setRangeText("", at, at + name.length + after, "end");
+    noteDraftText(field.value);
+    syncField(field);
+  };
+
   const add = async (incoming: ReadonlyArray<File>) => {
     if (incoming.length === 0) return;
     setProblem(null);
@@ -315,7 +348,10 @@ export const Composer = memo(function Composer(props: {
         if (!props.canUpload) setProblem("Pictures only here");
         else if (file.size === 0) setProblem("Empty file");
         else if (file.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) setProblem(`File too large (${MAX_FILE_MB} MB max)`);
-        else addDraftFile(file);
+        else {
+          addDraftFile(file);
+          insertName(attachmentName("file", file.name));
+        }
         continue;
       }
       // Made small for the send (HEIC too) by code that loads with the first picture.
@@ -328,6 +364,7 @@ export const Composer = memo(function Composer(props: {
         continue;
       }
       addDraftImage(result.file);
+      insertName(attachmentName("image", result.file.name || file.name));
     }
     fieldRef.current?.focus({ preventScroll: true });
   };
@@ -460,18 +497,18 @@ export const Composer = memo(function Composer(props: {
       aria-label="Message composer"
     >
       <div className="v3-composer-frame" data-v3-composer-frame="">
-        <div ref={boxRef} className="v3-composer-box" data-cut="" data-v3-composer-box="">
+        {/* Pictures and files wait outside the box, at its top right; the words hold only their names. */}
         {picked.length > 0 ? (
           <div className="v3-atts" data-v3-attachments="">
             {picked.map((item) =>
               item.kind === "image" ? (
-                <div key={item.id} className="v3-att" data-v3-attachment="image">
+                <div key={item.id} className="v3-att" data-cut="" data-v3-attachment="image">
                   <img src={item.url} alt="" width={52} height={52} decoding="async" />
                   <button
                     type="button"
                     className="v3-att-x"
                     aria-label="Remove picture"
-                    onClick={() => removeDraftItem(item.id)}
+                    onClick={() => removeItem(item)}
                   >
                     <Icon name="x" />
                   </button>
@@ -480,6 +517,7 @@ export const Composer = memo(function Composer(props: {
                 <div
                   key={item.id}
                   className="v3-att v3-att-file"
+                  data-cut=""
                   data-v3-attachment="file"
                   data-failed={item.error === null ? undefined : ""}
                   title={item.name}
@@ -493,7 +531,7 @@ export const Composer = memo(function Composer(props: {
                     type="button"
                     className="v3-att-x"
                     aria-label="Remove file"
-                    onClick={() => removeDraftItem(item.id)}
+                    onClick={() => removeItem(item)}
                   >
                     <Icon name="x" />
                   </button>
@@ -502,6 +540,7 @@ export const Composer = memo(function Composer(props: {
             )}
           </div>
         ) : null}
+        <div ref={boxRef} className="v3-composer-box" data-cut="" data-v3-composer-box="">
         <button
           type="button"
           className="v3-plus"

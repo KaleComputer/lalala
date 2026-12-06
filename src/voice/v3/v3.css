@@ -317,10 +317,12 @@
   scrollbar-gutter: stable both-edges;
   contain: layout paint style;
 }
+/* The composer lies over the list's end (it never pushes the chat up): the list keeps the composer's
+   resting height free under its last message, so the last time always shows above it. */
 .v3-msgs {
   display: flex;
   flex-direction: column;
-  padding: 20px 16px 4px;
+  padding: 20px 16px calc(var(--v3-foot-rest) + 4px);
   min-height: 100%;
   justify-content: flex-end;
 }
@@ -446,6 +448,9 @@
 .v3-pic {
   display: block;
   width: 100%;
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: transparent;
   aspect-ratio: 4 / 3;
   max-height: 75dvh;
   overflow: hidden;
@@ -594,13 +599,40 @@
   color: var(--v3-red);
 }
 
-/* ── under the list: held banner and composer ── */
+/* ── over the list's end: held banner and composer. They lie on top of the chat, so the chat never
+   moves when the composer grows (upward, over it); the list scrolls on under them. ── */
+.v3-chat {
+  /* The composer's resting height with its margins (box 96px + 6px over + 16px under). */
+  --v3-foot-rest: 118px;
+}
 .v3-foot {
-  flex: none;
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: 0;
   background: var(--v3-bg);
 }
+/* Jump to the end, while the user reads further up: over the composer, at the column's right. */
+.v3-jump {
+  position: absolute;
+  left: calc(50% - 20px);
+  bottom: calc(100% + 10px);
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: var(--v3-surface);
+  color: var(--v3-cyan);
+  font-size: 18px;
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: color-mix(in srgb, var(--v3-cyan) 60%, transparent);
+}
+
 .v3-bottom {
   flex: none;
+  position: relative;
   padding: 6px 14px 16px;
   display: flex;
   flex-direction: column;
@@ -639,11 +671,12 @@
   display: flex;
   align-items: flex-end;
 }
-/* The + sits inside the box, left of the field, on the bottom line as the box grows (the send's twin). */
+/* The + sits inside the box over the send, both on the right, at the bottom as the box grows. */
 .v3-plus {
   grid-area: plus;
   width: 36px;
   height: 36px;
+  margin-bottom: 8px;
   display: grid;
   place-items: center;
   color: var(--v3-red);
@@ -681,9 +714,11 @@
   width: 100%;
   min-height: 52px;
   display: grid;
-  /* One layout at every height: the field grows upward, the + and send stay on its last line. */
-  grid-template-columns: 36px minmax(0, 1fr) 36px;
-  grid-template-areas: "atts atts atts" "plus field send" "problem problem problem";
+  /* Tall from the start, one layout at every height: the field on the left, the + over the send on
+     the right; the box grows upward over the chat once the words need more than that. */
+  grid-template-columns: minmax(0, 1fr) 36px;
+  grid-template-rows: auto 36px auto;
+  grid-template-areas: "field plus" "field send" "problem problem";
   align-items: end;
   column-gap: 8px;
   padding: 8px;
@@ -727,19 +762,26 @@
 :root:is([data-lala-look="paper"], [data-lala-look="t3"]) .v3-composer-box::before {
   display: none;
 }
+/* Added pictures and files wait outside the box, small, at its top right (the words hold their names). */
 .v3-atts {
-  grid-area: atts;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  max-width: 100%;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 6px 4px 2px;
+  flex-wrap: wrap-reverse;
+  justify-content: flex-end;
+  gap: 6px;
 }
+/* lalala's own corner (cutFrame.css), as on the composer and the cards. */
 .v3-att {
   position: relative;
   width: 52px;
   height: 52px;
   background: #000;
-  outline: 1px solid var(--v3-line);
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: var(--v3-line);
 }
 .v3-att img {
   display: block;
@@ -767,7 +809,7 @@
   white-space: nowrap;
 }
 .v3-att-file[data-failed] {
-  outline-color: var(--v3-red);
+  --cut-line: var(--v3-red);
 }
 .v3-att-progress {
   position: absolute;
@@ -780,8 +822,9 @@
 }
 .v3-att-x {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  z-index: 1;
+  top: 2px;
+  right: 2px;
   width: 20px;
   height: 20px;
   display: grid;
@@ -794,8 +837,8 @@
   grid-area: field;
   display: block;
   width: 100%;
-  height: 36px;
-  min-height: 36px;
+  height: 80px;
+  min-height: 80px;
   max-height: min(40dvh, var(--v3-field-max, 40dvh));
   padding: 7px 2px;
   resize: none;
@@ -916,8 +959,11 @@
     height: 38px;
     font-size: 16px;
   }
+  .v3-chat {
+    --v3-foot-rest: 120px;
+  }
   .v3-msgs {
-    padding: 24px 0 4px;
+    padding: 24px 0 calc(var(--v3-foot-rest) + 4px);
   }
   .v3-row {
     padding-bottom: 26px;

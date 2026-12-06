@@ -233,7 +233,7 @@ async function run(server, size) {
     })()`);
     check(isCut8(chromeGeom.boxCut) && isCut8(chromeGeom.sendCut), "composer box and send button use 8px TL+BR cut");
     check(chromeGeom.frameBrackets && /repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "composer box carries the bar-box chrome (side brackets, scanlines, tick rail)");
-    check(chromeGeom.plusInBox && Math.abs(chromeGeom.plusBottom - chromeGeom.sendBottom) <= 1, `+ sits inside the composer box, on the send's line (${chromeGeom.plusBottom.toFixed(1)} vs ${chromeGeom.sendBottom.toFixed(1)})`);
+    check(chromeGeom.plusInBox && chromeGeom.plusBottom < chromeGeom.sendBottom, `+ sits inside the composer box, over the send (${chromeGeom.plusBottom.toFixed(1)} vs ${chromeGeom.sendBottom.toFixed(1)})`);
     check(chromeGeom.railBg === "none" || chromeGeom.railBg === "", `no tick rail over the tabs (${chromeGeom.railBg})`);
 
     // The Agents badge: only the agents waiting on you (a running one is no badge).
@@ -277,7 +277,7 @@ async function run(server, size) {
     await chrome.cdp("Input.insertText", { text: "\nline".repeat(40) });
     await sleep(200);
     const big = await chrome.page(`(() => { const f = document.querySelector("[data-v3-composer] textarea"); return { h: f.getBoundingClientRect().height, scrolls: f.scrollHeight > f.clientHeight + 1, vh: innerHeight }; })()`);
-    check(two > one, `composer grows with the text (${Math.round(one)} → ${Math.round(two)} px)`);
+    check(one >= 78 && two >= one && big.h > two, `composer is tall from the start and grows past it (${Math.round(one)} → ${Math.round(two)} → ${Math.round(big.h)} px)`);
     check(big.scrolls && big.h <= big.vh * 0.41 && big.h >= big.vh * 0.3, `composer stops near 40% and scrolls (${Math.round(big.h)} of ${big.vh} px)`);
 
     // ── a picture through +, then a send that goes to the outbox, no call ──
@@ -285,7 +285,13 @@ async function run(server, size) {
     const { nodeId } = await chrome.cdp("DOM.querySelector", { nodeId: doc.nodeId, selector: "[data-v3-composer] input[type=file]" });
     await chrome.cdp("DOM.setFileInputFiles", { nodeId, files: [picture] });
     await chrome.until(`!!document.querySelector("[data-v3-attachment='image'] img")`, "the picked picture");
-    check(true, "+ attaches a picture as a thumbnail");
+    const att = await chrome.page(`(() => {
+      const a = document.querySelector("[data-v3-attachments]").getBoundingClientRect();
+      const box = document.querySelector("[data-v3-composer-box]").getBoundingClientRect();
+      return { outside: a.bottom <= box.top, right: Math.abs(a.right - box.right) <= 1, cut: document.querySelector("[data-v3-attachment='image']").hasAttribute("data-cut"), words: document.querySelector("[data-v3-composer] textarea").value };
+    })()`);
+    check(att.outside && att.right && att.cut, "+ attaches a picture: a small preview outside the box at its top right, lalala's corner");
+    check(/\[image: [^\]]+\] $/.test(att.words), `…and only its name goes into the words, at the cursor (${att.words.slice(-40)})`);
     await chrome.page(`(() => { const f = document.querySelector("[data-v3-composer] textarea"); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set; set.call(f, ""); f.dispatchEvent(new Event("input", { bubbles: true })); })()`);
     await chrome.page(`document.querySelector("[data-v3-composer] textarea").focus()`);
     await chrome.cdp("Input.insertText", { text: "phase one test words" });

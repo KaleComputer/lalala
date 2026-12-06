@@ -52,8 +52,9 @@ const selectActive = (state: BridgeState) => state.shell?.active === true;
 const selectActiveSince = (state: BridgeState) => state.shell?.activeSince ?? null;
 
 const clock = formatClock;
-// Near the bottom (px): new messages keep the list at its end; further up, the user is reading.
-const STICK_PX = 120;
+// Near the bottom (px): new messages keep the list at its end; further up, the user is reading and
+// the list stays where it is however long the chat gets (the jump button takes them to the end).
+const STICK_PX = 48;
 type VersionedRange = VirtualRange & { readonly version: number };
 const EMPTY_RANGE: VersionedRange = { start: 0, end: 0, topPad: 0, bottomPad: 0, totalHeight: 0, version: -1 };
 
@@ -124,6 +125,8 @@ export const Chat = memo(function Chat({
   // A picture took its own shape: its row is measured again (and the list kept where it was).
   const [remeasured, setRemeasured] = useState(0);
   const measureAllRef = useRef(false);
+  // Reading further up: the jump-to-the-end button shows.
+  const [away, setAway] = useState(false);
   const [dropping, setDropping] = useState(false);
   const addRef = useRef<AddFiles | null>(null);
 
@@ -307,6 +310,7 @@ export const Chat = memo(function Chat({
     const onScroll = () => {
       const distFromBottom = list.scrollHeight - list.scrollTop - list.clientHeight;
       atBottomRef.current = distFromBottom < STICK_PX;
+      setAway(!atBottomRef.current);
       if (scrollRafRef.current !== 0) return;
       scrollRafRef.current = requestAnimationFrame(() => {
         scrollRafRef.current = 0;
@@ -427,6 +431,25 @@ export const Chat = memo(function Chat({
               </button>
             </div>
           ) : null}
+          {away ? (
+            <button
+              type="button"
+              className="v3-jump"
+              data-cut=""
+              data-v3-jump=""
+              aria-label="Jump to the latest"
+              title="Jump to the latest"
+              onClick={() => {
+                const list = listRef.current;
+                if (!list) return;
+                atBottomRef.current = true;
+                setAway(false);
+                list.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
+              }}
+            >
+              <Icon name="arrow-down" />
+            </button>
+          ) : null}
           <Composer onSend={onSendWords} canUpload addRef={bindAddRef} />
         </div>
       </div>
@@ -530,6 +553,7 @@ function ChatThumb({
     <button
       type="button"
       className="v3-pic"
+      data-cut=""
       data-v3-thumb=""
       style={ratio === undefined ? undefined : { aspectRatio: String(ratio) }}
       aria-label="Open the picture"
