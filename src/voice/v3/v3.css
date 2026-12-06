@@ -197,6 +197,7 @@
 
 /* ── top bar ── */
 .v3-top {
+  position: relative;
   height: 54px;
   flex: none;
   display: flex;
@@ -211,14 +212,6 @@
   align-items: center;
   min-width: 0;
   color: var(--v3-ink);
-}
-/* The Canvas tab's row of canvases takes the brand's place (CanvasRow fills it). */
-.v3-top-l {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  display: flex;
-  align-items: center;
 }
 .v3-top-r {
   display: flex;

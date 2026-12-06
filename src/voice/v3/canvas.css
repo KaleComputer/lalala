@@ -10,195 +10,251 @@
   height: 100% !important;
 }
 
-/* The Canvas tab's own pieces (loaded with it): the row of canvases in the top bar, the "+" list and
-   the map in the corner. Square, flat, every colour a look token; the open canvas is cyan. */
-
-.v3-cvrow {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.v3-cvtabs {
-  flex: 0 1 auto;
-  min-width: 0;
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.v3-cvtabs::-webkit-scrollbar {
-  display: none;
-}
-.v3-cvtab {
-  flex: none;
-  height: 36px;
-  min-width: 40px;
-  padding: 0 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font: 600 11px/1 var(--v3-fd);
-  letter-spacing: var(--v3-track);
-  text-transform: uppercase;
-  white-space: nowrap;
-  color: var(--v3-red);
-  outline: 1px solid var(--v3-line);
-  outline-offset: -1px;
-}
-.v3-cvtab > span {
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.v3-cvtab[data-on] {
-  color: var(--v3-cyan);
-  outline-color: color-mix(in srgb, var(--v3-cyan) 60%, transparent);
-  background: color-mix(in srgb, var(--v3-cyan) 6%, var(--v3-bg));
-}
-.v3-cvtab .v3-icon {
-  font-size: 15px;
-}
-.v3-cvplus {
-  padding: 0;
-  color: color-mix(in srgb, var(--v3-red) 70%, var(--v3-bg));
-}
-.v3-cvfollow {
-  flex: none;
-  width: 36px;
-  height: 36px;
+/* The Canvas tab's Canvases button (the old switcher, CanvasSwitcher's CanvasTabs) beside Settings,
+   and its list dropping from the bar's right edge: the canvases (the open one lit cyan with a check),
+   then + Template and Starter, then New, Rename, Tidy, Settle and Delete as one row of cells, as it was.
+   Square, flat, every colour a look token. The host span is the button's cut frame (data-cut). */
+.v3-cvhost {
   display: grid;
-  place-items: center;
-  font-size: 16px;
-  color: var(--v3-red);
-  outline: 1px solid var(--v3-line);
-  outline-offset: -1px;
-}
-.v3-cvfollow[data-on] {
-  color: var(--v3-cyan);
-  outline-color: color-mix(in srgb, var(--v3-cyan) 60%, transparent);
-}
-
-/* The "+" list, hung under the row. */
-.v3-cvpanel {
-  position: absolute;
-  z-index: 60;
-  top: calc(100% + 8px);
-  left: 0;
-  width: min(300px, calc(100vw - 28px));
-  max-height: min(70dvh, 520px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  padding: 6px;
-  background: var(--v3-deep);
-  --cut-tl: var(--v3-cut-m);
-  --cut-br: var(--v3-cut-m);
+  width: 40px;
+  height: 40px;
+  background: var(--v3-surface);
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
   --cut-line: var(--v3-line);
 }
-.v3-cvpanel > button,
-.v3-cvconfirm-row button {
-  min-height: 44px;
+.v3-cvhost:empty {
+  display: none;
+}
+.v3-cvhost [data-lalala-canvas-tabs] {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  column-gap: 10px;
-  align-items: center;
-  padding: 6px 8px;
-  text-align: left;
-  font-size: 14px;
-  color: var(--v3-ink);
 }
-.v3-cvpanel > button .v3-icon {
+.v3-cvhost [data-lalala-canvas-name] {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--v3-red);
-  font-size: 16px;
+  cursor: pointer;
 }
-.v3-cvpanel > button small {
-  grid-column: 2;
-  font: 400 10px/1.3 var(--v3-fm);
-  color: var(--v3-ink-faint);
+.v3-cvhost [data-lalala-canvas-name][data-open] {
+  background: color-mix(in srgb, var(--v3-cyan) 16%, transparent);
+  color: var(--v3-cyan);
+}
+.v3-cvhost:has([data-lalala-canvas-name][data-open]) {
+  --cut-line: var(--v3-cyan);
+}
+.v3-cvhost [data-lalala-canvas-name] > i {
+  display: none;
+}
+/* The old bar's beam isn't drawn here, but the list unmounts when the beam's close runs (CanvasTabs),
+   so it still runs, unseen. */
+.v3-cvhost [data-lalala-canvas-name] > b {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  visibility: hidden;
+  pointer-events: none;
+}
+.v3-cvhost [data-lalala-canvas-name][data-state="closing"] > b {
+  animation: lalala-beam-down 70ms ease-in 60ms both;
+}
+@keyframes lalala-beam-down {
+  to {
+    transform: scaleY(0);
+  }
+}
+.v3-cvhost [data-lalala-canvas-name] > svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.v3-cvpanel-host {
+  position: absolute;
+  z-index: 40;
+  top: 100%;
+  right: 0;
+  width: 0;
+  height: 0;
+}
+.v3-cvpanel-host [data-lalala-canvas-panel] {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  width: min(280px, calc(100vw - 20px));
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 1px;
+  background: var(--v3-line);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  transform-origin: calc(100% - 20px) 0;
+  font: 400 11px/1.2 var(--v3-fm);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.v3-cvpanel-host [data-lalala-canvas-panel][data-state="open"] {
+  animation: v3-cv-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.v3-cvpanel-host [data-lalala-canvas-panel][data-state="closing"] {
+  pointer-events: none;
+  animation: v3-cv-in 70ms ease-in reverse both;
+}
+@keyframes v3-cv-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+}
+.v3-cvpanel-host [data-lalala-canvas-panel] > ul,
+.v3-cvpanel-host [data-lalala-template-list] {
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--v3-deep);
+}
+.v3-cvpanel-host [data-lalala-canvas-panel] li > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  background: none;
+  color: var(--v3-ink-dim);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.v3-cvpanel-host [data-lalala-canvas-panel] li > button::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--v3-ink-faint);
+}
+.v3-cvpanel-host [data-lalala-canvas-panel] li > button > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.v3-cvpanel > button:hover,
-.v3-cvpanel > button:focus-visible {
-  background: color-mix(in srgb, var(--v3-red) 10%, transparent);
+.v3-cvpanel-host [data-lalala-canvas-panel] li > button:is(:hover, :focus-visible) {
+  outline: 0;
+  color: var(--v3-ink);
+  background: color-mix(in srgb, var(--v3-ink) 7%, transparent);
 }
-.v3-cvpanel > button:disabled {
-  opacity: 0.45;
+/* The open canvas: a check in place of the square, on a lit row. */
+.v3-cvpanel-host [data-lalala-canvas-panel] li[data-active] > button {
+  color: var(--v3-cyan);
+  background: color-mix(in srgb, var(--v3-cyan) 13%, transparent);
+  outline: 1px solid var(--v3-cyan);
+  outline-offset: -1px;
 }
-.v3-cvpanel [data-danger] {
-  color: var(--v3-red);
+.v3-cvpanel-host [data-lalala-canvas-panel] li[data-active] > button::before {
+  display: none;
 }
-/* The menu: a row of icon buttons (names on hover and for screen readers, none on the buttons). */
-.v3-cvpanel[data-v3-canvas-panel="menu"] {
-  width: max-content;
-  max-width: calc(100vw - 28px);
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 2px;
+.v3-cvpanel-host [data-lalala-canvas-panel] li > button > svg {
+  flex: none;
+  width: 9px;
+  margin: 0 -1px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
 }
-.v3-cvpanel[data-v3-canvas-panel="menu"] > button,
-.v3-cvpanel > .v3-cvback {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  grid-template-columns: none;
-  place-items: center;
-  padding: 0;
+.v3-cvpanel-host [data-lalala-canvas-panel] li > input {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 4px 8px;
+  padding: 5px 6px;
+  border: 1px solid var(--v3-cyan);
+  background: var(--v3-bg);
+  color: var(--v3-ink);
+  font: 400 14px/1.2 var(--v3-fs);
+  text-transform: none;
+  letter-spacing: 0;
+  outline: 0;
 }
-.v3-cvpanel[data-v3-canvas-panel="menu"] > button .v3-icon {
-  font-size: 18px;
-}
-.v3-cvrename {
+/* The rows of cells: + Template and Starter, then New, Rename, Tidy, Settle and Delete. */
+.v3-cvpanel-host :is([data-lalala-canvas-actions], [data-lalala-canvas-template-row]) {
   display: flex;
-  gap: 6px;
-  padding: 2px;
+  gap: 1px;
 }
-.v3-cvrename input {
+.v3-cvpanel-host :is([data-lalala-canvas-actions], [data-lalala-canvas-template-row]) > button {
   flex: 1;
   min-width: 0;
-  height: 44px;
-  padding: 0 10px;
-  font-size: 16px;
-  color: var(--v3-ink);
-  background: var(--v3-surface);
-  outline: 1px solid var(--v3-line-soft);
-  outline-offset: -1px;
-}
-.v3-cvrename button {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  background: var(--v3-ink);
-  color: var(--v3-on-ink);
-}
-.v3-cvconfirm {
-  padding: 8px;
-  font-size: 14px;
+  padding: 9px 4px;
+  border: 0;
+  background: var(--v3-deep);
   color: var(--v3-ink-dim);
+  font: inherit;
+  letter-spacing: 0.06em;
+  text-transform: inherit;
+  cursor: pointer;
 }
-.v3-cvconfirm-row {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.v3-cvconfirm-row button {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  padding: 0;
-  outline: 1px solid var(--v3-line);
-  outline-offset: -1px;
-}
-.v3-cvconfirm-row button[data-danger] {
-  background: var(--v3-red);
-  color: var(--v3-deep);
+.v3-cvpanel-host :is([data-lalala-canvas-actions], [data-lalala-canvas-template-row]) > button:is(:hover, :focus-visible) {
   outline: 0;
+  color: var(--v3-ink);
+  background: color-mix(in srgb, var(--v3-ink) 9%, var(--v3-deep));
+}
+.v3-cvpanel-host [data-lalala-canvas-panel] button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.v3-cvpanel-host [data-lalala-canvas-panel] button[data-danger] {
+  color: var(--v3-red);
+}
+.v3-cvpanel-host [data-lalala-canvas-confirm] {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--v3-deep);
+  color: var(--v3-ink);
+  font: 400 13px/1.4 var(--v3-fs);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.v3-cvpanel-host [data-lalala-template-picker] {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.v3-cvpanel-host [data-lalala-template-head] {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--v3-deep);
+  color: var(--v3-cyan);
+}
+.v3-cvpanel-host [data-lalala-template-list] li > button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.v3-cvpanel-host [data-lalala-template-list] li > button::before {
+  display: none;
+}
+.v3-cvpanel-host [data-lalala-template-list] small {
+  color: var(--v3-ink-faint);
+  font: 400 12px/1.3 var(--v3-fs);
+  letter-spacing: 0;
+  text-transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .v3-cvpanel-host [data-lalala-canvas-panel][data-state] {
+    animation: none;
+  }
 }
 
 /* The map (extras/CanvasMap draws into it): the corner, over the cards, above the tabs and strip. */

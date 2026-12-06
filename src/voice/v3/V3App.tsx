@@ -12,7 +12,16 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { Icon, type IconName } from "./Icon";
 import { bindIosViewport } from "./iosViewport";
 import { Mark } from "./Mark";
-import { openTab, recordCall, setCallView, setCanvasRowHost, type Tab, useFrameBridge, useTab } from "./stores";
+import {
+  openTab,
+  recordCall,
+  setCallView,
+  setCanvasPanelHost,
+  setCanvasTabHost,
+  type Tab,
+  useFrameBridge,
+  useTab,
+} from "./stores";
 import "../extras/cutFrame.css";
 import "./v3.css";
 
@@ -334,16 +343,13 @@ const TopBar = memo(function TopBar({
 }) {
   return (
       <header className="v3-top" data-v3-top="" data-tab={tab}>
-        {tab === "canvas" ? (
-          // The Canvas tab's row of canvases (CanvasRow, with the canvas's code) goes here.
-          <div className="v3-top-l" ref={setCanvasRowHost} data-v3-canvas-row-host="" />
-        ) : (
-          <div className="v3-brand" aria-label="lalala">
-            <Mark size={24} />
-          </div>
-        )}
+        <div className="v3-brand" aria-label="lalala">
+          <Mark size={24} />
+        </div>
         {nav}
         <div className="v3-top-r">
+          {/* The Canvas tab's Canvases button (CanvasSwitcher's, with the canvas's code) goes here. */}
+          <span className="v3-cvhost" data-cut="" ref={setCanvasTabHost} data-v3-canvas-tab-host="" />
           <button
             type="button"
             className="v3-act"
@@ -377,6 +383,8 @@ const TopBar = memo(function TopBar({
             )}
           </button>
         </div>
+        {/* Its list of canvases drops down from the bar's right edge. */}
+        <div className="v3-cvpanel-host" ref={setCanvasPanelHost} data-v3-canvas-panel-host="" />
       </header>
   );
 });

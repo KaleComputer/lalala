@@ -209,7 +209,7 @@ export const NOT_ON_CHAT = [
   /\/src\/voice\/player\.ts/,
   /\/src\/voice\/browserSpeech\//,
   /\/src\/voice\/v3\/call\//,
-  /\/src\/voice\/v3\/(AgentsTab|CanvasTab|CanvasRow|SettingsSheet)\.tsx/,
+  /\/src\/voice\/v3\/(AgentsTab|CanvasTab|SettingsSheet)\.tsx/,
   /\/src\/voice\/v3\/(fleets|factories)\.ts/,
   /\/src\/voice\/extras\/(CanvasSurface|CanvasCard|VoiceExtras|AppExtras|CanvasMap)\.tsx/,
 ];

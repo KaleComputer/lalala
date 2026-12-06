@@ -1,6 +1,7 @@
 // The Canvas tab: today's canvas, unchanged, loaded on the tab's first open and gone (its card
 // layers freed) when the tab is left; the camera and the open canvas stay in its store meanwhile.
-// Its row of canvases goes in the top bar, its map in the corner. Its styles and the T3 look's
+// Its Canvases button and list (the old switcher, CanvasSwitcher) go in the top bar beside Settings,
+// its map in the corner. Its styles and the T3 look's
 // tokens come with it.
 // The brain's bridge before any control mounts, so it registers every one.
 import "../uiBridge";
@@ -8,15 +9,14 @@ import "@fontsource-variable/inter";
 import "../../index.css";
 import "./canvas.css";
 import { useEffect } from "react";
-import { createPortal } from "react-dom";
 
 import { ConfirmDialogHost } from "../../components/ConfirmDialogHost";
 import { bridgeState, subscribeBridge } from "../../t3/bridge";
 import { brainFileReader } from "../adapters";
 import { applyCardTags } from "../brainCards";
 import { CanvasPage } from "../CanvasPage";
-import { CanvasRow } from "./CanvasRow";
-import { takePendingFocus, useCanvasRowHost } from "./stores";
+import { CanvasTabs } from "../CanvasSwitcher";
+import { takePendingFocus, useCanvasPanelHost, useCanvasTabHost } from "./stores";
 
 const LOADED_EVENT = "lalala:canvas-loaded";
 /** The canvas's map (extras/CanvasMap) draws into a `[data-lalala-map]` slot; this wakes it. */
@@ -26,7 +26,9 @@ const WAIT_EVERY_MS = 100;
 const FOCUS_FOR_MS = 10_000;
 
 export default function CanvasTab() {
-  const host = useCanvasRowHost();
+  const tabHost = useCanvasTabHost();
+  const panelHost = useCanvasPanelHost();
+  const bar = tabHost?.closest<HTMLElement>("[data-v3-top]") ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the canvas's store (set by the extras module, outside React), then applies brain card tags, wakes its map and shows any card the chat asked for
   useEffect(() => {
     let timer = 0;
@@ -71,7 +73,9 @@ export default function CanvasTab() {
     <div className="v3-canvas" data-lalala-canvas-stage="">
       <CanvasPage />
       <div className="v3-map" data-lalala-map="" data-v3-canvas-map="" />
-      {host !== null ? createPortal(<CanvasRow />, host) : null}
+      {tabHost !== null && panelHost !== null && bar !== null ? (
+        <CanvasTabs tabHost={tabHost} panelHost={panelHost} bar={bar} />
+      ) : null}
       <ConfirmDialogHost />
     </div>
   );

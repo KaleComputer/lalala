@@ -23,9 +23,9 @@ import { NOT_ON_CHAT, forbiddenCss, launchChrome, sleep, startServer } from "./l
 const root = NodePath.resolve(import.meta.dirname, "../..");
 const SHOTS = process.env.LALALA_V3_SHOTS ?? "/tmp/lalala-v3-shots";
 const SIZES = [
-  { name: "phone", width: 393, height: 852, mobile: true, shots: { agents: "phase3-phone-agents.png", canvas: "phase3-phone-canvas.png" }, deep: true },
+  { name: "phone", width: 393, height: 852, mobile: true, shots: { agents: "phase3-phone-agents.png", canvas: "phase3-phone-canvas.png", canvasList: "phase3-phone-canvas-list.png" }, deep: true },
   { name: "small phone", width: 360, height: 800, mobile: true, shots: {} },
-  { name: "desktop", width: 1440, height: 900, mobile: false, shots: { agents: "phase3-desk-agents.png" }, deep: true },
+  { name: "desktop", width: 1440, height: 900, mobile: false, shots: { agents: "phase3-desk-agents.png", canvasList: "phase3-desk-canvas-list.png" }, deep: true },
 ];
 
 /** The canvas for this check: a few of today's cards, one of them far off (the chat's card line shows it). */
@@ -126,20 +126,21 @@ async function canvas(chrome, size) {
   check(true, "…and shows that card (waiting for the canvas to mount)");
 
   const top = await chrome.page(`(() => {
-    const row = document.querySelector("[data-v3-top] [data-v3-canvas-row]");
-    const tab = row?.querySelector("[data-v3-canvas-tab][data-on]");
+    const right = document.querySelector("[data-v3-top] .v3-top-r");
+    const buttons = [...right.querySelectorAll("button")];
+    const canvases = right.querySelector("[data-lalala-canvas-name]");
     return {
-      row: !!row,
-      active: tab?.textContent.trim().toUpperCase(),
-      activeColor: tab && getComputedStyle(tab).color,
-      plus: !!row?.querySelector("[data-v3-canvas-more]"),
+      order: buttons.map((b) => b.getAttribute("aria-label") ?? ""),
+      iconOnly: !!canvases && canvases.textContent.trim() === "" && !!canvases.querySelector("svg"),
+      row: !!document.querySelector("[data-v3-canvas-row], [data-v3-canvas-more]"),
       brand: !!document.querySelector("[data-v3-top] .v3-brand"),
       dots: !!document.querySelector("[data-v3-top] [data-v3-menu-button]"),
       settings: !!document.querySelector("[data-v3-top] [data-v3-settings]"),
       call: !!document.querySelector("[data-v3-top] [data-v3-call]"),
     };
   })()`);
-  check(top.row && top.active === "MAIN" && top.activeColor === CYAN && top.plus && !top.brand, `top bar: the row of canvases (${top.active} cyan, +)`);
+  check(/^Canvases \(Main\)$/.test(top.order[0] ?? "") && top.order[1] === "Settings" && top.iconOnly, `top bar: the Canvases button, icon-only, beside Settings (${top.order.join(", ")})`);
+  check(!top.row && top.brand, "no row of canvas buttons or + in the top bar; the mark stays");
   check(!top.dots && top.settings && top.call, "top bar keeps Settings and CALL on the Canvas tab (no dots menu)");
   await chrome.until(`!!document.querySelector("[data-v3-canvas-map] canvas")`, "the canvas map");
   const map = await chrome.page(`(() => {
@@ -151,29 +152,38 @@ async function canvas(chrome, size) {
   check(await chrome.page(`!!document.querySelector("[data-lalala-card] [data-lalala-card-head], [data-lalala-card]")`), "today's cards, unchanged");
 
   if (size.deep) {
-    // New, rename, switch and delete, as the old switcher did.
-    await chrome.click("[data-v3-canvas-more]");
-    await chrome.until(`!!document.querySelector("[data-v3-canvas-panel='menu']")`, "the canvases list");
-    const menuButtons = await chrome.page(`[...document.querySelectorAll("[data-v3-canvas-panel='menu'] > button")].map((b) => ({ text: b.textContent.trim(), label: b.getAttribute("aria-label") ?? "", title: b.title }))`);
-    check(menuButtons.length >= 6 && menuButtons.every((b) => b.text === "" && b.label !== "" && b.title !== ""), `canvas menu: icon-only buttons with aria-label and title (${menuButtons.map((b) => b.label).join(", ")})`);
-    await chrome.click("[data-v3-canvas-action='new']");
-    await chrome.until(`!!document.querySelector("[data-v3-canvas-name]")`, "the new canvas's name field");
-    await chrome.page(`(() => { const f = document.querySelector("[data-v3-canvas-name]"); f.focus(); f.select(); })()`);
+    // The old switcher's list: switch, New (named), Rename, Tidy, Settle, Delete (asking first).
+    const openList = async () => {
+      await chrome.click("[data-lalala-canvas-name]");
+      await chrome.until(`document.querySelector("[data-lalala-canvas-panel]")?.dataset.state === "open"`, "the canvases list");
+    };
+    const closed = `!document.querySelector("[data-lalala-canvas-panel]")`;
+    await openList();
+    await sleep(300);
+    const actions = await chrome.page(`[...document.querySelectorAll("[data-lalala-canvas-actions] > button")].map((b) => b.getAttribute("aria-label"))`);
+    check(["New canvas", "Rename canvas", "Tidy canvas", "Settle thread", "Delete canvas"].every((a) => actions.includes(a)), `the list's actions as they were (${actions.join(", ")})`);
+    if (size.shots.canvasList) await chrome.screenshot(NodePath.join(SHOTS, size.shots.canvasList));
+    await chrome.page(`document.querySelector("[aria-label='New canvas']").click()`);
+    await chrome.until(`!!document.querySelector("[data-lalala-canvas-panel] input")`, "the new canvas's name field");
+    await chrome.page(`(() => { const f = document.querySelector("[data-lalala-canvas-panel] input"); f.focus(); f.select(); })()`);
     await chrome.cdp("Input.insertText", { text: "Research" });
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-    await chrome.until(`[...document.querySelectorAll("[data-v3-canvas-tab][data-on]")].some((t) => t.textContent.trim() === "Research")`, "the new canvas, named and open");
-    check(true, "+ makes a new canvas and names it");
-    await chrome.page(`[...document.querySelectorAll("[data-v3-canvas-tab]")].find((t) => t.textContent.trim() === "Main").click()`);
-    await chrome.until(`globalThis.__lalalaCanvases.snapshot().list.find((c) => c.id === globalThis.__lalalaCanvases.snapshot().active)?.name === "Main"`, "back on Main");
-    check(true, "a tab switches the canvas");
-    await chrome.page(`[...document.querySelectorAll("[data-v3-canvas-tab]")].find((t) => t.textContent.trim() === "Research").click()`);
-    await chrome.until(`[...document.querySelectorAll("[data-v3-canvas-tab][data-on]")].some((t) => t.textContent.trim() === "Research")`, "Research open");
-    await chrome.click("[data-v3-canvas-more]");
-    await chrome.click("[data-v3-canvas-action='delete']");
-    await chrome.click("[data-v3-canvas-action='delete-confirm']");
-    await chrome.until(`![...document.querySelectorAll("[data-v3-canvas-tab]")].some((t) => t.textContent.trim() === "Research")`, "Research deleted");
-    check(true, "+ deletes a canvas (asking first)");
+    const activeName = `globalThis.__lalalaCanvases.snapshot().list.find((c) => c.id === globalThis.__lalalaCanvases.snapshot().active)?.name`;
+    await chrome.until(`${activeName} === "Research"`, "the new canvas, named and open");
+    check(true, "New makes a canvas and names it");
+    await chrome.page(`[...document.querySelectorAll("[data-lalala-canvas-panel] li > button")].find((b) => b.textContent.trim() === "Main").click()`);
+    await chrome.until(`${activeName} === "Main" && ${closed}`, "back on Main");
+    check(true, "a row switches the canvas and closes the list");
+    await openList();
+    await chrome.page(`[...document.querySelectorAll("[data-lalala-canvas-panel] li > button")].find((b) => b.textContent.trim() === "Research").click()`);
+    await chrome.until(`${activeName} === "Research" && ${closed}`, "Research open");
+    await openList();
+    await chrome.page(`document.querySelector("[aria-label='Delete canvas']").click()`);
+    await chrome.until(`!!document.querySelector("[data-lalala-canvas-confirm]")`, "delete asking first");
+    await chrome.page(`document.querySelector("[aria-label='Delete forever']").click()`);
+    await chrome.until(`!globalThis.__lalalaCanvases.snapshot().list.some((c) => c.name === "Research")`, "Research deleted");
+    check(true, "Delete removes a canvas (asking first)");
   }
   const activeBefore = await chrome.page(`globalThis.__lalalaCanvases.snapshot().active`);
   if (size.shots.canvas) {
