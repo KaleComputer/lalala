@@ -264,10 +264,10 @@ export const Composer = memo(function Composer(props: {
       const lineHeight = Number.parseFloat(style.lineHeight) || 22;
       const fontFamily = style.fontFamily || "ui-sans-serif, system-ui, -apple-system, sans-serif";
       const boxWidth = box.clientWidth || Math.max(200, window.innerWidth - 90);
-      // Single-line box: 14px left + 8px right + 8px gap + 36px send + 4px field horizontal padding = 70px.
-      const singleWidth = Math.max(80, boxWidth - 70);
-      // Grown box: 14px left + 8px right + 4px field horizontal padding = 26px.
-      const grownWidth = Math.max(120, boxWidth - 26);
+      // One layout at every height (no jump when it grows): 8px padding each side, the + and send
+      // (36px each) with an 8px gap each, and the field's 4px horizontal padding = 108px.
+      const singleWidth = Math.max(80, boxWidth - 108);
+      const grownWidth = singleWidth;
       const vvH = window.visualViewport?.height;
       const vh = typeof vvH === "number" && vvH > 0 ? vvH : window.innerHeight;
       const kbdOpen = window.innerHeight - vh > 100;
@@ -459,17 +459,6 @@ export const Composer = memo(function Composer(props: {
       role="group"
       aria-label="Message composer"
     >
-      <button
-        type="button"
-        className="v3-plus"
-        data-cut=""
-        data-v3-plus=""
-        aria-label="Attach pictures or files"
-        title="Attach pictures or files"
-        onClick={() => fileRef.current?.click()}
-      >
-        <Icon name="plus" />
-      </button>
       <div className="v3-composer-frame" data-v3-composer-frame="">
         <div ref={boxRef} className="v3-composer-box" data-cut="" data-v3-composer-box="">
         {picked.length > 0 ? (
@@ -513,6 +502,16 @@ export const Composer = memo(function Composer(props: {
             )}
           </div>
         ) : null}
+        <button
+          type="button"
+          className="v3-plus"
+          data-v3-plus=""
+          aria-label="Attach pictures or files"
+          title="Attach pictures or files"
+          onClick={() => fileRef.current?.click()}
+        >
+          <Icon name="plus" />
+        </button>
         <textarea
           ref={fieldRef}
           className="v3-field"

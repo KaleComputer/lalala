@@ -17,6 +17,7 @@ import {
 import { isLocalOrigin } from "../../pairing";
 import {
   ACTIVE_RUN,
+  activeSinceOf,
   type RawMessage,
   type RawRun,
   type RawUsage,
@@ -238,7 +239,7 @@ export function browserHarness(): HarnessAdapter {
     connected: state.connected,
     error: state.error,
     workspaceRoot,
-    shell: state.thread && { ...state.thread, active: active() },
+    shell: state.thread && { ...state.thread, active: active(), activeSince: activeSinceOf(state.runs.values()) },
     rows: [...state.rows.values()],
     context: context(),
     agents: tracker.view(),
@@ -418,8 +419,10 @@ export function browserHarness(): HarnessAdapter {
                 }
               } else if (type === "run.created" || type === "run.updated") {
                 const was = active();
+                const wasSince = activeSinceOf(state.runs.values());
                 state.runs.set(payload.id, slimRun(payload));
-                if (active() !== was) emit({ type: "active", value: active() });
+                const since = activeSinceOf(state.runs.values());
+                if (active() !== was || since !== wasSince) emit({ type: "active", value: active(), since });
                 emitContext();
               } else if (type === "provider-turn.updated") {
                 takeUsage(payload);

@@ -105,7 +105,7 @@ test("chat: the user's words and the brain's replies, in time order, tags gone, 
     ],
   }));
   const kinds = entries.map((entry) => entry.kind);
-  assert.deepEqual(kinds, ["day", "user", "assistant", "compaction"]);
+  assert.deepEqual(kinds, ["day", "user", "assistant", "compaction"], "the brain's \"...\" shows nothing");
   assert.equal(entries[1].text, "how is the bench?");
   assert.equal(entries[2].text, "Done.");
   assert.deepEqual(entries[2].cards.map((card) => card.id), ["bench", "notes"]);
@@ -190,6 +190,38 @@ test("chat: only the user's words and lalala's replies; outside wakes and agents
     ],
   }));
   assert.deepEqual(entries.filter((e) => e.kind !== "day").map((e) => [e.kind, e.id]), [["user", "u1"], ["assistant", "a1"]]);
+});
+
+test("chat: the whole voice thread as T3 shows it: Telegram in, what the brain sent out; silent turns show nothing", () => {
+  const entries = chatEntries(input({
+    rows: [
+      row("u1", "user_message", "[telegram] are the builds green?", NOW - 60_000, { messageId: "m1", attachments: [] }),
+      row("c1", "command_execution", "", NOW - 58_000, { sent: { text: "Yes, all green.", file: false } }),
+      row("c2", "command_execution", "", NOW - 57_000, { sent: null }),
+      row("a1", "assistant_message", "...", NOW - 56_000),
+      row("a2", "assistant_message", "..", NOW - 55_000, { streaming: true }),
+    ],
+  }));
+  const shown = entries.filter((e) => e.kind !== "day");
+  assert.deepEqual(shown.map((e) => [e.kind, e.id]), [["user", "u1"], ["sent", "c1"], ["assistant", "a2"]]);
+  assert.equal(shown[0].text, "are the builds green?");
+  assert.equal(shown[0].via, "telegram");
+  assert.equal(shown[1].text, "Yes, all green.");
+});
+
+test("sent: the message a send command carried, flags and files aside; other commands send nothing", async () => {
+  const { sentMessage } = await import("../../src/voice/sentCommand.ts");
+  const cmds = ["send-me"];
+  assert.deepEqual(sentMessage('~/.local/bin/send-me "Done, it\'s merged."', cmds), { text: "Done, it's merged.", file: false });
+  assert.deepEqual(sentMessage(`send-me --quiet 'CI is red: "lint"'`, cmds), { text: 'CI is red: "lint"', file: false });
+  assert.deepEqual(sentMessage('send-me "a \\"quoted\\" word" && echo ok', cmds), { text: 'a "quoted" word', file: false });
+  assert.deepEqual(sentMessage('send-me --photo /tmp/shot.png "The new chat"', cmds), { text: "The new chat", file: true });
+  assert.deepEqual(sentMessage('send-me-video /tmp/clip.mp4 "Clip"', cmds), { text: "Clip", file: true });
+  assert.deepEqual(sentMessage("cd /tmp; send-me two words", cmds), { text: "two words", file: false });
+  assert.equal(sentMessage('echo "send-me hi"', cmds), null, "inside another command's quotes");
+  assert.equal(sentMessage('resend-me "x"', cmds), null);
+  assert.equal(sentMessage('send-me "x"', []), null, "no send commands set");
+  assert.equal(sentMessage("send-me", cmds), null);
 });
 
 const agent = (id, title, status, step = null, startedAgo = 60, doneAgo = null) => ({

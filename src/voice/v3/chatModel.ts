@@ -1,6 +1,7 @@
 /**
- * v3's one chat, as a list: the user's words and the brain's replies (the bridge's rows), the user's
- * words still in the outbox, finished calls, compactions and the "new since you left" line, in time
+ * v3's one chat, as a list: the user's words (typed, said or from Telegram) and the brain's replies
+ * (the bridge's rows), what the brain sent out with the user's send commands, the user's words still
+ * in the outbox, finished calls, compactions and the "new since you left" line, in time
  * order. Agents and outside wakes are not in it: they live in the Agents tab. Pure (no React, no DOM) with structural-sharing caches so streaming frames
  * only allocate for the single changed row and React.memo skips every unchanged message.
  */
@@ -21,6 +22,8 @@ export type ChatEntry =
       readonly pending: null | "sending" | "held";
       /** Pictures still on this device (outbox words): object URLs made by the view. */
       readonly localImages?: ReadonlyArray<File>;
+      /** Where the words came from when not this page or T3: a Telegram message. */
+      readonly via?: "telegram";
     }
   | {
       readonly kind: "assistant";
@@ -32,6 +35,15 @@ export type ChatEntry =
       readonly audio: ReadonlyArray<AudioClip>;
       /** The agent threads the brain started or messaged in the same turn: tapping the reply opens them. */
       readonly agents: ReadonlyArray<AgentThreadRef>;
+    }
+  | {
+      /** What the brain sent out with one of the user's send commands (a Telegram message): shown, never spoken. */
+      readonly kind: "sent";
+      readonly id: string;
+      readonly at: number;
+      readonly text: string;
+      /** A file went with it. */
+      readonly file: boolean;
     }
   | {
       /** A call's two lines: "Call started" before its first message, "Call ended" after its last. */
@@ -65,8 +77,10 @@ const epoch = (iso: string | null | undefined) => {
   const value = iso ? Date.parse(iso) : Number.NaN;
   return Number.isFinite(value) ? value : 0;
 };
-/** The brain's "..." (its silence) and replies left empty by their tags show nothing. */
+/** The brain's "..." (its silence) and replies left empty by their tags show nothing (Tim: no row, no time). */
 const SILENT = /^[\s.…]*$/;
+/** A message the Telegram bridge brought in: `[telegram] words`. */
+const TELEGRAM = /^\[telegram\]\s*/i;
 
 const humanize = (id: string) => id.replace(/[-_]+/g, " ").replace(/#.*$/, "").trim();
 
@@ -273,11 +287,15 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
         entry = { kind: "assistant", id: item.id, at, text: "", streaming: false, cards: EMPTY_CARDS, audio, agents: EMPTY_AGENTS };
       }
     } else {
-      const text = item.text.trim();
+      const said = item.text.trim();
+      const telegram = TELEGRAM.test(said);
+      const text = telegram ? said.replace(TELEGRAM, "") : said;
       const attachments = item.attachments ?? EMPTY_ATTACHMENTS;
       // `/compact` is the compaction's own message: its row shows instead.
       if (!/^\/compact\b/.test(text) && (text !== "" || attachments.length > 0)) {
-        entry = { kind: "user", id: item.id, at, text, attachments, pending: null };
+        entry = telegram
+          ? { kind: "user", id: item.id, at, text, attachments, pending: null, via: "telegram" }
+          : { kind: "user", id: item.id, at, text, attachments, pending: null };
       }
     }
   } else if (item.type === "assistant_message") {
@@ -292,6 +310,8 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
         entry = { kind: "assistant", id: item.id, at, text, streaming: item.streaming, cards, audio, agents: EMPTY_AGENTS };
       }
     }
+  } else if (item.type === "command_execution" && item.sent) {
+    entry = { kind: "sent", id: item.id, at, text: item.sent.text, file: item.sent.file };
   } else if (item.type === "compaction") {
     entry = { kind: "compaction", id: item.id, at, running: false };
   }
@@ -456,7 +476,8 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
       let to = i;
       while (to + 1 < entries.length) {
         const next = entries[to + 1]!;
-        if (next.kind !== "assistant" || next.at - entry.at > CALL_REPLY_GRACE_MS) break;
+        const reply = next.kind === "assistant" || next.kind === "sent";
+        if (!reply || next.at - entry.at > CALL_REPLY_GRACE_MS) break;
         to += 1;
       }
       if (to > i) {
@@ -498,7 +519,7 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
         userSince = true;
         break;
       }
-      if (entry.kind === "assistant") {
+      if (entry.kind === "assistant" || entry.kind === "sent") {
         index = i;
         break;
       }

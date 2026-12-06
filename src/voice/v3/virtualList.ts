@@ -32,6 +32,12 @@ export function estimateEntryHeight(entry: ChatEntry, viewportWidth: number, gap
     case "compaction":
     case "since":
       return 14 + gap;
+    case "sent": {
+      const desktop = viewportWidth >= 900;
+      const colW = Math.min(760, Math.max(280, viewportWidth)) - (desktop ? 0 : 32);
+      const charsPerLine = Math.max(18, Math.floor((colW * 0.92 - 24) / 8.5));
+      return 20 + Math.max(1, estimateLines(entry.text, charsPerLine)) * 24 + gap;
+    }
     case "user": {
       const desktop = viewportWidth >= 900;
       const colW = Math.min(760, Math.max(280, viewportWidth)) - (desktop ? 0 : 32);

@@ -1,11 +1,11 @@
 // lalala v3, phase 1: the chat-first screen on a phone (393 × 852 and 360 × 800) and a desktop
 // (1440 × 900). Chat is the landing screen without sideways overflow; the top bar has the mark,
-// the "…" menu (Compact chat, Reset chat, Settings) and the yellow CALL of matching height; the
+// Settings and the yellow CALL of matching height (compact and reset live in Settings); the
 // stream has no sender or type labels, dim mono times below every item, right-aligned yellow-cut
 // user plates (pictures as fixed-size thumbnails that open full), bare left-aligned assistant
 // replies with grouped borderless card lines and one time below, no agent, result or live lines
-// in the chat (agents are the Agents tab's; its badge counts only the agents waiting on you), a
-// standalone cut + button matching the cut composer box height, no tick rail over the tabs
+// in the chat (agents are the Agents tab's; its badge counts only the agents waiting on you), the +
+// inside the cut composer box on the send's line, no tick rail over the tabs
 // (at the bottom on a phone, in the top bar on a desktop), and a composer that grows to about 40% and sends to the outbox without a call.
 // Starts its own lalala (temp cards and state, its own port) and a headless, muted Chrome; the
 // brain thread is a fixture in the page (scripts/v3/fixture.mjs), the real event stream blocked.
@@ -107,21 +107,15 @@ async function run(server, size) {
     check(top.mark && top.brandText === "" && !top.hasSubtitle, `top bar: Mark only, no LALALA/subtitle ("${top.brandText}")`);
     check(!top.hasDotsMenu && !top.hasModelChip, "top bar: no dots menu and no extra model chip");
     check(
-      top.buttonCount <= 4 &&
+      top.buttonCount <= 2 &&
         top.allIconOnly &&
-        JSON.stringify(top.arias) === JSON.stringify(["Compact chat", "Reset chat", "Settings", "Start a call (Ctrl+Option+V)"]),
-      `top bar: 4 icon-only buttons with aria-label & title (${top.arias.join(", ")})`,
+        JSON.stringify(top.arias) === JSON.stringify(["Settings", "Start a call (Ctrl+Option+V)"]),
+      `top bar: 2 icon-only buttons with aria-label & title, compact and reset live in Settings (${top.arias.join(", ")})`,
     );
     check(top.callText === "" && /start a call/i.test(top.callAria) && top.callBg === "rgb(255, 225, 53)", `top bar: yellow icon-only CALL (${top.callAria}, ${top.callBg})`);
     check(Math.max(...top.heights) - Math.min(...top.heights) <= 1, `top bar: matching button heights (${top.heights.map((h) => h.toFixed(1)).join(", ")} px)`);
     const isCut8 = (c) => c !== null && c.tl === "8px" && c.br === "8px" && /^polygon\(0px 8px,\s*8px 0px/.test(c.clip);
     check(top.cuts.every(isCut8), `top bar: shared 8px TL+BR cuts (${top.cuts.map((c) => c?.tl).join(", ")})`);
-    await chrome.click("[data-v3-reset]");
-    await chrome.until(`document.querySelector("[data-v3-reset]")?.hasAttribute("data-hot")`, "reset armed");
-    const armed = await chrome.page(`(() => { const b = document.querySelector("[data-v3-reset]"); return { text: b?.textContent.trim() ?? "", aria: b?.getAttribute("aria-label") ?? "" }; })()`);
-    check(armed.text === "" && /confirm reset/i.test(armed.aria), `Reset button arms icon-only on first tap (${armed.aria})`);
-    await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-    await chrome.until(`!document.querySelector("[data-v3-reset]")?.hasAttribute("data-hot")`, "reset disarmed");
 
     // ── the virtualized list ──
     const drawn = await chrome.page(`document.querySelectorAll(".v3-row").length`);
@@ -229,17 +223,16 @@ async function run(server, size) {
         sendCut: cutOf(send),
         boxSurfaceBg: boxSurface?.backgroundImage ?? "",
         frameBrackets: frameL?.width === "4px" && frameR?.width === "4px" && frameL?.borderLeftWidth === "1px" && frameR?.borderRightWidth === "1px",
-        plusH: pr?.height ?? 0,
-        boxH: br?.height ?? 0,
-        plusTop: pr?.top ?? 0,
-        boxTop: br?.top ?? 0,
+        plusInBox: !!pr && !!br && pr.left >= br.left && pr.right <= br.right && pr.top >= br.top && pr.bottom <= br.bottom,
+        plusBottom: pr?.bottom ?? 0,
+        sendBottom: send?.getBoundingClientRect().bottom ?? -1,
         railBg: rail?.backgroundImage ?? "",
         railTop: rail?.top ?? "",
       };
     })()`);
-    check(isCut8(chromeGeom.plusCut) && isCut8(chromeGeom.boxCut) && isCut8(chromeGeom.sendCut), "standalone +, composer box, and send button all use 8px TL+BR cut");
+    check(isCut8(chromeGeom.boxCut) && isCut8(chromeGeom.sendCut), "composer box and send button use 8px TL+BR cut");
     check(chromeGeom.frameBrackets && /repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "composer box carries the bar-box chrome (side brackets, scanlines, tick rail)");
-    check(Math.abs(chromeGeom.plusH - chromeGeom.boxH) <= 1 && Math.abs(chromeGeom.plusTop - chromeGeom.boxTop) <= 1, `+ matches composer box height and top (${chromeGeom.plusH.toFixed(1)} vs ${chromeGeom.boxH.toFixed(1)} px, top ${chromeGeom.plusTop.toFixed(1)} vs ${chromeGeom.boxTop.toFixed(1)})`);
+    check(chromeGeom.plusInBox && Math.abs(chromeGeom.plusBottom - chromeGeom.sendBottom) <= 1, `+ sits inside the composer box, on the send's line (${chromeGeom.plusBottom.toFixed(1)} vs ${chromeGeom.sendBottom.toFixed(1)})`);
     check(chromeGeom.railBg === "none" || chromeGeom.railBg === "", `no tick rail over the tabs (${chromeGeom.railBg})`);
 
     // The Agents badge: only the agents waiting on you (a running one is no badge).

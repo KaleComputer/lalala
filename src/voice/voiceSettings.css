@@ -663,6 +663,15 @@
   padding: 0 7px;
   font-size: var(--s-text-sm);
 }
+/* Reset chat's "are you sure?": keep, or yes. */
+[data-lalala-settings-confirm] {
+  display: inline-flex;
+  gap: 6px;
+}
+[data-lalala-settings] [data-lalala-settings-button] .v3-icon {
+  width: 16px;
+  height: 16px;
+}
 /* T3's destructive-outline: muted red text, a red edge. */
 [data-lalala-settings-button][data-danger] {
   border-color: color-mix(in srgb, var(--s-danger) 34%, transparent);

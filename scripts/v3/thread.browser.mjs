@@ -1,0 +1,116 @@
+// lalala v3: the chat shows the whole voice thread as T3 does: Telegram messages in (marked), what the
+// brain sent out with a send command (shown, never spoken), never its silent "..."; a spinner and a clock
+// while its turn runs (no words, gone when it ends); compact and reset in Settings, reset asking first.
+// Starts its own lalala (temp state, its own port) and a headless, muted Chrome; the brain thread is a
+// fixture (scripts/v3/fixture.mjs). Run: node scripts/v3/thread.browser.mjs
+import * as NodePath from "node:path";
+
+import { beforeLoadSource, seedSource } from "./fixture.mjs";
+import { launchChrome, sleep, startServer } from "./lib.mjs";
+
+const root = NodePath.resolve(import.meta.dirname, "../..");
+const SHOTS = process.env.LALALA_V3_SHOTS ?? "/tmp/lalala-v3-shots";
+const SIZES = [
+  { name: "phone", width: 393, height: 852, mobile: true },
+  { name: "desktop", width: 1440, height: 900, mobile: false },
+];
+
+const failures = [];
+const check = (ok, what) => {
+  if (!ok) failures.push(what);
+  console.log(`${ok ? "  ok  " : "  FAIL"} ${what}`);
+};
+
+async function run(server, size) {
+  console.log(`\n${size.name} (${size.width}×${size.height})`);
+  const chrome = await launchChrome();
+  try {
+    await chrome.size(size.width, size.height, size.mobile);
+    await chrome.cdp("Network.enable");
+    await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*"] });
+    await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: beforeLoadSource() });
+    // The brain as T3 would give it (this lalala has no T3): Settings shows its Voice brain rows.
+    chrome.on("Fetch.requestPaused", ({ requestId }) => {
+      const body = Buffer.from(JSON.stringify({ modelSelection: null, providers: [] })).toString("base64");
+      void chrome.cdp("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }], body });
+    });
+    await chrome.cdp("Fetch.enable", { patterns: [{ urlPattern: "*/__lalala/t3/brain" }] });
+    await chrome.navigate(server.url);
+    await chrome.until(`!!document.querySelector("[data-v3-composer] textarea") && !document.getElementById("lala-boot")`, "the chat");
+    await chrome.page(seedSource({ turns: 20 }));
+    await chrome.until(`document.querySelectorAll("[data-v3-message]").length > 10`, "the seeded messages");
+    const ev = (body) =>
+      chrome.page(`(async () => { const { applyBridgeEvent, bridgeState } = await import("/src/t3/bridge.ts"); const s = bridgeState(); ${body} })()`);
+    // A Telegram turn: the message in, the brain's send, its silent reply (which shows nothing).
+    await ev(`
+      const now = Date.now();
+      const iso = (ms) => new Date(ms).toISOString();
+      const rows = s.rows.filter((r) => !r.item.streaming).concat([
+        { visibility: "local", item: { id: "tg1", type: "user_message", text: "[telegram] are the builds green?", streaming: false, parentItemId: null, messageId: "m-tg1", startedAt: iso(now - 30_000), updatedAt: iso(now - 30_000), runId: "rt", attachments: [] } },
+        { visibility: "local", item: { id: "cmd1", type: "command_execution", text: "", streaming: false, parentItemId: null, startedAt: iso(now - 28_000), updatedAt: iso(now - 28_000), runId: "rt", sent: { text: "Yes, all green.", file: false } } },
+        { visibility: "local", item: { id: "sil1", type: "assistant_message", text: "...", streaming: false, parentItemId: null, startedAt: iso(now - 27_000), updatedAt: iso(now - 27_000), runId: "rt" } },
+      ]);
+      applyBridgeEvent({ type: "hello", connected: true, error: null, workspaceRoot: s.workspaceRoot, shell: s.shell, rows, context: null, asks: [], agents: s.agents, inbox: { items: [], digestAt: null } });
+    `);
+    await chrome.until(`!!document.querySelector("[data-v3-message='sent']")`, "the Telegram turn");
+    const turn = await chrome.page(`(() => {
+      const msgs = [...document.querySelectorAll("[data-v3-message]")].slice(-2);
+      return {
+        kinds: msgs.map((m) => m.dataset.v3Message),
+        tgText: msgs[0]?.querySelector("p")?.textContent ?? "",
+        tgVia: !!msgs[0]?.querySelector(".v3-via[aria-label='From Telegram'] svg"),
+        sentText: msgs[1]?.querySelector("p")?.textContent ?? "",
+        sentVia: !!msgs[1]?.querySelector(".v3-via[aria-label='Sent to Telegram'] svg"),
+        silentRow: [...document.querySelectorAll(".v3-row")].some((r) => /^[\s.…]*\d\d:\d\d$/.test(r.textContent.trim())),
+      };
+    })()`);
+    check(JSON.stringify(turn.kinds) === JSON.stringify(["user", "sent"]), `a Telegram turn in order: in, then sent (${turn.kinds.join(", ")})`);
+    check(turn.tgText === "are the builds green?" && turn.tgVia, `Telegram message without its tag, with a send icon (${turn.tgText})`);
+    check(turn.sentText === "Yes, all green." && turn.sentVia, `what the brain sent shows with a send icon (${turn.sentText})`);
+    check(!turn.silentRow, "a silent \"...\" turn shows no row and no time");
+
+    // Working: a spinner and a clock, no words; gone when the turn ends.
+    check(!(await chrome.page(`!!document.querySelector("[data-v3-working]")`)), "no working clock while idle");
+    await ev(`applyBridgeEvent({ type: "active", value: true, since: Date.now() - 65_000 });`);
+    await chrome.until(`!!document.querySelector("[data-v3-working]")`, "the working clock");
+    const first = await chrome.page(`document.querySelector("[data-v3-working]").textContent.trim()`);
+    await sleep(1_200);
+    const working = await chrome.page(`(() => { const w = document.querySelector("[data-v3-working]"); return { text: w.textContent.trim(), icon: !!w.querySelector("svg"), aria: w.getAttribute("aria-label") }; })()`);
+    check(/^1m 0[5-9]s$/.test(first) && working.text !== first && /^1m \d\ds$/.test(working.text), `working clock ticks from the turn's start (${first} → ${working.text})`);
+    check(working.icon && !/[a-z]{3,}/i.test(working.text), `icon and time only, no status words (${working.text})`);
+    await chrome.screenshot(NodePath.join(SHOTS, `thread-${size.name}.png`));
+    await ev(`applyBridgeEvent({ type: "active", value: false, since: null });`);
+    await chrome.until(`!document.querySelector("[data-v3-working]")`, "the working clock going");
+    check(true, "the working clock goes when the turn ends");
+
+    // Top bar: no compact or reset; Settings has them, reset asks first.
+    check(!(await chrome.page(`!!document.querySelector("[data-v3-top] [data-v3-compact], [data-v3-top] [data-v3-reset]")`)), "no compact or reset in the top bar");
+    await chrome.click("[data-v3-settings]");
+    await chrome.until(`!!document.querySelector("[data-lalala-settings] [data-lalala-settings-panel]")`, "settings", 30_000);
+    await chrome.page(`(() => { const b = [...document.querySelectorAll("[data-lalala-settings-pages] button")].find((b) => b.textContent.trim().startsWith("Voice brain")); b?.click(); })()`);
+    await chrome.until(`!!document.querySelector("[data-lalala-settings-reset-chat]")`, "reset chat in Settings", 20_000);
+    check(await chrome.page(`!!document.querySelector("[data-lalala-settings-compact][aria-label='Compact chat now'] svg")`), "compact chat in Settings (icon button)");
+    await chrome.page(`document.querySelector("[data-lalala-settings-reset-chat]").click()`);
+    await chrome.until(`!!document.querySelector("[data-lalala-settings-reset-chat='confirm']")`, "reset asking first");
+    const ask = await chrome.page(`document.querySelector("[data-lalala-settings-confirm]").closest("[data-lalala-settings-row]").textContent`);
+    check(/are you sure/i.test(ask), "reset asks if you are sure before it resets");
+    await chrome.screenshot(NodePath.join(SHOTS, `settings-reset-${size.name}.png`));
+    await chrome.page(`document.querySelector("[aria-label='Keep the chat']").click()`);
+    await chrome.until(`!document.querySelector("[data-lalala-settings-reset-chat='confirm']")`, "reset kept");
+    check(true, "keeping the chat backs out of the reset");
+  } finally {
+    await chrome.close();
+  }
+}
+
+const server = await startServer(root);
+try {
+  for (const size of SIZES) await run(server, size);
+} finally {
+  await server.stop();
+}
+if (failures.length > 0) {
+  console.error(`\n${failures.length} failed:\n  ${failures.join("\n  ")}`);
+  process.exit(1);
+}
+console.log("\nok");

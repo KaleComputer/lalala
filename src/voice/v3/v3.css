@@ -289,17 +289,6 @@
 .v3-call[data-starting] .v3-live-wave i {
   animation-duration: 1.8s;
 }
-.v3-top-note {
-  flex: none;
-  padding: 6px 14px;
-  border-bottom: 1px solid var(--v3-line-soft);
-  background: var(--v3-surface);
-  color: var(--v3-red);
-  font: 400 10px/1.2 var(--v3-fm);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  text-align: center;
-}
 
 /* ── chat ── */
 .v3-chat {
@@ -518,6 +507,46 @@
   }
 }
 
+/* Where the user's words came from (Telegram), before the time. */
+.v3-via {
+  display: inline-flex;
+  vertical-align: -0.12em;
+  margin-right: 5px;
+  color: var(--v3-cyan);
+}
+/* What the brain sent out with the user's send command: its words, after a send icon, never spoken. */
+.v3-sent-body {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  max-width: 92%;
+  color: color-mix(in srgb, var(--v3-ink) 82%, transparent);
+}
+.v3-sent-body .v3-via {
+  flex: none;
+  font-size: 14px;
+}
+/* While the brain's turn runs: a spinner and its clock. */
+.v3-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font: 400 11px/1 var(--v3-fm);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--v3-cyan);
+}
+.v3-working .v3-icon {
+  font-size: 14px;
+  animation: v3-spin 1s linear infinite;
+}
+@keyframes v3-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Borderless result and card rows: semantic status square, reading-sans title, subtle chevron. */
 .v3-ref {
   align-self: stretch;
@@ -618,20 +647,21 @@
 .v3-composer {
   display: flex;
   align-items: flex-end;
-  gap: 12px;
 }
+/* The + sits inside the box, left of the field, on the bottom line as the box grows (the send's twin). */
 .v3-plus {
-  flex: none;
-  width: 52px;
-  height: 52px;
+  grid-area: plus;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
-  background: var(--v3-surface);
   color: var(--v3-red);
   font-size: 20px;
-  --cut-tl: var(--v3-cut);
-  --cut-br: var(--v3-cut);
-  --cut-line: var(--v3-line);
+}
+@media (hover: hover) {
+  .v3-plus:hover {
+    background: color-mix(in srgb, var(--v3-red) 12%, transparent);
+  }
 }
 .v3-composer-frame {
   position: relative;
@@ -660,11 +690,12 @@
   width: 100%;
   min-height: 52px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 36px;
-  grid-template-areas: "atts atts" "field send" "problem problem";
+  /* One layout at every height: the field grows upward, the + and send stay on its last line. */
+  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  grid-template-areas: "atts atts atts" "plus field send" "problem problem problem";
   align-items: end;
   column-gap: 8px;
-  padding: 8px 8px 8px 14px;
+  padding: 8px;
   background: var(--v3-surface);
   --cut-tl: var(--v3-cut);
   --cut-br: var(--v3-cut);
@@ -704,13 +735,6 @@
 :root:is([data-lala-look="paper"], [data-lala-look="t3"]) .v3-composer-frame::after,
 :root:is([data-lala-look="paper"], [data-lala-look="t3"]) .v3-composer-box::before {
   display: none;
-}
-.v3-composer[data-grown] .v3-composer-box {
-  grid-template-areas: "atts atts" "field field" ". send" "problem problem";
-  row-gap: 8px;
-}
-.v3-composer[data-grown] .v3-field {
-  padding: 4px 2px 0;
 }
 .v3-atts {
   grid-area: atts;
@@ -954,6 +978,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .v3-caret,
+  .v3-working .v3-icon,
   .v3-compaction[data-running] span::after,
   .v3-live-wave i {
     animation: none;

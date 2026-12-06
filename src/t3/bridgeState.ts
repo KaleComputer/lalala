@@ -11,6 +11,8 @@ export type BridgeShell = {
   readonly runtimeMode: string;
   readonly interactionMode: string;
   readonly active: boolean;
+  /** When the brain's running turn began its work (ms); null when idle or not known. */
+  readonly activeSince?: number | null;
   /** This T3's environment (null until known): agent threads elsewhere can't be opened here. */
   readonly environmentId?: string | null;
 };
@@ -51,6 +53,8 @@ export type BridgeEvent = {
   readonly asks?: ReadonlyArray<SecretAsk>;
   readonly agents?: ReadonlyArray<AgentRun>;
   readonly value?: boolean;
+  /** `active`: when the running turn began its work (ms). */
+  readonly since?: number | null;
   readonly context?: VoiceBrainContext | null;
   readonly inbox?: BridgeState["inbox"];
 };
@@ -117,7 +121,7 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
     return { ...current, context: event.context ?? null };
   }
   if (event.type === "active" && current.shell !== null && typeof event.value === "boolean") {
-    return { ...current, shell: { ...current.shell, active: event.value } };
+    return { ...current, shell: { ...current.shell, active: event.value, activeSince: event.since ?? null } };
   }
   return current;
 }

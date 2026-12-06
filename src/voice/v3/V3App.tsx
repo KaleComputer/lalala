@@ -1,6 +1,7 @@
 import { lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { BridgeState } from "../../t3/bridge";
+import { setChatCompact } from "../chatActions";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
 import type { VoiceFileRef } from "../VoiceInput";
 import type { CallActions, CallRuntimeState } from "./CallRuntime";
@@ -160,6 +161,9 @@ export function V3App() {
     const mod = await ensureSendDriver();
     return mod.compactChatNow("menu", true);
   }, [ensureSendDriver]);
+  // Settings (Voice brain) compacts the chat through this.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands Settings the chat's compact action while v3 is mounted
+  useEffect(() => setChatCompact(compactNow), [compactNow]);
 
   const retryHeld = useCallback(() => {
     if (callActionsRef.current !== null) {
@@ -182,7 +186,6 @@ export function V3App() {
         live={live}
         starting={starting}
         onCall={startOrOpenCall}
-        onCompact={compactNow}
         tab={tab}
         nav={wide ? nav : null}
       />
@@ -319,73 +322,17 @@ const TopBar = memo(function TopBar({
   live,
   starting,
   onCall,
-  onCompact,
   tab,
   nav,
 }: {
   readonly live: boolean;
   readonly starting: boolean;
   readonly onCall: () => void;
-  readonly onCompact: () => Promise<boolean>;
   readonly tab: Tab;
   /** Large screens: the Chat / Canvas / Agents switcher, centered in the bar. */
   readonly nav: ReactNode;
 }) {
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const resetBtnRef = useRef<HTMLButtonElement>(null);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reset confirmation disarms after 4 s, Escape, or outside tap
-  useEffect(() => {
-    if (!confirmReset) return;
-    const timer = window.setTimeout(() => setConfirmReset(false), 4_000);
-    const onDown = (event: PointerEvent) => {
-      if (resetBtnRef.current && !resetBtnRef.current.contains(event.target as Node)) setConfirmReset(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setConfirmReset(false);
-    };
-    document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [confirmReset]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear brief top-bar error notices after 3 s
-  useEffect(() => {
-    if (problem === null) return;
-    const timer = window.setTimeout(() => setProblem(null), 3_000);
-    return () => window.clearTimeout(timer);
-  }, [problem]);
-
-  const runCompact = async () => {
-    setConfirmReset(false);
-    setProblem(null);
-    openTab("chat");
-    if (!(await onCompact())) setProblem("Nothing to compact yet");
-  };
-
-  const runReset = async () => {
-    setProblem(null);
-    if (!confirmReset) {
-      setConfirmReset(true);
-      return;
-    }
-    const response = await fetch("/__lalala/t3/reset", { method: "POST" }).catch(() => null);
-    setConfirmReset(false);
-    if (response?.ok) {
-      openTab("chat");
-    } else {
-      const body = (await response?.json().catch(() => ({}))) as { error?: string } | undefined;
-      setProblem(body?.error ?? "Couldn't reach lalala");
-    }
-  };
-
   return (
-    <>
       <header className="v3-top" data-v3-top="" data-tab={tab}>
         {tab === "canvas" ? (
           // The Canvas tab's row of canvases (CanvasRow, with the canvas's code) goes here.
@@ -397,34 +344,6 @@ const TopBar = memo(function TopBar({
         )}
         {nav}
         <div className="v3-top-r">
-          {tab === "chat" ? (
-            <>
-              <button
-                type="button"
-                className="v3-act"
-                data-cut=""
-                data-v3-compact=""
-                aria-label="Compact chat"
-                title="Compact chat (keeps a summary)"
-                onClick={() => void runCompact()}
-              >
-                <Icon name="fold-vertical" />
-              </button>
-              <button
-                ref={resetBtnRef}
-                type="button"
-                className="v3-act"
-                data-cut=""
-                data-v3-reset=""
-                data-hot={confirmReset ? "" : undefined}
-                aria-label={confirmReset ? "Confirm reset chat" : "Reset chat"}
-                title={confirmReset ? "Tap again to start clean (old chat stays in T3)" : "Reset chat"}
-                onClick={() => void runReset()}
-              >
-                <Icon name={confirmReset ? "check" : "rotate-ccw"} />
-              </button>
-            </>
-          ) : null}
           <button
             type="button"
             className="v3-act"
@@ -459,12 +378,6 @@ const TopBar = memo(function TopBar({
           </button>
         </div>
       </header>
-      {problem !== null ? (
-        <div className="v3-top-note" role="status" data-v3-top-note="">
-          {problem}
-        </div>
-      ) : null}
-    </>
   );
 });
 

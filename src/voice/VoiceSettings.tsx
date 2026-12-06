@@ -28,6 +28,8 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 
 import { useBridge } from "../t3/bridge";
+import { canCompactChat, compactChat, resetChat, subscribeChatCompact } from "./chatActions";
+import { Icon } from "./v3/Icon";
 import { useVoiceBrainContext } from "../state/voiceBrainContext";
 import { formatTokens, useSharedBrainThread } from "./brainCompaction";
 import { ConnectedRows, PairSteps } from "./ConnectFlow";
@@ -1392,7 +1394,7 @@ function BrainSection(props: {
         note="The brain's model is set here in the voice app. In T3 Code, use the voice thread's model picker."
       >
         <BrainContextRow />
-        
+        <ChatActionRows />
       </Section>
     );
   }
@@ -1465,8 +1467,109 @@ function BrainSection(props: {
         }}
       />
       <BrainContextRow />
-      
+      <ChatActionRows />
     </Section>
+  );
+}
+
+/**
+ * Compact the chat now (it also compacts on its own when big), and reset to a clean thread, which asks
+ * first. Icon buttons: the row's title says what each does.
+ */
+function ChatActionRows() {
+  const compactable = useSyncExternalStore(subscribeChatCompact, canCompactChat, canCompactChat);
+  const [compacting, setCompacting] = useState(false);
+  const [compactNote, setCompactNote] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const runCompact = async () => {
+    setCompacting(true);
+    setCompactNote(null);
+    const started = await compactChat().catch(() => false);
+    setCompacting(false);
+    setCompactNote(started ? "Compacting. The chat shows when it is done." : "Nothing to compact yet, or the brain is busy.");
+  };
+  const runReset = async () => {
+    setResetting(true);
+    setResetError(null);
+    const result = await resetChat();
+    setResetting(false);
+    setConfirmReset(false);
+    if (!result.ok) setResetError(result.error);
+  };
+  return (
+    <>
+      {compactable ? (
+        <Row
+          title="Compact chat"
+          description={compactNote ?? "Keeps a summary and starts the brain's context small again. It also happens on its own."}
+        >
+          <Button
+            data-lalala-settings-button=""
+            data-lalala-settings-compact=""
+            aria-label="Compact chat now"
+            title="Compact chat now"
+            disabled={compacting}
+            focusableWhenDisabled
+            onClick={() => void runCompact()}
+          >
+            <Icon name="fold-vertical" />
+          </Button>
+        </Row>
+      ) : null}
+      <Row
+        title="Reset chat"
+        error={resetError !== null}
+        description={
+          resetError ??
+          (confirmReset
+            ? "Are you sure? The brain starts on a clean thread. The old chat stays in T3 Code."
+            : "Starts the brain on a clean thread. The old chat stays in T3 Code.")
+        }
+      >
+        {confirmReset ? (
+          <span data-lalala-settings-confirm="">
+            <Button
+              data-lalala-settings-button=""
+              data-quiet=""
+              aria-label="Keep the chat"
+              title="Keep the chat"
+              disabled={resetting}
+              onClick={() => setConfirmReset(false)}
+            >
+              <Icon name="x" />
+            </Button>
+            <Button
+              data-lalala-settings-button=""
+              data-danger=""
+              data-lalala-settings-reset-chat="confirm"
+              aria-label="Yes, reset chat"
+              title="Yes, reset chat"
+              disabled={resetting}
+              focusableWhenDisabled
+              onClick={() => void runReset()}
+            >
+              <Icon name="check" />
+            </Button>
+          </span>
+        ) : (
+          <Button
+            data-lalala-settings-button=""
+            data-danger=""
+            data-lalala-settings-reset-chat=""
+            aria-label="Reset chat"
+            title="Reset chat"
+            onClick={() => {
+              setResetError(null);
+              setConfirmReset(true);
+            }}
+          >
+            <Icon name="rotate-ccw" />
+          </Button>
+        )}
+      </Row>
+    </>
   );
 }
 

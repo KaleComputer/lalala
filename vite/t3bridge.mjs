@@ -19,6 +19,7 @@ import { stateDir } from "./stateDir.mjs";
 import { createDigest } from "./inboxDigest.mjs";
 import {
   ACTIVE_RUN,
+  activeSinceOf,
   collectCompactionItems,
   deriveBrainContext,
   isCompactionMessage,
@@ -53,6 +54,7 @@ import {
   uuid,
 } from "./t3client.mjs";
 import { chatUserText } from "../src/voice/chatText.ts";
+import { sentMessage } from "../src/voice/sentCommand.ts";
 
 const PREFIX = "/__lalala/t3";
 const MAX_ROWS = 400;
@@ -139,12 +141,23 @@ function agentThreadsOf(item) {
   ];
 }
 
+// The user's own send commands (LALALA_SENT_COMMANDS in .env): what the brain sent with one shows
+// in v3's chat (src/voice/sentCommand.ts), never spoken.
+const sentCommands = () =>
+  (process.env.LALALA_SENT_COMMANDS ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+const sentOf = (item) =>
+  item.type === "command_execution" && item.status !== "failed" ? sentMessage(item.input, sentCommands()) : null;
+
 // The page only reads these fields (VoiceHost, brief.ts, v3's chat); everything else stays on the
 // server. `texts`: recent message texts by message id, for an item whose words ride on its message.
 const slim = (visibility, item, texts) => ({
   visibility,
   item: {
     agentThreads: agentThreadsOf(item),
+    sent: sentOf(item),
     id: item.id,
     type: item.type,
     text:
@@ -297,6 +310,8 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
   let generation = 0;
 
   const active = () => [...state.runs.values()].some((run) => ACTIVE_RUN.has(run.status));
+  // When the brain's oldest running turn began its work (ms; null when idle): v3's chat times it.
+  const activeSince = () => activeSinceOf(state.runs.values());
   const context = () => deriveBrainContext(state);
   const compacting = () => context()?.compacting === true;
   // Newest report of the thread's active provider session.
@@ -317,6 +332,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
       runtimeMode: state.thread.runtimeMode,
       interactionMode: state.thread.interactionMode,
       active: active(),
+      activeSince: activeSince(),
       // This T3's own environment: v3's chat links only agent threads that live in it.
       environmentId: state.environmentId ?? null,
     };
@@ -462,8 +478,11 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
                 }
               } else if (type === "run.created" || type === "run.updated") {
                 const was = active();
+                const wasSince = activeSince();
                 state.runs.set(payload.id, slimRun(payload));
-                if (active() !== was) broadcast({ type: "active", value: active() });
+                if (active() !== was || activeSince() !== wasSince) {
+                  broadcast({ type: "active", value: active(), since: activeSince() });
+                }
                 broadcastContext();
               } else if (type === "provider-turn.updated") {
                 takeUsage(payload);

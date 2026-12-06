@@ -39,6 +39,8 @@ export type OrchestrationV2ProjectedTurnItem = {
     readonly attachments?: ReadonlyArray<ChatAttachmentRef>;
     /** The agent threads this tool call started or messaged (delegate_task, t3_thread_send); null otherwise. */
     readonly agentThreads?: ReadonlyArray<AgentThreadRef> | null;
+    /** What the brain sent out with one of the user's send commands (src/voice/sentCommand.ts); null otherwise. */
+    readonly sent?: { readonly text: string; readonly file: boolean } | null;
   };
 };
 

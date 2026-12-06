@@ -95,6 +95,17 @@ export const slimRun = (run: RawRun): SlimRun => ({
   completedAt: run.completedAt ?? null,
 });
 
+/** When the oldest active run began its work (ms); null when none is active (v3's chat times it). */
+export function activeSinceOf(runs: Iterable<SlimRun>): number | null {
+  let since: number | null = null;
+  for (const run of runs) {
+    if (!ACTIVE_RUN.has(run.status)) continue;
+    const at = run.workStartedAt ? Date.parse(run.workStartedAt) : Number.NaN;
+    if (Number.isFinite(at) && (since === null || at < since)) since = at;
+  }
+  return since;
+}
+
 export const slimCompactionItem = (item: RawCompactionItem): SlimCompactionItem => ({
   id: item.id,
   runId: item.runId ?? null,

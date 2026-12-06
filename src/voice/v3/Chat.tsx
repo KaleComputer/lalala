@@ -40,6 +40,8 @@ const selectRows = (state: BridgeState) => state.rows;
 const selectAgents = (state: BridgeState) => state.agents;
 const selectEnvironment = (state: BridgeState) => state.shell?.environmentId ?? null;
 const selectAsks = (state: BridgeState) => state.asks;
+const selectActive = (state: BridgeState) => state.shell?.active === true;
+const selectActiveSince = (state: BridgeState) => state.shell?.activeSince ?? null;
 
 const clock = formatClock;
 // Near the bottom (px): new messages keep the list at its end; further up, the user is reading.
@@ -371,6 +373,7 @@ export const Chat = memo(function Chat({
               aria-hidden="true"
             />
           ) : null}
+          <Working />
           {asks.length > 0 ? (
             <Suspense fallback={null}>
               <div className="v3-asks">
@@ -421,6 +424,8 @@ const Entry = memo(function Entry({
       return <UserMessage entry={entry} onOpen={onOpen} />;
     case "assistant":
       return <AssistantMessage entry={entry} />;
+    case "sent":
+      return <SentMessage entry={entry} />;
     case "call":
       return (
         <div className="v3-divider v3-callrec" data-v3-divider="call" data-edge={entry.edge}>
@@ -589,8 +594,73 @@ function UserMessage({
         ) : null}
       </div>
       <span className="v3-meta">
+        {entry.via === "telegram" ? (
+          <span className="v3-via" aria-label="From Telegram" title="From Telegram">
+            <Icon name="send" />
+          </span>
+        ) : null}
         {entry.pending === "sending" ? "Sending" : entry.pending === "held" ? "Not sent yet" : clock(entry.at)}
       </span>
+    </div>
+  );
+}
+
+/** What the brain sent out with the user's send command (Telegram): shown here, never spoken. */
+function SentMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind: "sent" }> }) {
+  return (
+    <div className="v3-m v3-ai v3-sent" data-v3-message="sent">
+      <div className="v3-sent-body">
+        <span className="v3-via" aria-label="Sent to Telegram" title="Sent to Telegram">
+          <Icon name="send" />
+        </span>
+        {entry.file ? (
+          <span className="v3-via" aria-label="With a file" title="With a file">
+            <Icon name="file-text" />
+          </span>
+        ) : null}
+        {entry.text !== "" ? (
+          <p>
+            <StreamerText text={entry.text} />
+          </p>
+        ) : null}
+      </div>
+      <span className="v3-meta">{clock(entry.at)}</span>
+    </div>
+  );
+}
+
+/** How long the brain has been working: "12s", "3m 05s", "1h 02m". */
+function workingFor(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+/** While the brain's turn runs: a spinner and how long it has been at it (nothing when idle). */
+const Working = memo(function Working() {
+  const active = useFrameBridge(selectActive);
+  const since = useFrameBridge(selectActiveSince);
+  return active ? <WorkingClock since={since} /> : null;
+});
+
+/** Mounted only while a turn runs, so its once-a-second tick costs nothing when idle. */
+function WorkingClock({ since }: { readonly since: number | null }) {
+  const [seenAt] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working clock ticks once a second while a turn runs (a browser timer)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  // A start in the future (clock skew) or unknown: from when this page saw the turn start.
+  const from = since !== null && since <= now ? since : seenAt;
+  const elapsed = workingFor(now - from);
+  return (
+    <div className="v3-working" role="status" aria-label={`Working for ${elapsed}`} data-v3-working="">
+      <Icon name="loader-circle" />
+      <span>{elapsed}</span>
     </div>
   );
 }
