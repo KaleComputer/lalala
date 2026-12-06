@@ -112,6 +112,8 @@ async function run(server, size) {
         JSON.stringify(top.arias) === JSON.stringify(["Settings", "Start a call (Ctrl+Option+V)"]),
       `top bar: 2 icon-only buttons with aria-label & title, compact and reset live in Settings (${top.arias.join(", ")})`,
     );
+    const edge = await chrome.page(`(() => { const t = document.querySelector("[data-v3-top]").getBoundingClientRect(); const c = document.querySelector("[data-v3-call]").getBoundingClientRect(); return Math.round(t.right - c.right); })()`);
+    check(edge >= 0 && edge <= 24, `top bar: CALL at the bar's right edge (${edge} px in)`);
     check(top.callText === "" && /start a call/i.test(top.callAria) && top.callBg === "rgb(255, 225, 53)", `top bar: yellow icon-only CALL (${top.callAria}, ${top.callBg})`);
     check(Math.max(...top.heights) - Math.min(...top.heights) <= 1, `top bar: matching button heights (${top.heights.map((h) => h.toFixed(1)).join(", ")} px)`);
     const isCut8 = (c) => c !== null && c.tl === "8px" && c.br === "8px" && /^polygon\(0px 8px,\s*8px 0px/.test(c.clip);

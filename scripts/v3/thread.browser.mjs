@@ -69,6 +69,36 @@ async function run(server, size) {
     check(turn.sentText === "Yes, all green." && turn.sentVia, `what the brain sent shows with a send icon (${turn.sentText})`);
     check(!turn.silentRow, "a silent \"...\" turn shows no row and no time");
 
+    // The message menu: right click (a long press on touch) on a message: Reply, Copy.
+    const sentAt = await chrome.page(`(() => { const p = document.querySelector("[data-v3-message='sent'] p").getBoundingClientRect(); return { x: Math.round(p.left + 20), y: Math.round(p.top + p.height / 2) }; })()`);
+    const openMenu = async () => {
+      if (size.mobile) {
+        await chrome.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: sentAt.x, y: sentAt.y }] });
+        await sleep(700);
+        await chrome.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      } else {
+        await chrome.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: sentAt.x, y: sentAt.y, button: "right", clickCount: 1 });
+        await chrome.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: sentAt.x, y: sentAt.y, button: "right", clickCount: 1 });
+      }
+    };
+    await openMenu();
+    await chrome.until(`!!document.querySelector("[data-v3-message-menu]")`, size.mobile ? "the menu on a long press" : "the menu on a right click");
+    const items = await chrome.page(`[...document.querySelectorAll("[data-v3-message-menu] [role=menuitem]")].map((b) => b.dataset.v3MenuItem)`);
+    check(JSON.stringify(items) === JSON.stringify(["reply", "copy"]), `${size.mobile ? "a long press" : "a right click"} on a message opens its menu: ${items.join(", ")}`);
+    await chrome.screenshot(NodePath.join(SHOTS, `menu-${size.name}.png`));
+    // (Taking a screenshot can resize the page, which closes the menu.)
+    if (!(await chrome.page(`!!document.querySelector("[data-v3-message-menu]")`))) await openMenu();
+    await chrome.until(`!!document.querySelector("[data-v3-menu-item='reply']")`, "the menu again");
+    await chrome.page(`document.querySelector("[data-v3-menu-item='reply']").click()`);
+    await chrome.until(`!document.querySelector("[data-v3-message-menu]") && !!document.querySelector("[data-v3-reply]")`, "the reply over the composer");
+    const replying = await chrome.page(`({ text: document.querySelector("[data-v3-reply]").textContent, focused: document.activeElement === document.querySelector("[data-v3-composer] textarea") })`);
+    check(/lalala\s*Yes, all green\./.test(replying.text) && replying.focused, `Reply: the message as a quote over the composer, cursor in the field (${replying.text})`);
+    await chrome.cdp("Input.insertText", { text: "great, ship it" });
+    await chrome.page(`document.querySelector("[data-v3-composer] .v3-send").click()`);
+    await chrome.until(`[...document.querySelectorAll("[data-v3-quote]")].some((q) => q.textContent.includes("lalala: Yes, all green."))`, "the reply in the chat");
+    const sentReply = await chrome.page(`(() => { const q = [...document.querySelectorAll("[data-v3-quote]")].at(-1); return { quote: q.textContent, words: q.parentElement.querySelector("p")?.textContent ?? "", chip: !!document.querySelector("[data-v3-reply]") }; })()`);
+    check(sentReply.words === "great, ship it" && !sentReply.chip, `the reply goes with its quote, shown above the words (${sentReply.quote} | ${sentReply.words})`);
+
     // Pictures whole: a wide screenshot at its own shape, uncropped, as wide as the column.
     await ev(`
       const now = Date.now();

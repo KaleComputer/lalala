@@ -29,6 +29,7 @@ import {
 } from "./composerDraft";
 import { Icon } from "./Icon";
 import { rememberSentImages } from "./imageCache";
+import { getReplyTo, setReplyTo, useReplyTo, withReply } from "./stores";
 
 const isImage = (file: File) => file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name);
 const MAX_FILE_MB = PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024;
@@ -81,6 +82,8 @@ export const Composer = memo(function Composer(props: {
   readonly addRef: (add: AddFiles | null) => void;
 }) {
   const picked = useSyncExternalStore(subscribeDraft, draftItems, draftItems);
+  // The message being replied to (the chat's message menu): a quote over the box, sent before the words.
+  const reply = useReplyTo();
   const [problem, setProblem] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -368,6 +371,10 @@ export const Composer = memo(function Composer(props: {
     }
     fieldRef.current?.focus({ preventScroll: true });
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a chosen reply puts the cursor in the field (DOM focus)
+  useEffect(() => {
+    if (reply !== null) fieldRef.current?.focus({ preventScroll: true });
+  }, [reply]);
   const addFromOutside = useEffectEvent((incoming: ReadonlyArray<File>) => void add(incoming));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the chat (drops on the list) this field's add
   useEffect(() => {
@@ -394,12 +401,13 @@ export const Composer = memo(function Composer(props: {
     const curFiles = curPicked.flatMap((item) => (item.kind === "file" && item.ref !== null ? [item.ref] : []));
     // Keep decoded blob URLs warm across the pending -> confirmed server message transition.
     if (curImages.length > 0) rememberSentImages(curImages);
-    const ok = props.onSend(text, curImages, curFiles);
+    const ok = props.onSend(withReply(text, getReplyTo()), curImages, curFiles);
     if (!ok) {
       setProblem("Not sent");
       return;
     }
     clearDraft();
+    setReplyTo(null);
     if (field) {
       field.value = "";
       if (field.style.height !== "") field.style.height = "";
@@ -497,6 +505,17 @@ export const Composer = memo(function Composer(props: {
       aria-label="Message composer"
     >
       <div className="v3-composer-frame" data-v3-composer-frame="">
+        {reply !== null ? (
+          <div className="v3-reply" data-cut="" data-v3-reply="">
+            <Icon name="reply" />
+            <span>
+              <b>{reply.who}</b> {reply.text}
+            </span>
+            <button type="button" aria-label="Drop the reply" title="Drop the reply" onClick={() => setReplyTo(null)}>
+              <Icon name="x" />
+            </button>
+          </div>
+        ) : null}
         {/* Pictures and files wait outside the box, at its top right; the words hold only their names. */}
         {picked.length > 0 ? (
           <div className="v3-atts" data-v3-attachments="">

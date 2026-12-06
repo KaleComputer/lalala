@@ -213,6 +213,19 @@
   min-width: 0;
   color: var(--v3-ink);
 }
+/* The Canvas tab's Canvases button and list (canvas.css styles them) mount into these, so on every
+   other tab they take no room: an empty button host, and a list host out of the bar's flow. */
+.v3-cvhost:empty {
+  display: none;
+}
+.v3-cvpanel-host {
+  position: absolute;
+  z-index: 40;
+  top: 100%;
+  right: 0;
+  width: 0;
+  height: 0;
+}
 .v3-top-r {
   display: flex;
   align-items: center;
@@ -541,6 +554,95 @@
   to {
     transform: rotate(360deg);
   }
+}
+
+/* A reply's quote on the user's plate: the message it answers, dim, before the words. */
+.v3-quote {
+  margin: 0 0 6px;
+  padding: 0 0 0 10px;
+  border-left: 2px solid color-mix(in srgb, var(--v3-cyan) 60%, transparent);
+  color: var(--v3-ink-dim);
+  font-size: 13.5px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.v3-plate[data-pics] .v3-quote {
+  margin: 8px 9px 0;
+}
+/* The message menu (right click, or a long press on touch): Reply and Copy, where it was pressed. */
+.v3-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--v3-surface);
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: var(--v3-line);
+}
+.v3-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  color: var(--v3-ink);
+  font: 400 14px/1.2 var(--v3-fs);
+  text-align: left;
+}
+.v3-menu button .v3-icon {
+  color: var(--v3-cyan);
+}
+.v3-menu button:is(:hover, :focus-visible) {
+  outline: 0;
+  background: color-mix(in srgb, var(--v3-ink) 8%, transparent);
+}
+/* Long press opens the menu: no system callout over the messages. */
+.v3-row {
+  -webkit-touch-callout: none;
+}
+/* The reply being written: over the box at its top left (pictures wait at its top right). */
+.v3-reply {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  max-width: min(70%, 520px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  background: var(--v3-surface);
+  color: var(--v3-ink-dim);
+  font-size: 13px;
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: color-mix(in srgb, var(--v3-cyan) 60%, transparent);
+}
+.v3-reply > .v3-icon {
+  flex: none;
+  color: var(--v3-cyan);
+}
+.v3-reply span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v3-reply b {
+  color: var(--v3-cyan);
+  font-weight: 500;
+}
+.v3-reply button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--v3-ink-dim);
 }
 
 /* Borderless result and card rows: semantic status square, reading-sans title, subtle chevron. */

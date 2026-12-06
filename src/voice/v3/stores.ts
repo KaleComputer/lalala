@@ -148,3 +148,25 @@ const canvasPanelHost = store<HTMLElement | null>(null);
 export const useCanvasPanelHost = () =>
   useSyncExternalStore(canvasPanelHost.subscribe, canvasPanelHost.get, canvasPanelHost.get);
 export const setCanvasPanelHost = (host: HTMLElement | null) => canvasPanelHost.set(host);
+
+// ── the message the user is replying to (the chat's message menu → Reply), until sent or dropped ──
+export type ReplyTo = { readonly id: string; readonly who: "me" | "lalala"; readonly text: string };
+const replyTo = store<ReplyTo | null>(null);
+export const useReplyTo = () => useSyncExternalStore(replyTo.subscribe, replyTo.get, replyTo.get);
+export const getReplyTo = () => replyTo.get();
+export const setReplyTo = (next: ReplyTo | null) => replyTo.set(next);
+
+const QUOTE_CHARS = 280;
+/** The words with the message they reply to, as a quote before them: `> who: …` lines, a blank line. */
+export function withReply(text: string, reply: ReplyTo | null): string {
+  if (reply === null) return text;
+  const flat = reply.text.replace(/\s+/g, " ").trim();
+  const short = flat.length > QUOTE_CHARS ? `${flat.slice(0, QUOTE_CHARS - 1).trimEnd()}…` : flat;
+  return `> ${reply.who}: ${short}\n\n${text}`;
+}
+
+/** A sent reply's quote and words apart again, for the chat (null quote: not a reply). */
+export function splitReply(text: string): { readonly quote: string | null; readonly words: string } {
+  const match = /^> ((?:me|lalala): [^\n]*)\n\n?([\s\S]*)$/.exec(text);
+  return match ? { quote: match[1]!, words: match[2]! } : { quote: null, words: text };
+}

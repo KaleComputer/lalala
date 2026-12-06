@@ -32,7 +32,7 @@ import {
   warmImageUrl,
 } from "./imageCache";
 import Lightbox from "./Lightbox";
-import { showAgent, showCard, useCalls, useFrameBridge, useSince } from "./stores";
+import { setReplyTo, showAgent, showCard, splitReply, useCalls, useFrameBridge, useSince } from "./stores";
 import {
   buildOffsets,
   computeRange,
@@ -52,6 +52,8 @@ const selectActive = (state: BridgeState) => state.shell?.active === true;
 const selectActiveSince = (state: BridgeState) => state.shell?.activeSince ?? null;
 
 const clock = formatClock;
+// A press this long on touch opens the message menu (as a right click does).
+const LONG_PRESS_MS = 480;
 // Near the bottom (px): new messages keep the list at its end; further up, the user is reading and
 // the list stays where it is however long the chat gets (the jump button takes them to the end).
 const STICK_PX = 48;
@@ -127,6 +129,24 @@ export const Chat = memo(function Chat({
   const measureAllRef = useRef(false);
   // Reading further up: the jump-to-the-end button shows.
   const [away, setAway] = useState(false);
+  // The message menu (right click, or a long press on touch): where, and for which message.
+  const [menu, setMenu] = useState<MessageMenuAt | null>(null);
+  const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const pressedRef = useRef(false);
+  const menuFor = (target: EventTarget | null, x: number, y: number): boolean => {
+    const row = (target as Element | null)?.closest?.<HTMLElement>(".v3-row");
+    const idx = row?.dataset.v3Idx;
+    if (idx === undefined) return false;
+    const entry = prevEntriesRef.current[Number(idx)];
+    const of = entry ? menuEntry(entry) : null;
+    if (of === null) return false;
+    setMenu({ x, y, ...of });
+    return true;
+  };
+  const endPress = () => {
+    if (pressRef.current !== null) window.clearTimeout(pressRef.current.timer);
+    pressRef.current = null;
+  };
   const [dropping, setDropping] = useState(false);
   const addRef = useRef<AddFiles | null>(null);
 
@@ -384,7 +404,41 @@ export const Chat = memo(function Chat({
         addRef.current?.([...event.dataTransfer.files]);
       }}
     >
-      <div className="v3-list" ref={listRef} data-v3-list="">
+      <div
+        className="v3-list"
+        ref={listRef}
+        data-v3-list=""
+        onContextMenu={(event) => {
+          if (window.getSelection()?.toString()) return;
+          if (menuFor(event.target, event.clientX, event.clientY)) event.preventDefault();
+        }}
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse") return;
+          endPress();
+          const { clientX: x, clientY: y, target } = event;
+          pressRef.current = {
+            x,
+            y,
+            timer: window.setTimeout(() => {
+              pressRef.current = null;
+              if (menuFor(target, x, y)) pressedRef.current = true;
+            }, LONG_PRESS_MS),
+          };
+        }}
+        onPointerMove={(event) => {
+          const press = pressRef.current;
+          if (press !== null && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) endPress();
+        }}
+        onPointerUp={endPress}
+        onPointerCancel={endPress}
+        onClickCapture={(event) => {
+          // The tap that ended a long press opens nothing under it.
+          if (!pressedRef.current) return;
+          pressedRef.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
         <div className="v3-col v3-msgs" ref={msgsRef}>
           {entries.length === 0 ? <Empty connected={brainThreadId !== null} /> : null}
           {sliceRange.topPad > 0 ? (
@@ -454,6 +508,7 @@ export const Chat = memo(function Chat({
         </div>
       </div>
       {lightbox !== null ? <Lightbox attachment={lightbox} onClose={closeLightbox} /> : null}
+      {menu !== null ? <MessageMenu at={menu} onClose={() => setMenu(null)} /> : null}
     </section>
   );
 });
@@ -657,13 +712,19 @@ function UserMessage({
   readonly onOpen: (attachment: ChatAttachmentRef) => void;
 }) {
   const pictures = entry.attachments.length > 0 || (entry.localImages?.length ?? 0) > 0;
+  const { quote, words } = splitReply(entry.text);
   return (
     <div className="v3-m v3-me" data-v3-message="user" data-pending={entry.pending ?? undefined}>
       <div className="v3-plate" data-cut="" data-pics={pictures ? "" : undefined}>
         {pictures ? <Attachments attachments={entry.attachments} local={entry.localImages ?? []} onOpen={onOpen} /> : null}
-        {entry.text !== "" ? (
+        {quote !== null ? (
+          <blockquote className="v3-quote" data-v3-quote="">
+            <StreamerText text={quote} />
+          </blockquote>
+        ) : null}
+        {words !== "" ? (
           <p>
-            <StreamerText text={entry.text} />
+            <StreamerText text={words} />
           </p>
         ) : null}
       </div>
@@ -834,6 +895,80 @@ function AgentLinks({ agents }: { readonly agents: ReadonlyArray<AgentThreadRef>
           </button>
         );
       })}
+    </div>
+  );
+}
+
+type MessageMenuAt = { readonly x: number; readonly y: number; readonly who: "me" | "lalala"; readonly id: string; readonly text: string };
+
+/** What the message menu acts on: the user's words, a reply, what the brain sent; null for the rest. */
+function menuEntry(entry: ChatEntry): { readonly who: "me" | "lalala"; readonly id: string; readonly text: string } | null {
+  if (entry.kind === "user") {
+    const text = splitReply(entry.text).words.trim();
+    return text === "" ? null : { who: "me", id: entry.id, text };
+  }
+  if ((entry.kind === "assistant" && !entry.streaming) || entry.kind === "sent") {
+    return entry.text.trim() === "" ? null : { who: "lalala", id: entry.id, text: entry.text.trim() };
+  }
+  return null;
+}
+
+/** A message's menu where it was pressed: Reply (a quote over the composer), Copy. */
+function MessageMenu({ at, onClose }: { readonly at: MessageMenuAt; readonly onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: at.x, top: at.y });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the menu on screen (reads its size once) and closes it on a press outside, Escape, scroll or resize
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      setPos({
+        left: Math.max(8, Math.min(at.x, window.innerWidth - r.width - 8)),
+        top: Math.max(8, Math.min(at.y, window.innerHeight - r.height - 8)),
+      });
+      el.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    }
+    const onDown = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) onClose();
+    };
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onClose);
+    document.addEventListener("scroll", onClose, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onClose);
+      document.removeEventListener("scroll", onClose, true);
+    };
+  }, [at, onClose]);
+  return (
+    <div ref={ref} className="v3-menu" data-cut="" role="menu" data-v3-message-menu="" style={pos}>
+      <button
+        type="button"
+        role="menuitem"
+        data-v3-menu-item="reply"
+        onClick={() => {
+          setReplyTo({ id: at.id, who: at.who, text: at.text });
+          onClose();
+        }}
+      >
+        <Icon name="reply" />
+        <span>Reply</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-v3-menu-item="copy"
+        onClick={() => {
+          void navigator.clipboard?.writeText(at.text).catch(() => {});
+          onClose();
+        }}
+      >
+        <Icon name="copy" />
+        <span>Copy</span>
+      </button>
     </div>
   );
 }

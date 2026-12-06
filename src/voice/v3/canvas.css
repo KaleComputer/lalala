@@ -23,9 +23,6 @@
   --cut-br: var(--v3-cut);
   --cut-line: var(--v3-line);
 }
-.v3-cvhost:empty {
-  display: none;
-}
 .v3-cvhost [data-lalala-canvas-tabs] {
   display: grid;
 }
@@ -75,14 +72,6 @@
   stroke-width: 1.75;
   stroke-linecap: square;
   stroke-linejoin: miter;
-}
-.v3-cvpanel-host {
-  position: absolute;
-  z-index: 40;
-  top: 100%;
-  right: 0;
-  width: 0;
-  height: 0;
 }
 .v3-cvpanel-host [data-lalala-canvas-panel] {
   position: absolute;
