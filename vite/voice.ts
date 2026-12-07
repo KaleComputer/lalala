@@ -15,12 +15,14 @@ import { journalPage, journalStt, readTranscripts } from "./transcripts.mjs";
  * computer's speech service (opt-in per task in Settings; speech runs in the browser by default).
  */
 const PREFIX = "/__lalala";
-// The speech service on this computer (Parakeet + Kokoro on MLX); this server only proxies to it on
-// loopback and never starts or stops it.
-const SPEECH_PORT = Number(process.env.LALALA_LOCAL_PORT?.trim() || 5797);
+// The speech service on this computer (Parakeet + Kokoro on MLX); this server proxies to it on loopback.
+const SHARED_SPEECH_PORT = 5797;
+const SPEECH_PORT = Number(process.env.LALALA_LOCAL_PORT?.trim() || SHARED_SPEECH_PORT);
 const SPEECH = `http://127.0.0.1:${SPEECH_PORT}`;
-// Picking "on the computer" in Settings starts the service (scripts/speech.sh, detached so it outlives
-// this server); it loads in ~10 s, longer the first time (a venv and ~2.6 GB of models).
+// Picking "on the computer" in Settings starts the service (scripts/speech.sh); it loads in ~10 s, longer
+// the first time (a venv and ~2.6 GB of models). On the shared port it outlives this server; on any
+// other (a test or worktree lalala) it is this server's own and stops with it: here on exit, and by
+// speech.sh's watchdog on a kill. ~2 GB each, so none may be left behind.
 const SPEECH_SCRIPT = NodePath.join(import.meta.dirname, "../scripts/speech.sh");
 const SPEECH_LOG = NodePath.join(
   process.env.LALALA_SPEECH_HOME?.trim() || NodePath.join(NodeOS.homedir(), ".cache/lalala"),
@@ -43,8 +45,24 @@ function startSpeech(force: boolean): boolean {
   }
   failureShown = false;
   startedAt = now;
-  NodeChildProcess.spawn(SPEECH_SCRIPT, ["start"], { detached: true, stdio: "ignore" }).unref();
+  NodeChildProcess.spawn("bash", [SPEECH_SCRIPT, "start"], {
+    detached: true,
+    stdio: "ignore",
+    env: { ...process.env, LALALA_SPEECH_OWNER: String(process.pid) },
+  }).unref();
+  if (SPEECH_PORT !== SHARED_SPEECH_PORT && !stopsOnExit) {
+    stopsOnExit = true;
+    process.once("exit", stopOwnSpeech);
+  }
   return true;
+}
+let stopsOnExit = false;
+/** Stops this server's own speech service (never the shared one). */
+function stopOwnSpeech(): void {
+  if (SPEECH_PORT === SHARED_SPEECH_PORT) return;
+  try {
+    NodeChildProcess.spawnSync("bash", [SPEECH_SCRIPT, "stop"], { stdio: "ignore", timeout: 8_000 });
+  } catch {}
 }
 /** Why the service didn't come up: the last line its log says it failed with, if any. */
 function speechFailure(): string {

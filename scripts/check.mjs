@@ -102,6 +102,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("v3 chat, fleets, factories and the call's clock hold (scripts/v3)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/v3/check.test.mjs"]);
 
+step("no speech server is left behind: one per port, test and worktree ones stop with their lalala (scripts/speech-lifecycle)");
+run(process.execPath, ["--no-warnings", "--test", "scripts/speech-lifecycle/check.test.mjs"]);
+
 if (!process.argv.includes("--files-only")) {
   step("site typechecks (as on Vercel)");
   const site = NodePath.join(root, "site");

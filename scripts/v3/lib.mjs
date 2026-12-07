@@ -1,6 +1,6 @@
 // Shared pieces of the v3 browser checks: a lalala of its own (temp cards, layout, settings, logs and
 // state, its own port, never the live one) and a headless, muted Chrome driven over CDP.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -78,6 +78,8 @@ export async function startServer(root, { cards = CARD } = {}) {
     temp,
     stop: () => {
       server.kill();
+      // Its own speech service, if a check picked "on the computer": ~2 GB that would stay loaded.
+      spawnSync("bash", [NodePath.join(root, "scripts/speech.sh"), "stop"], { env, stdio: "ignore", timeout: 8_000 });
       NodeFS.rmSync(temp, { recursive: true, force: true });
     },
   };
