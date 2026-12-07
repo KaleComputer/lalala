@@ -1,5 +1,6 @@
-// lalala v3: the composer lies over the chat's end. A slim one-line pill: the + on its left, the mic
-// and send on its right; it grows upward over the chat (the chat never moves); at rest the list
+// lalala v3: the composer lies over the chat's end. A card: the words on top, growing upward over the
+// chat (the chat never moves), over a fixed row with the + on the left and the mic and round send on
+// the right, which never move as the words grow; at rest the list
 // keeps the last time whole above it. Reading further up, a button jumps to the end, and new
 // messages leave the reader where they are. Starts its own lalala (temp state, its own port) and a
 // headless, muted Chrome; the brain thread is a fixture (scripts/v3/fixture.mjs).
@@ -49,8 +50,11 @@ const GEOM = `(() => {
     boxH: br.height,
     boxBottom: br.bottom,
     inBox: inBox(pr) && inBox(mr) && inBox(sr),
-    order: pr.right <= fr.left && fr.right <= mr.left && mr.right <= sr.left,
+    order: pr.right <= mr.left && mr.right <= sr.left && pr.left - br.left <= 12 && br.right - sr.right <= 12,
     oneRow: Math.abs(pr.bottom - sr.bottom) <= 1 && Math.abs(mr.bottom - sr.bottom) <= 1,
+    fieldOver: fr.bottom <= sr.top + 1 && fr.left <= pr.right && fr.right >= mr.left,
+    round: getComputedStyle(send).borderTopLeftRadius === "50%",
+    buttonsTop: sr.top,
     sendBottom: sr.bottom,
     navUnder: !!nav && nav.getBoundingClientRect().top >= br.bottom,
     jump: !!document.querySelector("[data-v3-jump]"),
@@ -76,8 +80,9 @@ async function run(server, size) {
     await sleep(600);
 
     const base = await chrome.page(GEOM);
-    check(base.inBox && base.order && base.oneRow, "one row inside the box: + on the left, then the field, the mic and the send");
-    check(base.boxH <= 52, `a slim one-line pill at rest (${base.boxH.toFixed(0)} px)`);
+    check(base.inBox && base.order && base.oneRow && base.round, "a row inside the card: + on the left, the mic and a round send on the right");
+    check(base.fieldOver, "the words span the card over the button row");
+    check(base.boxH <= 92, `one line of words over the row at rest (${base.boxH.toFixed(0)} px)`);
     check(base.navUnder, "the tabs sit under the composer");
     check(base.atEnd <= 2 && base.gap >= 16, `at rest: the last time shows whole above the composer (${base.gap.toFixed(1)} px)`);
     check(!base.jump, "no jump button at the end");
@@ -95,7 +100,7 @@ async function run(server, size) {
     check(steps.every((g) => Math.abs(g.boxBottom - base.boxBottom) <= 1), "it grows upward: the box's bottom stays put");
     const jumps = steps.map((g, i) => g.boxH - (i === 0 ? base.boxH : steps[i - 1].boxH));
     check(jumps.every((d) => d >= -1 && d % 22 <= 1.5), `a line (22 px) at a time, no layout jump (${jumps.map((d) => d.toFixed(0)).join(", ")})`);
-    check(steps.every((g) => g.order && g.inBox && g.oneRow && Math.abs(g.sendBottom - base.sendBottom) <= 1), "the +, mic and send stay on the box's bottom line");
+    check(steps.every((g) => g.order && g.inBox && g.oneRow && g.fieldOver && Math.abs(g.buttonsTop - base.buttonsTop) <= 0.5), "the +, mic and send never move; the words grow over them");
     check(steps.every((g) => Math.abs(g.lastTop - base.lastTop) <= 1 && g.scrollTop === base.scrollTop && g.listH === base.listH), "the chat never moves: the composer grows over it");
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-grown.png`));
 

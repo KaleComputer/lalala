@@ -204,7 +204,7 @@ async function run(server, size) {
     check(await chrome.page(`!!document.querySelector("[data-v3-ask] input[type=password]")`), "secret ask (yellow, needs you)");
     check(await chrome.page(`!!document.querySelector("[data-v3-message='assistant'][data-streaming] .v3-caret") && !/\\[/.test(document.querySelector("[data-v3-message='assistant'][data-streaming] p").textContent)`), "streaming reply with cyan cursor, half tag held back");
 
-    // ── shared 8px cuts, the slim pill composer (+ left; mic, send right), no tick rail over the tabs ──
+    // ── shared 8px cuts, the composer card (words over a row: + left; mic, round send right), no tick rail ──
     const chromeGeom = await chrome.page(`(() => {
       const plus = document.querySelector("[data-v3-plus]");
       const frame = document.querySelector("[data-v3-composer-frame]");
@@ -232,15 +232,16 @@ async function run(server, size) {
         frameBrackets: frameL?.content !== "none" || frameR?.content !== "none",
         plusInBox: !!pr && !!br && pr.left >= br.left && pr.right <= br.right && pr.top >= br.top && pr.bottom <= br.bottom,
         boxH: br?.height ?? 0,
-        order: !!pr && !!field && !!mic && !!send && pr.right <= field.getBoundingClientRect().left && field.getBoundingClientRect().right <= mic.getBoundingClientRect().left && mic.getBoundingClientRect().right <= send.getBoundingClientRect().left,
+        order: !!pr && !!field && !!mic && !!send && field.getBoundingClientRect().bottom <= send.getBoundingClientRect().top + 1 && pr.right <= mic.getBoundingClientRect().left && mic.getBoundingClientRect().right <= send.getBoundingClientRect().left,
+        sendRound: !!send && getComputedStyle(send).borderTopLeftRadius === "50%",
         micIconOnly: !!mic && mic.textContent.trim() === "" && !!mic.querySelector("svg") && !!mic.getAttribute("aria-label"),
         railBg: rail?.backgroundImage ?? "",
         railTop: rail?.top ?? "",
       };
     })()`);
-    check(isCut8(chromeGeom.boxCut) && /^polygon/.test(chromeGeom.sendCut?.clip ?? ""), "composer box uses the 8px TL+BR cut, the send its own cut");
-    check(!chromeGeom.frameBrackets && !/repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "a plain slim pill: no side brackets, scanlines or tick rail");
-    check(chromeGeom.plusInBox && chromeGeom.order && chromeGeom.boxH <= 52, `one line: + left, the field, then mic and send (${chromeGeom.boxH.toFixed(0)} px)`);
+    check(isCut8(chromeGeom.boxCut) && chromeGeom.sendRound, "composer card uses the 8px TL+BR cut, the send is round");
+    check(!chromeGeom.frameBrackets && !/repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "a plain card: no side brackets, scanlines or tick rail");
+    check(chromeGeom.plusInBox && chromeGeom.order && chromeGeom.boxH <= 92, `the words over a row: + left, mic and send right (${chromeGeom.boxH.toFixed(0)} px)`);
     check(chromeGeom.micIconOnly, "the mic is icon-only with a label");
     check(chromeGeom.railBg === "none" || chromeGeom.railBg === "", `no tick rail over the tabs (${chromeGeom.railBg})`);
 

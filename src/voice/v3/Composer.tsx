@@ -37,8 +37,8 @@ const MAX_FILE_MB = PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024;
 const attachmentName = (kind: "image" | "file", name: string) =>
   `[${kind}: ${name || (kind === "image" ? "picture" : "file")}]`;
 
-// A slim one-line pill at rest (+ on the left, mic and send on the right); it grows upward a line at
-// a time once the words wrap.
+// One line of words at rest, over a fixed row (+ on the left, mic and send on the right); the words
+// grow upward a line at a time once they wrap, and the buttons never move.
 const BASE_HEIGHT = 36;
 // A phone's Enter makes a new line (its send is the button); a keyboard's sends, Shift+Enter breaks.
 const coarse = () => window.matchMedia("(pointer: coarse)").matches;
@@ -70,7 +70,7 @@ function getMeasureCtx(): CanvasRenderingContext2D | null {
 export type AddFiles = (files: ReadonlyArray<File>) => void;
 
 /**
- * The chat's one field: a slim pill that grows with the text to about 40% of the screen, then
+ * The chat's one field: a card whose words grow with the text to about 40% of the screen, then
  * scrolls. Completely isolated from React during typing (native DOM listeners, direct send-button
  * DOM sync, strict CSS containment, cached canvas text measurement) so every keystroke runs with
  * zero React renders and zero DOM layout reads on the hot path. The draft (words, pictures, files)
@@ -276,8 +276,8 @@ export const Composer = memo(function Composer(props: {
       const fontSize = Number.parseFloat(style.fontSize) || 16;
       const lineHeight = Number.parseFloat(style.lineHeight) || 22;
       const fontFamily = style.fontFamily || "ui-sans-serif, system-ui, -apple-system, sans-serif";
-      // The field's own width less its padding: the + on its left, the mic and send on its right
-      // stay put at every height, so one width holds for the single line and the grown box.
+      // The field's own width less its padding: it spans the card over the button row, so one width
+      // holds for the single line and the grown card.
       const fieldWidth = field.clientWidth || Math.max(160, window.innerWidth - 170);
       const padX = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
       const singleWidth = Math.max(60, fieldWidth - padX);
@@ -661,7 +661,6 @@ export const Composer = memo(function Composer(props: {
           ref={sendBtnRef}
           type="button"
           className="v3-send"
-          data-cut=""
           aria-label="Send"
           title="Send"
           onClick={submit}

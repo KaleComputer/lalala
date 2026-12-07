@@ -697,8 +697,8 @@
 /* ── over the list's end: held banner and composer. They lie on top of the chat, so the chat never
    moves when the composer grows (upward, over it); the list scrolls on under them. ── */
 .v3-chat {
-  /* The composer's resting height with its margins (box 48px + 6px over + 8px under). */
-  --v3-foot-rest: 62px;
+  /* The composer's resting height with its margins (card 92px + 6px over + 8px under). */
+  --v3-foot-rest: 106px;
 }
 .v3-foot {
   position: absolute;
@@ -771,17 +771,20 @@
   flex: 1;
   min-width: 0;
 }
-/* A slim one-line pill with lalala's cut corners: the + on the left, the mic and send on the right.
-   They stay at the box's bottom as it grows upward over the chat, a line at a time. */
+/* A card with lalala's cut corners: the words on top, growing upward over the chat a line at a time;
+   under them a fixed row, the + on the left, the mic and the round send on the right (a problem sits
+   between them), so the buttons never move as the words grow. */
 .v3-composer-box {
   width: 100%;
-  min-height: 48px;
+  min-height: 92px;
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) 36px 36px;
-  grid-template-areas: "plus field mic send" "problem problem problem problem";
+  grid-template-rows: auto 36px;
+  grid-template-areas: "field field field field" "plus problem mic send";
   align-items: end;
-  column-gap: 4px;
-  padding: 6px;
+  column-gap: 6px;
+  row-gap: 4px;
+  padding: 8px 8px 8px;
   background: var(--v3-surface);
   --cut-tl: var(--v3-cut);
   --cut-br: var(--v3-cut);
@@ -908,7 +911,7 @@
   height: 36px;
   min-height: 36px;
   max-height: min(40dvh, var(--v3-field-max, 40dvh));
-  padding: 7px 4px;
+  padding: 7px 6px;
   resize: none;
   overflow-y: auto;
   contain: strict;
@@ -924,23 +927,25 @@
   display: grid;
   place-items: center;
   font-size: 18px;
+  border-radius: 50% !important;
   background: color-mix(in srgb, var(--v3-ink) 18%, var(--v3-surface));
   color: var(--v3-ink-dim);
-  --cut-tl: var(--v3-cut-s);
-  --cut-br: var(--v3-cut-s);
-  --cut-line: transparent;
 }
 .v3-send[data-ready] {
   background: var(--v3-ink);
   color: var(--v3-on-ink);
-  --cut-line: transparent;
 }
 .v3-send .v3-icon {
   stroke-width: 2.4;
 }
 .v3-composer-box .v3-problem {
   grid-area: problem;
-  padding: 6px 4px 2px;
+  align-self: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
 }
 
 /* ── the tabs: three icons under the composer, the open one on a plate (phone and desktop) ── */
@@ -1018,7 +1023,7 @@
     font-size: 16px;
   }
   .v3-chat {
-    --v3-foot-rest: 62px;
+    --v3-foot-rest: 106px;
   }
   .v3-msgs {
     padding: 24px 0 calc(var(--v3-foot-rest) + 4px);
