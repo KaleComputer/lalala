@@ -697,8 +697,8 @@
 /* ── over the list's end: held banner and composer. They lie on top of the chat, so the chat never
    moves when the composer grows (upward, over it); the list scrolls on under them. ── */
 .v3-chat {
-  /* The composer's resting height with its margins (card 92px + 6px over + 8px under). */
-  --v3-foot-rest: 106px;
+  /* The composer's resting height with its margins (row 48px + 6px over + 8px under). */
+  --v3-foot-rest: 62px;
 }
 .v3-foot {
   position: absolute;
@@ -771,24 +771,33 @@
   flex: 1;
   min-width: 0;
 }
-/* A card with lalala's cut corners: the words on top, growing upward over the chat a line at a time;
-   under them a fixed row, the + on the left, the mic and the round send on the right (a problem sits
-   between them), so the buttons never move as the words grow. */
+/* Empty: one compact row with lalala's cut corners, the + on the left, the words, the mic and the
+   round send on the right (a problem under them). From the first character it opens upward over the
+   chat into a card: three lines of words on top, then more a line at a time, over a fixed row with
+   the + on the left and the mic and send on the right (a problem between them). Empty again, it
+   closes back to the row. */
 .v3-composer-box {
   width: 100%;
-  min-height: 92px;
+  min-height: 48px;
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) 36px 36px;
-  grid-template-rows: auto 36px;
-  grid-template-areas: "field field field field" "plus problem mic send";
+  grid-template-rows: 36px auto;
+  grid-template-areas: "plus field mic send" "problem problem problem problem";
   align-items: end;
-  column-gap: 6px;
-  row-gap: 4px;
-  padding: 8px 8px 8px;
+  column-gap: 4px;
+  padding: 6px;
   background: var(--v3-surface);
   --cut-tl: var(--v3-cut);
   --cut-br: var(--v3-cut);
   --cut-line: color-mix(in srgb, var(--v3-red) 48%, var(--v3-surface));
+}
+.v3-composer[data-filled] .v3-composer-box {
+  min-height: 134px;
+  grid-template-rows: auto 36px;
+  grid-template-areas: "field field field field" "plus problem mic send";
+  row-gap: 4px;
+  /* The + , mic and send stay exactly where the row had them. */
+  padding-top: 8px;
 }
 .v3-composer-box:focus-within {
   --cut-line: color-mix(in srgb, var(--v3-red) 86%, var(--v3-surface));
@@ -911,7 +920,7 @@
   height: 36px;
   min-height: 36px;
   max-height: min(40dvh, var(--v3-field-max, 40dvh));
-  padding: 7px 6px;
+  padding: 7px 4px;
   resize: none;
   overflow-y: auto;
   contain: strict;
@@ -942,9 +951,19 @@
   grid-area: problem;
   align-self: center;
   min-width: 0;
+  padding: 4px 4px 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.v3-composer[data-filled] .v3-field {
+  /* Three lines (66px) and its padding, from the first character on. */
+  height: 80px;
+  min-height: 80px;
+  padding: 7px 6px;
+}
+.v3-composer[data-filled] .v3-problem {
+  padding: 0;
   text-align: right;
 }
 
@@ -1023,7 +1042,7 @@
     font-size: 16px;
   }
   .v3-chat {
-    --v3-foot-rest: 106px;
+    --v3-foot-rest: 62px;
   }
   .v3-msgs {
     padding: 24px 0 calc(var(--v3-foot-rest) + 4px);

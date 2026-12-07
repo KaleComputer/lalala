@@ -204,7 +204,7 @@ async function run(server, size) {
     check(await chrome.page(`!!document.querySelector("[data-v3-ask] input[type=password]")`), "secret ask (yellow, needs you)");
     check(await chrome.page(`!!document.querySelector("[data-v3-message='assistant'][data-streaming] .v3-caret") && !/\\[/.test(document.querySelector("[data-v3-message='assistant'][data-streaming] p").textContent)`), "streaming reply with cyan cursor, half tag held back");
 
-    // ── shared 8px cuts, the composer card (words over a row: + left; mic, round send right), no tick rail ──
+    // ── shared 8px cuts, the empty composer as one row (+, the words, mic, round send), no tick rail ──
     const chromeGeom = await chrome.page(`(() => {
       const plus = document.querySelector("[data-v3-plus]");
       const frame = document.querySelector("[data-v3-composer-frame]");
@@ -232,7 +232,7 @@ async function run(server, size) {
         frameBrackets: frameL?.content !== "none" || frameR?.content !== "none",
         plusInBox: !!pr && !!br && pr.left >= br.left && pr.right <= br.right && pr.top >= br.top && pr.bottom <= br.bottom,
         boxH: br?.height ?? 0,
-        order: !!pr && !!field && !!mic && !!send && field.getBoundingClientRect().bottom <= send.getBoundingClientRect().top + 1 && pr.right <= mic.getBoundingClientRect().left && mic.getBoundingClientRect().right <= send.getBoundingClientRect().left,
+        order: !!pr && !!field && !!mic && !!send && pr.right <= field.getBoundingClientRect().left && field.getBoundingClientRect().right <= mic.getBoundingClientRect().left && mic.getBoundingClientRect().right <= send.getBoundingClientRect().left,
         sendRound: !!send && getComputedStyle(send).borderTopLeftRadius === "50%",
         micIconOnly: !!mic && mic.textContent.trim() === "" && !!mic.querySelector("svg") && !!mic.getAttribute("aria-label"),
         railBg: rail?.backgroundImage ?? "",
@@ -241,7 +241,7 @@ async function run(server, size) {
     })()`);
     check(isCut8(chromeGeom.boxCut) && chromeGeom.sendRound, "composer card uses the 8px TL+BR cut, the send is round");
     check(!chromeGeom.frameBrackets && !/repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "a plain card: no side brackets, scanlines or tick rail");
-    check(chromeGeom.plusInBox && chromeGeom.order && chromeGeom.boxH <= 92, `the words over a row: + left, mic and send right (${chromeGeom.boxH.toFixed(0)} px)`);
+    check(chromeGeom.plusInBox && chromeGeom.order && chromeGeom.boxH <= 50, `empty, one row: + left, the words, mic and send right (${chromeGeom.boxH.toFixed(0)} px)`);
     check(chromeGeom.micIconOnly, "the mic is icon-only with a label");
     check(chromeGeom.railBg === "none" || chromeGeom.railBg === "", `no tick rail over the tabs (${chromeGeom.railBg})`);
 
@@ -286,7 +286,7 @@ async function run(server, size) {
     await chrome.cdp("Input.insertText", { text: "\nline".repeat(40) });
     await sleep(200);
     const big = await chrome.page(`(() => { const f = document.querySelector("[data-v3-composer] textarea"); return { h: f.getBoundingClientRect().height, scrolls: f.scrollHeight > f.clientHeight + 1, vh: innerHeight }; })()`);
-    check(one <= 38 && two > one && big.h > two, `composer is one line at rest and grows with the words (${Math.round(one)} → ${Math.round(two)} → ${Math.round(big.h)} px)`);
+    check(one <= 38 && two >= 80 && big.h > two, `composer is one line at rest, three as you type, and grows with the words (${Math.round(one)} → ${Math.round(two)} → ${Math.round(big.h)} px)`);
     check(big.scrolls && big.h <= big.vh * 0.41 && big.h >= big.vh * 0.3, `composer stops near 40% and scrolls (${Math.round(big.h)} of ${big.vh} px)`);
 
     // ── a picture through +, then a send that goes to the outbox, no call ──

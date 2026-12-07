@@ -37,9 +37,9 @@ const MAX_FILE_MB = PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024;
 const attachmentName = (kind: "image" | "file", name: string) =>
   `[${kind}: ${name || (kind === "image" ? "picture" : "file")}]`;
 
-// One line of words at rest, over a fixed row (+ on the left, mic and send on the right); the words
-// grow upward a line at a time once they wrap, and the buttons never move.
-const BASE_HEIGHT = 36;
+// Empty, one compact row (+, the words, mic, send). From the first character a card: three lines of
+// words (this field height) over a fixed row of buttons, growing upward a line at a time after that.
+const BASE_HEIGHT = 80;
 // A phone's Enter makes a new line (its send is the button); a keyboard's sends, Shift+Enter breaks.
 const coarse = () => window.matchMedia("(pointer: coarse)").matches;
 
