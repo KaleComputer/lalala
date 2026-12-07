@@ -1,4 +1,4 @@
-import { lazy, memo, type ReactNode, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import type { BridgeState } from "../../t3/bridge";
 import { setChatCompact } from "../chatActions";
@@ -11,7 +11,6 @@ import type { ChatSendStatus } from "./chatSend";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Icon, type IconName } from "./Icon";
 import { bindIosViewport } from "./iosViewport";
-import { Mark } from "./Mark";
 import {
   openTab,
   recordCall,
@@ -31,15 +30,6 @@ const CanvasTab = lazy(() => import("./CanvasTab"));
 const AgentsTab = lazy(() => import("./AgentsTab"));
 const SettingsSheet = lazy(() => import("./SettingsSheet"));
 const CallRuntime = lazy(() => import("./CallRuntime"));
-
-// Large screens: the Chat / Canvas / Agents switcher sits centered in the top bar, not at the bottom.
-const WIDE = "(min-width: 900px)";
-const subscribeWide = (listener: () => void) => {
-  const query = matchMedia(WIDE);
-  query.addEventListener("change", listener);
-  return () => query.removeEventListener("change", listener);
-};
-const isWide = () => matchMedia(WIDE).matches;
 
 /** Agents waiting on the user (input, an approval or a secret): the Agents tab's only badge. */
 const selectNeedsYou = (state: BridgeState) => {
@@ -186,9 +176,6 @@ export function V3App() {
   const compacting = callLoaded ? callState.compacting : sendStatus.compacting;
   const heldMessage = callLoaded ? callState.heldMessage : sendStatus.heldMessage;
 
-  const wide = useSyncExternalStore(subscribeWide, isWide, () => false);
-  const nav = <BottomNav tab={tab} needsYou={needsYou} />;
-
   return (
     <div ref={rootRef} className="v3" data-v3="" data-tab={tab}>
       <TopBar
@@ -196,7 +183,6 @@ export function V3App() {
         starting={starting}
         onCall={startOrOpenCall}
         tab={tab}
-        nav={wide ? nav : null}
       />
       <main className="v3-main">
         {tab === "chat" ? (
@@ -237,7 +223,8 @@ export function V3App() {
         </Suspense>
         </ErrorBoundary>
       ) : null}
-      {wide ? null : nav}
+      {/* Three icon-only tabs under the composer, on a phone and a desktop alike. */}
+      <BottomNav tab={tab} needsYou={needsYou} />
       {settingsAt !== null ? (
         <ErrorBoundary what="Settings">
           <Suspense fallback={null}>
@@ -332,35 +319,29 @@ const TopBar = memo(function TopBar({
   starting,
   onCall,
   tab,
-  nav,
 }: {
   readonly live: boolean;
   readonly starting: boolean;
   readonly onCall: () => void;
   readonly tab: Tab;
-  /** Large screens: the Chat / Canvas / Agents switcher, centered in the bar. */
-  readonly nav: ReactNode;
 }) {
+  // Minimal: Settings on the left; the Canvases button (on Canvas) and the call on the right.
   return (
       <header className="v3-top" data-v3-top="" data-tab={tab}>
-        <div className="v3-brand" aria-label="lalala">
-          <Mark size={24} />
-        </div>
-        {nav}
+        <button
+          type="button"
+          className="v3-act"
+          data-cut=""
+          data-v3-settings=""
+          aria-label="Settings"
+          title="Settings"
+          onClick={() => openVoiceSettings("")}
+        >
+          <Icon name="settings" />
+        </button>
         <div className="v3-top-r">
           {/* The Canvas tab's Canvases button (CanvasSwitcher's, with the canvas's code) goes here. */}
           <span className="v3-cvhost" data-cut="" ref={setCanvasTabHost} data-v3-canvas-tab-host="" />
-          <button
-            type="button"
-            className="v3-act"
-            data-cut=""
-            data-v3-settings=""
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => openVoiceSettings("")}
-          >
-            <Icon name="settings" />
-          </button>
           <button
             type="button"
             className="v3-call"
@@ -407,11 +388,12 @@ const BottomNav = memo(function BottomNav({ tab, needsYou }: { readonly tab: Tab
           data-v3-tab={item.id}
           data-on={tab === item.id ? "" : undefined}
           aria-current={tab === item.id ? "page" : undefined}
+          data-cut=""
+          aria-label={item.label}
+          title={item.label}
           onClick={() => openTab(item.id)}
         >
           <Icon name={item.icon} />
-          {/* The one exception to icon-only buttons (Tim): the tabs keep their names. */}
-          <span>{item.label}</span>
           {item.id === "agents" && needsYou > 0 ? (
             <b className="v3-badge" data-v3-badge="">
               {needsYou}

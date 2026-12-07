@@ -205,13 +205,6 @@
   justify-content: space-between;
   gap: 8px;
   padding: 0 10px;
-  border-bottom: 1px solid var(--v3-line);
-}
-.v3-brand {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  color: var(--v3-ink);
 }
 /* The Canvas tab's Canvases button and list (canvas.css styles them) mount into these, so on every
    other tab they take no room: an empty button host, and a list host out of the bar's flow. */
@@ -704,8 +697,8 @@
 /* ── over the list's end: held banner and composer. They lie on top of the chat, so the chat never
    moves when the composer grows (upward, over it); the list scrolls on under them. ── */
 .v3-chat {
-  /* The composer's resting height with its margins (box 96px + 6px over + 16px under). */
-  --v3-foot-rest: 118px;
+  /* The composer's resting height with its margins (box 48px + 6px over + 8px under). */
+  --v3-foot-rest: 62px;
 }
 .v3-foot {
   position: absolute;
@@ -735,7 +728,7 @@
 .v3-bottom {
   flex: none;
   position: relative;
-  padding: 6px 14px 16px;
+  padding: 6px 12px 8px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -773,96 +766,69 @@
   display: flex;
   align-items: flex-end;
 }
-/* The + sits inside the box over the send, both on the right, at the bottom as the box grows. */
-.v3-plus {
-  grid-area: plus;
-  width: 36px;
-  height: 36px;
-  margin-bottom: 8px;
-  display: grid;
-  place-items: center;
-  color: var(--v3-red);
-  font-size: 20px;
-}
-@media (hover: hover) {
-  .v3-plus:hover {
-    background: color-mix(in srgb, var(--v3-red) 12%, transparent);
-  }
-}
 .v3-composer-frame {
   position: relative;
   flex: 1;
   min-width: 0;
 }
-.v3-composer-frame::before,
-.v3-composer-frame::after {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  width: 4px;
-  border: 1px solid color-mix(in srgb, var(--v3-red) 78%, transparent);
-  pointer-events: none;
-}
-.v3-composer-frame::before {
-  left: -6px;
-  border-right: 0;
-}
-.v3-composer-frame::after {
-  right: -6px;
-  border-left: 0;
-}
+/* A slim one-line pill with lalala's cut corners: the + on the left, the mic and send on the right.
+   They stay at the box's bottom as it grows upward over the chat, a line at a time. */
 .v3-composer-box {
   width: 100%;
-  min-height: 52px;
+  min-height: 48px;
   display: grid;
-  /* Tall from the start, one layout at every height: the field on the left, the + over the send on
-     the right; the box grows upward over the chat once the words need more than that. */
-  grid-template-columns: minmax(0, 1fr) 36px;
-  grid-template-rows: auto 36px auto;
-  grid-template-areas: "field plus" "field send" "problem problem";
+  grid-template-columns: 36px minmax(0, 1fr) 36px 36px;
+  grid-template-areas: "plus field mic send" "problem problem problem problem";
   align-items: end;
-  column-gap: 8px;
-  padding: 8px;
+  column-gap: 4px;
+  padding: 6px;
   background: var(--v3-surface);
   --cut-tl: var(--v3-cut);
   --cut-br: var(--v3-cut);
-  --cut-line: color-mix(in srgb, var(--v3-red) 64%, var(--v3-surface));
+  --cut-line: color-mix(in srgb, var(--v3-red) 48%, var(--v3-surface));
 }
 .v3-composer-box:focus-within {
-  --cut-line: var(--v3-red);
-}
-.v3-composer-box::before {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  pointer-events: none;
-  background:
-    repeating-linear-gradient(
-        90deg,
-        color-mix(in srgb, var(--v3-red) 28%, transparent) 0 1px,
-        transparent 1px 8px
-      )
-      12px 100% / calc(100% - 24px) 3px no-repeat,
-    repeating-linear-gradient(
-        90deg,
-        color-mix(in srgb, var(--v3-red) 52%, transparent) 0 1px,
-        transparent 1px 64px
-      )
-      12px 100% / calc(100% - 24px) 5px no-repeat,
-    repeating-linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--v3-red) 4%, transparent) 0 1px,
-      transparent 1px 3px
-    );
+  --cut-line: color-mix(in srgb, var(--v3-red) 86%, var(--v3-surface));
 }
 .v3-composer-box > * {
   position: relative;
 }
-:root:is([data-lala-look="paper"], [data-lala-look="t3"]) .v3-composer-frame::before,
-:root:is([data-lala-look="paper"], [data-lala-look="t3"]) .v3-composer-frame::after,
-:root:is([data-lala-look="paper"], [data-lala-look="t3"]) .v3-composer-box::before {
-  display: none;
+.v3-plus,
+.v3-mic {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  --cut-tl: var(--v3-cut-s);
+  --cut-br: var(--v3-cut-s);
+}
+.v3-plus {
+  grid-area: plus;
+  color: var(--v3-red);
+}
+.v3-mic {
+  grid-area: mic;
+  color: var(--v3-ink-dim);
+}
+.v3-mic[data-state="listening"] {
+  color: var(--v3-cyan);
+  background: color-mix(in srgb, var(--v3-cyan) 14%, transparent);
+}
+.v3-mic:is([data-state="starting"], [data-state="hearing"]) {
+  color: var(--v3-cyan);
+}
+.v3-mic:is([data-state="starting"], [data-state="hearing"]) .v3-icon {
+  animation: v3-spin 1s linear infinite;
+}
+@media (hover: hover) {
+  .v3-plus:hover {
+    background: color-mix(in srgb, var(--v3-red) 12%, transparent);
+  }
+  .v3-mic:hover {
+    color: var(--v3-ink);
+    background: color-mix(in srgb, var(--v3-ink) 8%, transparent);
+  }
 }
 /* Added pictures and files wait outside the box, small, at its top right (the words hold their names). */
 .v3-atts {
@@ -939,10 +905,10 @@
   grid-area: field;
   display: block;
   width: 100%;
-  height: 80px;
-  min-height: 80px;
+  height: 36px;
+  min-height: 36px;
   max-height: min(40dvh, var(--v3-field-max, 40dvh));
-  padding: 7px 2px;
+  padding: 7px 4px;
   resize: none;
   overflow-y: auto;
   contain: strict;
@@ -958,10 +924,10 @@
   display: grid;
   place-items: center;
   font-size: 18px;
-  background: color-mix(in srgb, var(--v3-ink) 88%, transparent);
-  color: var(--v3-on-ink);
-  --cut-tl: var(--v3-cut);
-  --cut-br: var(--v3-cut);
+  background: color-mix(in srgb, var(--v3-ink) 18%, var(--v3-surface));
+  color: var(--v3-ink-dim);
+  --cut-tl: var(--v3-cut-s);
+  --cut-br: var(--v3-cut-s);
   --cut-line: transparent;
 }
 .v3-send[data-ready] {
@@ -974,56 +940,46 @@
 }
 .v3-composer-box .v3-problem {
   grid-area: problem;
-  padding: 6px 2px 0;
+  padding: 6px 4px 2px;
 }
 
-/* ── the tabs: three equal ones at the bottom on a phone; centered in the top bar on a large screen ── */
+/* ── the tabs: three icons under the composer, the open one on a plate (phone and desktop) ── */
 .v3-nav {
   flex: none;
   display: flex;
-  height: calc(58px + env(safe-area-inset-bottom));
-  padding-bottom: env(safe-area-inset-bottom);
-  border-top: 1px solid var(--v3-line);
-  position: relative;
-  background: var(--v3-deep);
-}
-/* The tabs keep their names under the icon: the one exception to icon-only buttons (Tim). */
-.v3-nav button {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 10px;
+  height: calc(52px + env(safe-area-inset-bottom));
+  padding: 2px 0 calc(10px + env(safe-area-inset-bottom));
+  position: relative;
+  background: var(--v3-bg);
+}
+.v3-nav button {
+  width: 64px;
+  display: grid;
+  place-items: center;
   position: relative;
   color: var(--v3-nav-ink);
-  font: 600 10px/1 var(--v3-fd);
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: transparent;
 }
 .v3-nav button .v3-icon {
-  font-size: 20px;
-}
-.v3-nav button + button {
-  border-left: 1px solid var(--v3-line-soft);
+  font-size: 21px;
 }
 .v3-nav button[data-on] {
   color: var(--v3-cyan);
-  background: color-mix(in srgb, var(--v3-cyan) 6%, var(--v3-deep));
+  background: color-mix(in srgb, var(--v3-cyan) 12%, var(--v3-surface));
 }
-.v3-nav button[data-on]::after {
-  content: "";
-  position: absolute;
-  top: -1px;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--v3-cyan);
+@media (hover: hover) {
+  .v3-nav button:not([data-on]):hover {
+    color: var(--v3-ink);
+  }
 }
 .v3-badge {
   position: absolute;
-  top: 8px;
-  left: calc(50% + 10px);
+  top: 3px;
+  left: calc(50% + 7px);
   min-width: 16px;
   height: 14px;
   padding: 0 4px;
@@ -1062,7 +1018,7 @@
     font-size: 16px;
   }
   .v3-chat {
-    --v3-foot-rest: 120px;
+    --v3-foot-rest: 62px;
   }
   .v3-msgs {
     padding: 24px 0 calc(var(--v3-foot-rest) + 4px);
@@ -1081,41 +1037,12 @@
     max-width: 100%;
   }
   .v3-bottom {
-    padding: 6px 0 18px;
-  }
-  /* The switcher sits centered in the top bar (V3App renders it there); the bottom keeps only the
-     composer. The side columns share the rest, so it stays centered while the right one fits. */
-  .v3-top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
-  }
-  .v3-top-r {
-    justify-self: end;
-  }
-  .v3-top .v3-nav {
-    width: 390px;
-    height: 38px;
-    padding: 0;
-    border: 1px solid var(--v3-line);
-  }
-  .v3-top .v3-nav button[data-on]::after {
-    top: auto;
-    bottom: -1px;
-  }
-  .v3-nav button {
-    flex-direction: row;
-    gap: 9px;
-  }
-  .v3-nav button .v3-icon {
-    font-size: 16px;
-  }
-  .v3-badge {
-    position: static;
-    margin-left: 2px;
+    padding: 6px 0 8px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .v3-mic .v3-icon,
   .v3-caret,
   .v3-working .v3-icon,
   .v3-compaction[data-running] span::after,

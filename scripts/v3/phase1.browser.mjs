@@ -70,7 +70,7 @@ async function run(server, size) {
     // ── top bar: at most 4 icon-only buttons with aria-label & title, no "…" dots menu ──
     const top = await chrome.page(`(() => {
       const topEl = document.querySelector("[data-v3-top]");
-      const buttons = [...topEl.querySelectorAll(".v3-top-r button")];
+      const buttons = [...topEl.querySelectorAll("button")];
       const call = document.querySelector("[data-v3-call]");
       const brand = document.querySelector("[data-v3-top] .v3-brand");
       const cutOf = (el) => {
@@ -104,7 +104,9 @@ async function run(server, size) {
         callBg: call && getComputedStyle(call).backgroundColor,
       };
     })()`);
-    check(top.mark && top.brandText === "" && !top.hasSubtitle, `top bar: Mark only, no LALALA/subtitle ("${top.brandText}")`);
+    check(!top.mark && top.brandText === "" && !top.hasSubtitle, `top bar: minimal, no mark, LALALA or subtitle ("${top.brandText}")`);
+    const settingsEdge = await chrome.page(`(() => { const t = document.querySelector("[data-v3-top]").getBoundingClientRect(); const s = document.querySelector("[data-v3-settings]").getBoundingClientRect(); return Math.round(s.left - t.left); })()`);
+    check(settingsEdge >= 0 && settingsEdge <= 24, `top bar: Settings at the bar's left edge (${settingsEdge} px in)`);
     check(!top.hasDotsMenu && !top.hasModelChip, "top bar: no dots menu and no extra model chip");
     check(
       top.buttonCount <= 2 &&
@@ -202,12 +204,14 @@ async function run(server, size) {
     check(await chrome.page(`!!document.querySelector("[data-v3-ask] input[type=password]")`), "secret ask (yellow, needs you)");
     check(await chrome.page(`!!document.querySelector("[data-v3-message='assistant'][data-streaming] .v3-caret") && !/\\[/.test(document.querySelector("[data-v3-message='assistant'][data-streaming] p").textContent)`), "streaming reply with cyan cursor, half tag held back");
 
-    // ── shared 8px cuts, composer geometry (+ === composer box), no tick rail over the tabs ──
+    // ── shared 8px cuts, the slim pill composer (+ left; mic, send right), no tick rail over the tabs ──
     const chromeGeom = await chrome.page(`(() => {
       const plus = document.querySelector("[data-v3-plus]");
       const frame = document.querySelector("[data-v3-composer-frame]");
       const box = document.querySelector("[data-v3-composer-box]");
       const send = document.querySelector("[data-v3-composer] .v3-send");
+      const mic = document.querySelector("[data-v3-mic]");
+      const field = document.querySelector("[data-v3-composer] textarea");
       const nav = document.querySelector("[data-v3-nav]");
       const rail = nav ? getComputedStyle(nav, "::before") : null;
       const boxSurface = box ? getComputedStyle(box, "::before") : null;
@@ -225,17 +229,19 @@ async function run(server, size) {
         boxCut: cutOf(box),
         sendCut: cutOf(send),
         boxSurfaceBg: boxSurface?.backgroundImage ?? "",
-        frameBrackets: frameL?.width === "4px" && frameR?.width === "4px" && frameL?.borderLeftWidth === "1px" && frameR?.borderRightWidth === "1px",
+        frameBrackets: frameL?.content !== "none" || frameR?.content !== "none",
         plusInBox: !!pr && !!br && pr.left >= br.left && pr.right <= br.right && pr.top >= br.top && pr.bottom <= br.bottom,
-        plusBottom: pr?.bottom ?? 0,
-        sendBottom: send?.getBoundingClientRect().bottom ?? -1,
+        boxH: br?.height ?? 0,
+        order: !!pr && !!field && !!mic && !!send && pr.right <= field.getBoundingClientRect().left && field.getBoundingClientRect().right <= mic.getBoundingClientRect().left && mic.getBoundingClientRect().right <= send.getBoundingClientRect().left,
+        micIconOnly: !!mic && mic.textContent.trim() === "" && !!mic.querySelector("svg") && !!mic.getAttribute("aria-label"),
         railBg: rail?.backgroundImage ?? "",
         railTop: rail?.top ?? "",
       };
     })()`);
-    check(isCut8(chromeGeom.boxCut) && isCut8(chromeGeom.sendCut), "composer box and send button use 8px TL+BR cut");
-    check(chromeGeom.frameBrackets && /repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "composer box carries the bar-box chrome (side brackets, scanlines, tick rail)");
-    check(chromeGeom.plusInBox && chromeGeom.plusBottom < chromeGeom.sendBottom, `+ sits inside the composer box, over the send (${chromeGeom.plusBottom.toFixed(1)} vs ${chromeGeom.sendBottom.toFixed(1)})`);
+    check(isCut8(chromeGeom.boxCut) && /^polygon/.test(chromeGeom.sendCut?.clip ?? ""), "composer box uses the 8px TL+BR cut, the send its own cut");
+    check(!chromeGeom.frameBrackets && !/repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "a plain slim pill: no side brackets, scanlines or tick rail");
+    check(chromeGeom.plusInBox && chromeGeom.order && chromeGeom.boxH <= 52, `one line: + left, the field, then mic and send (${chromeGeom.boxH.toFixed(0)} px)`);
+    check(chromeGeom.micIconOnly, "the mic is icon-only with a label");
     check(chromeGeom.railBg === "none" || chromeGeom.railBg === "", `no tick rail over the tabs (${chromeGeom.railBg})`);
 
     // The Agents badge: only the agents waiting on you (a running one is no badge).
@@ -279,7 +285,7 @@ async function run(server, size) {
     await chrome.cdp("Input.insertText", { text: "\nline".repeat(40) });
     await sleep(200);
     const big = await chrome.page(`(() => { const f = document.querySelector("[data-v3-composer] textarea"); return { h: f.getBoundingClientRect().height, scrolls: f.scrollHeight > f.clientHeight + 1, vh: innerHeight }; })()`);
-    check(one >= 78 && two >= one && big.h > two, `composer is tall from the start and grows past it (${Math.round(one)} → ${Math.round(two)} → ${Math.round(big.h)} px)`);
+    check(one <= 38 && two > one && big.h > two, `composer is one line at rest and grows with the words (${Math.round(one)} → ${Math.round(two)} → ${Math.round(big.h)} px)`);
     check(big.scrolls && big.h <= big.vh * 0.41 && big.h >= big.vh * 0.3, `composer stops near 40% and scrolls (${Math.round(big.h)} of ${big.vh} px)`);
 
     // ── a picture through +, then a send that goes to the outbox, no call ──

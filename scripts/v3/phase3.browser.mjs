@@ -1,7 +1,8 @@
 // lalala v3, phase 3: the bottom tabs, the Canvas tab, the Agents tab and every feature reachable, on
 // a phone (393 × 852 and 360 × 800) and a desktop (1440 × 900).
-// - Three equal tabs (CHAT, CANVAS, AGENTS), no tick rail, at the bottom on a phone and centered in the
-//   top bar on a desktop; the open one cyan with a 2 px cyan bar, a badge with the agents waiting on you.
+// - Three equal icon-only tabs (Chat, Canvas, Agents), no tick rail, centered at the bottom under the
+//   composer on a phone and a desktop; the open one cyan on its own plate, a badge with the agents
+//   waiting on you.
 // - Chat loads no canvas code. A green card line opens the Canvas tab (loaded then) and shows the card;
 //   the top bar has the row of canvases (new, rename, switch, delete work), the cards are today's,
 //   the map is in the corner; leaving the tab removes the stage and its cards and keeps the open
@@ -86,28 +87,29 @@ async function nav(chrome, size) {
     const nav = document.querySelector("[data-v3-nav]");
     const buttons = [...nav.querySelectorAll("[data-v3-tab]")];
     const on = nav.querySelector("[data-on]");
-    const bar = on && getComputedStyle(on, "::after");
+    const box = document.querySelector("[data-v3-composer-box]");
     return {
-      labels: buttons.map((b) => b.querySelector("span")?.textContent.trim().toUpperCase() ?? ""),
-      icons: buttons.every((b) => !!b.querySelector("svg")),
+      labels: buttons.map((b) => b.getAttribute("aria-label") ?? ""),
+      iconOnly: buttons.every((b) => !!b.querySelector("svg") && [...b.childNodes].every((n) => n.nodeName !== "#text" && !n.matches?.("span")) && !!b.getAttribute("title")),
       widths: buttons.map((b) => Math.round(b.getBoundingClientRect().width)),
       rail: getComputedStyle(nav, "::before").backgroundImage,
       inTop: !!nav.closest("[data-v3-top]"),
       centerOff: Math.round(nav.getBoundingClientRect().left + nav.getBoundingClientRect().width / 2 - innerWidth / 2),
       on: on?.dataset.v3Tab,
       onColor: on && getComputedStyle(on).color,
-      bar: bar && { bg: bar.backgroundColor, h: bar.height },
+      onBg: on && getComputedStyle(on).backgroundColor,
+      offBg: getComputedStyle(buttons.find((b) => b !== on)).backgroundColor,
+      underComposer: !box || nav.getBoundingClientRect().top >= box.getBoundingClientRect().bottom,
       badge: nav.querySelector("[data-v3-badge]")?.textContent ?? null,
       bottom: Math.round(innerHeight - nav.getBoundingClientRect().bottom),
     };
   })()`);
-  check(JSON.stringify(tabs.labels) === JSON.stringify(["CHAT", "CANVAS", "AGENTS"]) && tabs.icons, `three tabs, icon and name (the one exception to icon-only): ${tabs.labels.join(", ")}`);
+  check(JSON.stringify(tabs.labels) === JSON.stringify(["Chat", "Canvas", "Agents"]) && tabs.iconOnly, `three icon-only tabs with aria-label and title: ${tabs.labels.join(", ")}`);
   check(Math.max(...tabs.widths) - Math.min(...tabs.widths) <= 1, `tabs equal (${tabs.widths.join(" / ")} px)`);
   check(!/repeating-linear-gradient/.test(tabs.rail), "no tick rail over the tabs");
-  check(tabs.on === "chat" && tabs.onColor === CYAN && tabs.bar?.bg === CYAN && tabs.bar?.h === "2px", `open tab cyan with a 2 px cyan bar (${JSON.stringify(tabs.bar)})`);
+  check(tabs.on === "chat" && tabs.onColor === CYAN && tabs.onBg !== tabs.offBg && tabs.offBg === "rgba(0, 0, 0, 0)", `open tab cyan on its own plate (${tabs.onBg})`);
   check(tabs.badge === "2", `AGENTS badge counts only the agents waiting on you (${tabs.badge})`);
-  if (size.mobile) check(!tabs.inTop && tabs.bottom <= 1, `phone: tabs at the very bottom (${tabs.bottom} px)`);
-  else check(tabs.inTop && Math.abs(tabs.centerOff) <= 2, `desktop: tabs centered in the top bar (${tabs.centerOff} px off)`);
+  check(!tabs.inTop && tabs.bottom <= 1 && tabs.underComposer && Math.abs(tabs.centerOff) <= 2, `${size.mobile ? "phone" : "desktop"}: tabs centered at the very bottom, under the composer (${tabs.bottom} px, ${tabs.centerOff} px off)`);
 }
 
 async function canvas(chrome, size) {
@@ -133,14 +135,14 @@ async function canvas(chrome, size) {
       order: buttons.map((b) => b.getAttribute("aria-label") ?? ""),
       iconOnly: !!canvases && canvases.textContent.trim() === "" && !!canvases.querySelector("svg"),
       row: !!document.querySelector("[data-v3-canvas-row], [data-v3-canvas-more]"),
-      brand: !!document.querySelector("[data-v3-top] .v3-brand"),
+      brand: !!document.querySelector("[data-v3-top] .v3-brand, [data-v3-top] .v3-mark"),
       dots: !!document.querySelector("[data-v3-top] [data-v3-menu-button]"),
       settings: !!document.querySelector("[data-v3-top] [data-v3-settings]"),
       call: !!document.querySelector("[data-v3-top] [data-v3-call]"),
     };
   })()`);
-  check(/^Canvases \(Main\)$/.test(top.order[0] ?? "") && top.order[1] === "Settings" && top.iconOnly, `top bar: the Canvases button, icon-only, beside Settings (${top.order.join(", ")})`);
-  check(!top.row && top.brand, "no row of canvas buttons or + in the top bar; the mark stays");
+  check(/^Canvases \(Main\)$/.test(top.order[0] ?? "") && /call/i.test(top.order[1] ?? "") && top.iconOnly, `top bar right: the Canvases button, icon-only, beside the call (${top.order.join(", ")})`);
+  check(!top.row && !top.brand, "no row of canvas buttons or + in the top bar; no mark (minimal)");
   check(!top.dots && top.settings && top.call, "top bar keeps Settings and CALL on the Canvas tab (no dots menu)");
   await chrome.until(`!!document.querySelector("[data-v3-canvas-map] canvas")`, "the canvas map");
   const map = await chrome.page(`(() => {

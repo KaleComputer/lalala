@@ -37,8 +37,9 @@ const MAX_FILE_MB = PROVIDER_SEND_TURN_MAX_FILE_BYTES / 1024 / 1024;
 const attachmentName = (kind: "image" | "file", name: string) =>
   `[${kind}: ${name || (kind === "image" ? "picture" : "file")}]`;
 
-// The field starts tall (the + and send stacked beside it), so it never jumps on its first wrap.
-const BASE_HEIGHT = 80;
+// A slim one-line pill at rest (+ on the left, mic and send on the right); it grows upward a line at
+// a time once the words wrap.
+const BASE_HEIGHT = 36;
 // A phone's Enter makes a new line (its send is the button); a keyboard's sends, Shift+Enter breaks.
 const coarse = () => window.matchMedia("(pointer: coarse)").matches;
 
@@ -69,7 +70,7 @@ function getMeasureCtx(): CanvasRenderingContext2D | null {
 export type AddFiles = (files: ReadonlyArray<File>) => void;
 
 /**
- * The chat's one field: a wine plate that grows with the text to about 40% of the screen, then
+ * The chat's one field: a slim pill that grows with the text to about 40% of the screen, then
  * scrolls. Completely isolated from React during typing (native DOM listeners, direct send-button
  * DOM sync, strict CSS containment, cached canvas text measurement) so every keystroke runs with
  * zero React renders and zero DOM layout reads on the hot path. The draft (words, pictures, files)
@@ -85,6 +86,9 @@ export const Composer = memo(function Composer(props: {
   // The message being replied to (the chat's message menu): a quote over the box, sent before the words.
   const reply = useReplyTo();
   const [problem, setProblem] = useState<string | null>(null);
+  // The mic: words spoken into the field (a tap starts, the next tap ends), never a call.
+  const [mic, setMic] = useState<"off" | "starting" | "listening" | "hearing">("off");
+  const dictationRef = useRef<import("./dictation").Dictation | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -272,15 +276,18 @@ export const Composer = memo(function Composer(props: {
       const fontSize = Number.parseFloat(style.fontSize) || 16;
       const lineHeight = Number.parseFloat(style.lineHeight) || 22;
       const fontFamily = style.fontFamily || "ui-sans-serif, system-ui, -apple-system, sans-serif";
-      const boxWidth = box.clientWidth || Math.max(200, window.innerWidth - 90);
-      // One layout at every height (no jump when it grows): 8px padding each side, the + over the
-      // send (36px) with an 8px gap, and the field's 4px horizontal padding = 64px.
-      const singleWidth = Math.max(80, boxWidth - 64);
+      // The field's own width less its padding: the + on its left, the mic and send on its right
+      // stay put at every height, so one width holds for the single line and the grown box.
+      const fieldWidth = field.clientWidth || Math.max(160, window.innerWidth - 170);
+      const padX = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+      const singleWidth = Math.max(60, fieldWidth - padX);
       const grownWidth = singleWidth;
       const vvH = window.visualViewport?.height;
       const vh = typeof vvH === "number" && vvH > 0 ? vvH : window.innerHeight;
       const kbdOpen = window.innerHeight - vh > 100;
-      const maxHeight = kbdOpen ? Math.max(96, Math.floor(vh * 0.32)) : Math.max(120, Math.floor(vh * 0.4));
+      // A whole number of lines (plus the field's 14px padding), so its last step is a line too.
+      const capped = kbdOpen ? Math.max(96, Math.floor(vh * 0.32)) : Math.max(120, Math.floor(vh * 0.4));
+      const maxHeight = 14 + Math.floor((capped - 14) / lineHeight) * lineHeight;
       metricsRef.current = {
         singleWidth,
         grownWidth,
@@ -297,6 +304,7 @@ export const Composer = memo(function Composer(props: {
     updateMetrics();
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(updateMetrics) : null;
     ro?.observe(box);
+    ro?.observe(field);
     const vv = window.visualViewport;
     window.addEventListener("resize", updateMetrics, { passive: true });
     vv?.addEventListener("resize", updateMetrics, { passive: true });
@@ -390,6 +398,57 @@ export const Composer = memo(function Composer(props: {
       flushDraftText();
     };
   }, []);
+
+  /** Spoken words go in at the cursor, like an added picture's name. */
+  const insertWords = (words: string) => {
+    const field = fieldRef.current;
+    if (!field || words === "") return;
+    const focused = document.activeElement === field;
+    const start = focused ? field.selectionStart : field.value.length;
+    const end = focused ? field.selectionEnd : field.value.length;
+    const before = field.value.slice(0, start);
+    const space = before === "" || /\s$/.test(before) ? "" : " ";
+    field.setRangeText(`${space}${words}`, start, end, "end");
+    noteDraftText(field.value);
+    syncField(field);
+    field.focus({ preventScroll: true });
+  };
+  const toggleMic = async () => {
+    if (mic === "starting" || mic === "hearing") return;
+    setProblem(null);
+    if (mic === "listening") {
+      const dictation = dictationRef.current;
+      dictationRef.current = null;
+      if (!dictation) return setMic("off");
+      setMic("hearing");
+      try {
+        const words = await dictation.stop();
+        if (words === "") setProblem("Heard nothing");
+        else insertWords(words);
+      } catch {
+        setProblem("Couldn't hear that, try again");
+      }
+      setMic("off");
+      return;
+    }
+    setMic("starting");
+    try {
+      const { startDictation } = await import("./dictation");
+      dictationRef.current = await startDictation();
+      setMic("listening");
+    } catch {
+      setProblem("No microphone");
+      setMic("off");
+    }
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recording still open when the chat goes is dropped (frees the mic)
+  useEffect(
+    () => () => {
+      dictationRef.current?.cancel();
+      dictationRef.current = null;
+    },
+    [],
+  );
 
   const submit = useEffectEvent(() => {
     const { uploading: busy, hasReadyAttachment: hasAtt } = attachmentStateRef.current;
@@ -578,6 +637,26 @@ export const Composer = memo(function Composer(props: {
           enterKeyHint="send"
           autoComplete="off"
         />
+        <button
+          type="button"
+          className="v3-mic"
+          data-v3-mic=""
+          data-state={mic}
+          aria-label={mic === "listening" ? "Done speaking" : mic === "hearing" ? "Writing down your words" : "Speak your message"}
+          title={mic === "listening" ? "Done speaking" : mic === "hearing" ? "Writing down your words" : "Speak your message"}
+          aria-pressed={mic === "listening"}
+          onClick={() => void toggleMic()}
+        >
+          {mic === "listening" ? (
+            <span className="v3-live-wave" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+          ) : (
+            <Icon name={mic === "hearing" || mic === "starting" ? "loader-circle" : "mic"} />
+          )}
+        </button>
         <button
           ref={sendBtnRef}
           type="button"

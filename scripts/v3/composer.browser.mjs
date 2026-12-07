@@ -1,5 +1,5 @@
-// lalala v3: the composer lies over the chat's end. Its box holds the + over the send on the right,
-// is tall from the start and grows upward over the chat (the chat never moves); at rest the list
+// lalala v3: the composer lies over the chat's end. A slim one-line pill: the + on its left, the mic
+// and send on its right; it grows upward over the chat (the chat never moves); at rest the list
 // keeps the last time whole above it. Reading further up, a button jumps to the end, and new
 // messages leave the reader where they are. Starts its own lalala (temp state, its own port) and a
 // headless, muted Chrome; the brain thread is a fixture (scripts/v3/fixture.mjs).
@@ -27,6 +27,8 @@ const GEOM = `(() => {
   const box = document.querySelector("[data-v3-composer-box]");
   const plus = document.querySelector("[data-v3-plus]");
   const send = document.querySelector("[data-v3-composer] .v3-send");
+  const mic = document.querySelector("[data-v3-mic]");
+  const nav = document.querySelector("[data-v3-nav]");
   const field = document.querySelector("[data-v3-composer] textarea");
   // The last thing in the list (a message's time), its own box without the row's spacing.
   const last = [...document.querySelector(".v3-msgs").children].filter((el) => !el.classList.contains("v3-spacer") && el.offsetHeight > 0).at(-1);
@@ -35,6 +37,8 @@ const GEOM = `(() => {
   const pr = plus.getBoundingClientRect();
   const sr = send.getBoundingClientRect();
   const fr = field.getBoundingClientRect();
+  const mr = mic.getBoundingClientRect();
+  const inBox = (r) => r.left >= br.left && r.right <= br.right && r.top >= br.top && r.bottom <= br.bottom;
   return {
     atEnd: list.scrollHeight - list.scrollTop - list.clientHeight,
     scrollTop: list.scrollTop,
@@ -44,10 +48,11 @@ const GEOM = `(() => {
     boxTop: br.top,
     boxH: br.height,
     boxBottom: br.bottom,
-    plusInBox: pr.left >= br.left && pr.right <= br.right && pr.top >= br.top && pr.bottom <= br.bottom,
-    plusOverSend: Math.abs(pr.left - sr.left) <= 1 && pr.bottom <= sr.top,
-    rightOfField: pr.left >= fr.right,
+    inBox: inBox(pr) && inBox(mr) && inBox(sr),
+    order: pr.right <= fr.left && fr.right <= mr.left && mr.right <= sr.left,
+    oneRow: Math.abs(pr.bottom - sr.bottom) <= 1 && Math.abs(mr.bottom - sr.bottom) <= 1,
     sendBottom: sr.bottom,
+    navUnder: !!nav && nav.getBoundingClientRect().top >= br.bottom,
     jump: !!document.querySelector("[data-v3-jump]"),
   };
 })()`;
@@ -71,8 +76,9 @@ async function run(server, size) {
     await sleep(600);
 
     const base = await chrome.page(GEOM);
-    check(base.plusInBox && base.plusOverSend && base.rightOfField, "the + is inside the box, over the send, right of the field");
-    check(base.boxH >= 90, `the box is tall from the start (${base.boxH.toFixed(0)} px)`);
+    check(base.inBox && base.order && base.oneRow, "one row inside the box: + on the left, then the field, the mic and the send");
+    check(base.boxH <= 52, `a slim one-line pill at rest (${base.boxH.toFixed(0)} px)`);
+    check(base.navUnder, "the tabs sit under the composer");
     check(base.atEnd <= 2 && base.gap >= 16, `at rest: the last time shows whole above the composer (${base.gap.toFixed(1)} px)`);
     check(!base.jump, "no jump button at the end");
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-rest.png`));
@@ -89,7 +95,7 @@ async function run(server, size) {
     check(steps.every((g) => Math.abs(g.boxBottom - base.boxBottom) <= 1), "it grows upward: the box's bottom stays put");
     const jumps = steps.map((g, i) => g.boxH - (i === 0 ? base.boxH : steps[i - 1].boxH));
     check(jumps.every((d) => d >= -1 && d % 22 <= 1.5), `a line (22 px) at a time, no layout jump (${jumps.map((d) => d.toFixed(0)).join(", ")})`);
-    check(steps.every((g) => g.plusOverSend && g.plusInBox && Math.abs(g.sendBottom - base.sendBottom) <= 1), "the + and send stay at the box's bottom right");
+    check(steps.every((g) => g.order && g.inBox && g.oneRow && Math.abs(g.sendBottom - base.sendBottom) <= 1), "the +, mic and send stay on the box's bottom line");
     check(steps.every((g) => Math.abs(g.lastTop - base.lastTop) <= 1 && g.scrollTop === base.scrollTop && g.listH === base.listH), "the chat never moves: the composer grows over it");
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-grown.png`));
 
