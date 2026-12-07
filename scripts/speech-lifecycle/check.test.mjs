@@ -42,7 +42,7 @@ setTimeout(() => require("http").createServer((q, r) => r.end('{"state":"ready"}
 );
 NodeFS.writeFileSync(
   NodePath.join(home, "venv/bin/python"),
-  `#!/bin/bash\nexec "${process.execPath}" "${NodePath.join(home, "fake-server.cjs")}"\n`,
+  `#!/bin/bash\nexec "${process.execPath}" "${NodePath.join(home, "fake-server.cjs")}" "$@"\n`,
   { mode: 0o755 },
 );
 
@@ -125,6 +125,21 @@ test("off the shared port, the server stops once its lalala is killed (kill -9 t
   await until("the orphan to stop", () => !alive(server));
   assert.equal(await ready(port), false);
   assert.equal(NodeFS.existsSync(pidFile(port)), false);
+});
+
+test("a stale PID file naming some other process neither blocks a start nor gets that process killed", { skip }, async () => {
+  const port = await freePort();
+  const lalala = owner();
+  const other = owner(); // a live process that isn't a speech server
+  NodeFS.writeFileSync(pidFile(port), String(other.pid));
+  speech("stop", port);
+  assert.ok(alive(other.pid), "speech.sh stop killed a process that wasn't its server");
+  NodeFS.writeFileSync(pidFile(port), String(other.pid));
+  speech("start", port, lalala.pid);
+  await until("the server to answer", () => ready(port));
+  speech("stop", port);
+  await until("stop", () => !alive(servers().at(-1)));
+  assert.ok(alive(other.pid));
 });
 
 test("its lalala alive, the server stays until speech.sh stop", { skip }, async () => {

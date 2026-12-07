@@ -28,10 +28,12 @@ mkdir -p "$HOME_DIR"
 answers() { curl -fsS -m 2 "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q "\"ready\""; }
 
 alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+# Alive and a speech server: a stale PID file's number may belong to something else by now.
+ours() { alive "${1:-}" && [[ "$(ps -o command= -p "$1" 2>/dev/null)" == *speech* ]]; }
 
 case "${1:-}" in
   stop)
-    if [ -s "$PID_FILE" ] && pid="$(cat "$PID_FILE")" && kill "$pid" 2>/dev/null; then
+    if [ -s "$PID_FILE" ] && pid="$(cat "$PID_FILE")" && ours "$pid" && kill "$pid" 2>/dev/null; then
       for _ in $(seq 50); do alive "$pid" || break; sleep 0.1; done
       alive "$pid" && kill -9 "$pid" 2>/dev/null
       echo "Stopped local speech on $PORT."
@@ -42,7 +44,7 @@ case "${1:-}" in
   start)
     if answers; then exit 0; fi
     # Still loading (the first start takes minutes): the same server, never a second model.
-    if [ -s "$PID_FILE" ] && alive "$(cat "$PID_FILE")"; then exit 0; fi
+    if [ -s "$PID_FILE" ] && ours "$(cat "$PID_FILE")"; then exit 0; fi
     # Through bash: lalala.talk writes this file through T3 Code, which leaves it not executable.
     nohup bash "$0" >>"$LOG_FILE" 2>&1 </dev/null &
     server=$!
