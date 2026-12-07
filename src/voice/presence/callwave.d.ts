@@ -26,15 +26,8 @@ export function createCallWave(
   options?: {
     reduced?: boolean;
     lightweight?: boolean;
-    fullBleed?: boolean;
     wash?: Element | null;
-    state?: () => {
-      look: string;
-      audio?: string;
-      hearing?: boolean;
-      reading?: boolean;
-      open?: boolean;
-    };
+    state?: () => { look: string; audio?: string; reading?: boolean; open?: boolean };
     bars?: () => Element | null;
   },
 ): CallWave;

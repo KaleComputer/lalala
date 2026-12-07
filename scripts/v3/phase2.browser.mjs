@@ -249,7 +249,7 @@ async function run(server, size) {
       const r = canvas?.getBoundingClientRect();
       return {
         presence: !!presence,
-        canvas: !!canvas && Math.abs(r.width - innerWidth) <= 2 && r.height >= 160 && canvas.width > 0,
+        canvas: !!canvas && Math.abs(r.width - innerWidth) <= 2 && r.height >= 120 && r.height <= 160 && canvas.width > 0,
         canvasSize: r ? Math.round(r.width) + "x" + Math.round(r.height) : null,
         boxless:
           !!body &&
@@ -271,7 +271,7 @@ async function run(server, size) {
         ascii: /[#!]{3}/.test(el?.textContent ?? ""),
       };
     })()`);
-    check(room.presence && room.canvas && room.wash && room.boxless && room.washInside, `full-width boxless wave canvas (${room.canvasSize}), contained soft-fade wash (${JSON.stringify(room)})`);
+    check(room.presence && room.canvas && room.wash && room.boxless && room.washInside, `full-width boxless wave canvas at the device bar's height (${room.canvasSize}), contained soft-fade wash (${JSON.stringify(room)})`);
     check(room.frame === "listening", `Presence's frame follows the call (${room.frame})`);
     check(!room.ascii && !(await chrome.page(`!!document.querySelector("[data-v3-wave]")`)), "no ASCII imitation of the wave");
 

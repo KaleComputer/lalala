@@ -251,17 +251,10 @@
   .v3-live {
     gap: 12px;
   }
-  .v3-room [data-lalala-presence][data-lalala-room="call"] {
-    --bar-row: 96px;
-    --bar-wave: 168px;
-  }
-  .v3-room[data-v3-room="call"] {
-    padding-block: 36px;
-  }
 }
 
-/* ── the voice room (VoiceRoom): full-bleed edge-to-edge waveforms in the full call screen without
-   the device bar's box/frame. ── */
+/* ── the voice room (VoiceRoom): the device bar's own wave, every state of it, edge to edge in the call
+   screen without the bar's box/frame; its size and motion are the bar's (Tim, 7 Dec). ── */
 .v3-room {
   flex: none;
   width: 100%;
@@ -284,20 +277,20 @@
   --rl-end: 8px;
 }
 .v3-room [data-lalala-presence][data-lalala-room="call"] {
-  --bar-row: 120px;
-  --bar-wave: 216px;
+  --bar-row: 60px;
+  --bar-wave: 128px;
   --cut: 0px;
 }
-/* Full-screen call wave reaches above and below its row: keep that room so nothing overlaps it. */
+/* The wave reaches above and below its row: the room keeps that space so nothing overlaps it. */
 .v3-room[data-v3-room="call"] {
-  padding-block: 48px;
+  padding-block: 34px;
 }
 @media (min-width: 900px) {
   .v3-room [data-lalala-presence][data-lalala-room="call"] {
-    --bar-row: 140px;
-    --bar-wave: 248px;
+    --bar-row: 68px;
+    --bar-wave: 150px;
   }
   .v3-room[data-v3-room="call"] {
-    padding-block: 54px;
+    padding-block: 40px;
   }
 }

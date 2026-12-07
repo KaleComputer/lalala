@@ -64,25 +64,6 @@ const HER_STYLE = Object.freeze({ width: 1.9, blur: 16, stroke: `rgba(${AMB},0.9
 // the user's bands: up within a frame or two, down more slowly so syllables read as one movement.
 const LISTEN_EASE = Object.freeze({ ...WAVE_EASE, up: 110, down: 12 });
 
-const CYAN_FALLBACK = "38, 243, 236";
-const RED_FALLBACK = "255, 94, 84";
-/** How fast the full-bleed waveform envelope flows left to right (samples/sec across N points). */
-const FLOW_HZ = 110;
-
-function rgbOf(color, fallback) {
-  if (!color) return fallback;
-  const s = color.trim();
-  if (s.startsWith("#")) {
-    const h = s.length === 4 ? s[1] + s[1] + s[2] + s[2] + s[3] + s[3] : s.slice(1, 7);
-    if (h.length === 6) {
-      const n = parseInt(h, 16);
-      if (Number.isFinite(n)) return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
-    }
-  }
-  const m = s.match(/rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
-  return m ? `${Math.round(+m[1])}, ${Math.round(+m[2])}, ${Math.round(+m[3])}` : fallback;
-}
-
 /** Which wave the frame's look draws: `look` and `audio` (whose sound is on the line) from frame.mjs, a reading in parts, the frame open to type. */
 export function waveKind({ look, audio = "", reading = false, open = false }) {
   if (open) return "none";
@@ -96,7 +77,7 @@ export function waveKind({ look, audio = "", reading = false, open = false }) {
     case "thread": return voice;
     case "stopped": return "cut";
     case "nosignal": return "glitch";
-    // Listening and hearing: no line at all, only the warm yellow wash/gradient.
+    // Listening: no line at all, only the warm wash; the line is there only while she talks (the user, 23 Oct).
     case "listening": return "quiet";
     // A motion moment over the call: her line while she speaks, else no line.
     case "learning": return audio === "her" ? voice : "quiet";
@@ -127,7 +108,7 @@ const taper = (u) => Math.min(1, 4 * Math.sin(Math.PI * u));
  * ({ look, holding, reading, open }); `wash` is the room's wash element; `bars()` the tab's level bars
  * element now, if any. The page calls `frame(levels, spectrum)` once per animation frame.
  */
-export function createCallWave(canvas, { reduced = false, lightweight = false, fullBleed = false, wash = null, state = () => ({ look: "idle" }), bars = () => null } = {}) {
+export function createCallWave(canvas, { reduced = false, lightweight = false, wash = null, state = () => ({ look: "idle" }), bars = () => null } = {}) {
   const ctx = canvas.getContext("2d");
   const xs = new Float32Array(N + 1);
   const ys = new Float32Array(N + 1);
@@ -135,16 +116,13 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
   const outSoft = new Float32Array(WAVE_N);
   const inBands = new Float32Array(WAVE_N);
   const inSoft = new Float32Array(WAVE_N);
-  // Live oscilloscope line (N+1 points, -1..1) and left-to-right flowing audio envelope (fullBleed).
+  // Her live line (N+1 points, -1..1): this frame's scope, the eased line drawn, its ghost. the user's scope is
+  // read only for its RMS (checks); it is never drawn.
   const herScope = new Float32Array(N + 1);
   const herLine = new Float32Array(N + 1);
   const herGhost = new Float32Array(N + 1);
   const timScope = new Float32Array(N + 1);
-  const outFlow = new Float32Array(N + 1);
   const flat = new Float32Array(N + 1);
-  let flowAcc = 0;
-  let paletteLook = null;
-  let palette = { cyan: CYAN_FALLBACK, red: RED_FALLBACK };
   let W = 0;
   let H = 0;
   let dpr = 1;
@@ -183,18 +161,6 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
   const start = performance.now();
   let last = start;
 
-  function refreshPalette(cs) {
-    if (!fullBleed) return;
-    const look = typeof document !== "undefined" ? (document.documentElement.dataset.lalaLook ?? "") : "";
-    if (!cs && look === paletteLook) return;
-    paletteLook = look;
-    const style = cs ?? (typeof getComputedStyle === "function" && canvas instanceof Element ? getComputedStyle(canvas) : null);
-    palette = {
-      cyan: rgbOf(style?.getPropertyValue("--v3-cyan"), CYAN_FALLBACK),
-      red: rgbOf(style?.getPropertyValue("--v3-red"), RED_FALLBACK),
-    };
-  }
-
   function resize() {
     dpr = lightweight ? 1 : Math.min(2, window.devicePixelRatio || 1);
     W = canvas.clientWidth;
@@ -204,17 +170,14 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     if (canvas.width !== bw) canvas.width = bw;
     if (canvas.height !== bh) canvas.height = bh;
     const cs = typeof getComputedStyle === "function" && canvas instanceof Element ? getComputedStyle(canvas) : null;
-    refreshPalette(cs);
     const px = (name, or) => {
       const v = parseFloat(cs?.getPropertyValue(name));
       return Number.isFinite(v) ? v : or;
     };
-    const rh = fullBleed ? Math.min(H, px("--bar-row", H * 0.6)) : Math.min(H / 2, px("--bar-row", H / 2));
-    room = {
-      top: (H - rh) / 2,
-      bottom: (H + rh) / 2,
-      cut: fullBleed ? 0 : Math.max(0, px("--cut", 0) - px("--fr-strip", 0)),
-    };
+    // The canvas is the wave's (--bar-wave, twice the row): the room is its middle half at most, so the
+    // ASCII rows and their clip never reach under the tabs or below the bar (Tim, 15 Nov).
+    const rh = Math.min(H / 2, px("--bar-row", H / 2));
+    room = { top: (H - rh) / 2, bottom: (H + rh) / 2, cut: Math.max(0, px("--cut", 0) - px("--fr-strip", 0)) };
     drawn = "";
     cleared = false;
   }
@@ -223,22 +186,22 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
   ro?.observe(canvas);
 
   /** One stroke through the samples filled by `f(u)` (CSS px above the middle) from `from` to `to`. */
-  function stroke(from, to, f, width, alpha, blur = 10, col = AMB, glow = GLOW) {
+  function stroke(from, to, f, width, alpha, blur = 10, col = AMB) {
     const cy = H / 2;
     for (let i = 0; i <= N; i++) {
       const u = i / N;
       xs[i] = from + (to - from) * u;
       ys[i] = cy - f(u);
     }
-    path(width, `rgba(${col},${alpha})`, blur, glow);
+    path(width, `rgba(${col},${alpha})`, blur);
   }
 
   /** The stroke through xs/ys as they stand. */
-  function path(width, style, blur, glow = GLOW) {
+  function path(width, style, blur) {
     ctx.save();
     ctx.lineJoin = ctx.lineCap = "round";
     if (!lightweight && blur > 0) {
-      ctx.shadowColor = glow;
+      ctx.shadowColor = GLOW;
       ctx.shadowBlur = blur;
     }
     ctx.strokeStyle = style;
@@ -248,63 +211,6 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     for (let i = 1; i <= N; i++) ctx.lineTo(xs[i], ys[i]);
     ctx.stroke();
     ctx.restore();
-  }
-
-  /** Full-bleed flowing waveform moving strictly left to right, reactive to live audio. */
-  function flowWave(a, b, amp, flowBuf, scopeLine, col, t, floorEnv) {
-    const cy = H / 2;
-    const glow = `rgba(${col},0.85)`;
-    // Faint slow echo ribbon trailing furthest behind.
-    stroke(
-      a,
-      b,
-      (u) => {
-        const idx = Math.min(N, Math.max(0, Math.round(u * N) - 10));
-        const env = Math.max(floorEnv * 0.7, flowBuf[idx]);
-        const c = Math.sin(u * 7.5 - (t - 0.28) * 3.4) * 0.65 + Math.sin(u * 15 - (t - 0.28) * 5.8) * 0.35;
-        return Math.tanh(c * env * 1.15) * amp * 0.62;
-      },
-      1.1,
-      0.16,
-      0,
-      col,
-      glow,
-    );
-    // Secondary trailing ghost wave (shifted slightly behind in left-to-right flow).
-    stroke(
-      a,
-      b,
-      (u) => {
-        const idx = Math.min(N, Math.max(0, Math.round(u * N) - 5));
-        const env = Math.max(floorEnv * 0.85, flowBuf[idx]);
-        const c =
-          Math.sin(u * 10.5 - (t - 0.14) * 4.8) * 0.52 +
-          Math.sin(u * 21 - (t - 0.14) * 8.2) * 0.32 +
-          Math.sin(u * 35 - (t - 0.14) * 12.6) * 0.16;
-        return Math.tanh(c * env * 1.2) * amp * 0.78;
-      },
-      1.3,
-      0.34,
-      0,
-      col,
-      glow,
-    );
-    // Primary glowing voice wave: left-to-right flowing harmonics + live oscilloscope texture.
-    let peak = 0;
-    for (let i = 0; i <= N; i++) {
-      const u = i / N;
-      const env = Math.max(floorEnv, flowBuf[i]);
-      const c =
-        Math.sin(u * 10.5 - t * 4.8) * 0.5 +
-        Math.sin(u * 21 - t * 8.2) * 0.32 +
-        Math.sin(u * 35 - t * 12.6) * 0.18;
-      const y = Math.tanh((c * env * 1.22 + scopeLine[i] * 0.48) * 1.1) * amp;
-      if (Math.abs(y) > peak) peak = Math.abs(y);
-      xs[i] = a + (b - a) * u;
-      ys[i] = cy - y;
-    }
-    path(2.4, `rgba(${col},0.96)`, 18, glow);
-    return peak;
   }
 
   /** A live line through the room: `line` (N+1 points, -1..1) times `amp` under the taper, point for point; returns its highest point. */
@@ -361,7 +267,7 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     if (k === "none" || k === "" || alpha <= 0) return;
     ctx.save();
     ctx.globalAlpha = alpha;
-    roomPath(fullBleed || k === "voice" || k === "voice-soft");
+    roomPath(k === "voice" || k === "voice-soft");
     ctx.clip();
     paint(k, t, lt);
     ctx.restore();
@@ -382,8 +288,6 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     // wash alone (the user, 23 Oct: the line is not drawn at all while she listens). No line over either.
     if (k === "idle" || k === "quiet") return;
     span = [a, b];
-    const lineCol = fullBleed ? palette.cyan : AMB;
-    const lineGlow = fullBleed ? `rgba(${palette.cyan},0.85)` : GLOW;
     if (k === "ascii") {
       // The old ASCII shader (the user, 23 Oct: "the one we had before"), copied into the room's clip.
       // Lightweight mode (minimized strip) skips offscreen WebGL->2D blits to keep chat typing at 60fps.
@@ -411,13 +315,14 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
       return;
     }
     if (k === "beads") {
-      // Thinking: a faint thread from end to end with the beads on it; the light sweeps left to right.
-      const n = fullBleed ? (W < 500 ? 34 : 64) : W < 500 ? 30 : 50;
+      // Thinking: a faint thread from end to end with the beads on it, the first and last on the frame's
+      // edges; the light runs in from the left end and out at the divider.
+      const n = W < 500 ? 30 : 50;
       const speed = reduced ? 3 : 1.6;
       const pos = ((t % speed) / speed) * 1.3 - 0.15;
       ctx.save();
-      ctx.strokeStyle = `rgba(${lineCol},.22)`;
-      ctx.lineWidth = fullBleed ? 1.2 : 1;
+      ctx.strokeStyle = `rgba(${AMB},.2)`;
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(a, cy);
       ctx.lineTo(b, cy);
@@ -425,19 +330,18 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
       ctx.restore();
       for (let i = 0; i < n; i++) {
         const u = i / (n - 1), d = (u - pos) / 0.07, g = Math.exp(-d * d), al = 0.14 + (reduced ? 0.5 : 0.85) * g;
-        const radius = fullBleed ? 2.0 + 2.4 * g : 1.4 + 1.2 * g;
         if (lightweight) {
-          ctx.fillStyle = `rgba(${lineCol},${al.toFixed(3)})`;
+          ctx.fillStyle = `rgba(${AMB},${al.toFixed(3)})`;
           ctx.beginPath();
-          ctx.arc(a + u * L, cy, radius, 0, 7);
+          ctx.arc(a + u * L, cy, 1.4 + 1.2 * g, 0, 7);
           ctx.fill();
         } else {
           ctx.save();
-          ctx.shadowColor = lineGlow;
-          ctx.shadowBlur = (fullBleed ? 14 : 10) * al;
-          ctx.fillStyle = `rgba(${lineCol},${al.toFixed(3)})`;
+          ctx.shadowColor = GLOW;
+          ctx.shadowBlur = 10 * al;
+          ctx.fillStyle = `rgba(${AMB},${al.toFixed(3)})`;
           ctx.beginPath();
-          ctx.arc(a + u * L, cy, radius, 0, 7);
+          ctx.arc(a + u * L, cy, 1.4 + 1.2 * g, 0, 7);
           ctx.fill();
           ctx.restore();
         }
@@ -445,12 +349,7 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
       return;
     }
     if (k === "voice" || k === "voice-soft") {
-      const amp = (k === "voice" ? (fullBleed ? 0.42 : VOICE_AMP) : (fullBleed ? 0.28 : VOICE_AMP * 0.65)) * H;
-      if (fullBleed) {
-        const speakFloor = reduced ? 0.7 : Math.max(0.08, out * 0.42);
-        drawnAmp = flowWave(a, b, amp, outFlow, reduced ? flat : herLine, palette.cyan, t, speakFloor);
-        return;
-      }
+      const amp = (k === "voice" ? VOICE_AMP : VOICE_AMP * 0.65) * H;
       if (reduced) {
         // Still: the mockup's settled voice.
         stroke(a, b, (u) => voiceAt(u, t, amp, fakeEnv(u, 0)), 1.9, 0.95, 16);
@@ -462,21 +361,18 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
     }
     if (k === "cut") {
       // Frozen where she was cut off; the tail knocked loose, down and right.
-      const amp = (fullBleed ? 0.34 : 0.26) * H, cutX = 0.58;
-      const cutCol = fullBleed ? palette.red : HUD;
-      const cutTail = fullBleed ? palette.red : RED;
-      stroke(a, a + L * cutX, (u) => voiceAt(u * cutX, 1.7, amp, fakeEnv(u * cutX, 1.7)) * (1 - u * 0.6), fullBleed ? 2.1 : 1.6, 0.78, fullBleed ? 12 : 8, lineCol, lineGlow);
+      const amp = 0.26 * H, cutX = 0.58;
+      stroke(a, a + L * cutX, (u) => voiceAt(u * cutX, 1.7, amp, fakeEnv(u * cutX, 1.7)) * (1 - u * 0.6), 1.6, 0.7, 8);
       ctx.save();
       ctx.globalAlpha *= 0.5;
       ctx.translate(6, 7);
-      stroke(a + L * cutX, b, (u) => voiceAt(cutX + u * (1 - cutX), 1.7, amp, fakeEnv(cutX + u * (1 - cutX), 1.7)) * 0.4, fullBleed ? 1.5 : 1.2, 0.4, 0, cutTail, lineGlow);
+      stroke(a + L * cutX, b, (u) => voiceAt(cutX + u * (1 - cutX), 1.7, amp, fakeEnv(cutX + u * (1 - cutX), 1.7)) * 0.4, 1.2, 0.35, 0, RED);
       ctx.restore();
       ctx.save();
-      ctx.fillStyle = `rgba(${cutCol},.92)`;
-      ctx.shadowColor = `rgba(${cutCol},.8)`;
+      ctx.fillStyle = `rgba(${HUD},.9)`;
+      ctx.shadowColor = `rgba(${HUD},.8)`;
       ctx.shadowBlur = 8;
-      const barH = fullBleed ? 54 : 36;
-      ctx.fillRect(a + L * cutX - 0.8, cy - barH / 2, fullBleed ? 1.8 : 1.4, barH);
+      ctx.fillRect(a + L * cutX - 0.6, cy - 18, 1.4, 36);
       ctx.restore();
       return;
     }
@@ -539,7 +435,6 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
   }
 
   function frame(levels = {}, spectrum = null) {
-    refreshPalette(null);
     const now = performance.now();
     const dt = Math.min(1 / 20, (now - last) / 1000);
     last = now;
@@ -583,20 +478,6 @@ export function createCallWave(canvas, { reduced = false, lightweight = false, f
       herLine[i] += (herScope[i] - herLine[i]) * le;
       herGhost[i] += (herLine[i] - herGhost[i]) * ge;
       if (!moving && Math.abs(herGhost[i]) > 1e-3) moving = true;
-    }
-    if (fullBleed && !reduced) {
-      const steps = Math.min(N, Math.floor((flowAcc += dt * FLOW_HZ)));
-      if (steps > 0) {
-        flowAcc -= steps;
-        const liveOut = Math.min(1, Math.max(out, rms.her * 8));
-        for (let i = N; i >= steps; i--) {
-          outFlow[i] = outFlow[i - steps];
-        }
-        for (let i = steps - 1; i >= 0; i--) {
-          const prevO = i + 1 <= N ? outFlow[i + 1] : liveOut;
-          outFlow[i] = prevO + (liveOut - prevO) * 0.32;
-        }
-      }
     }
 
     paintWash(st, t, dt);

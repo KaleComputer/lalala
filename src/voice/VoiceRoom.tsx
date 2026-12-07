@@ -149,7 +149,6 @@ export function VoiceRoom(props: VoiceRoomProps) {
   const readAnalysis = useEffectEvent(() => props.analysis?.() ?? null);
   const hearing = useEffectEvent(() => props.state === "hearing");
   const speaking = useEffectEvent(() => props.state === "speaking");
-  const isCall = props.variant === "call";
   const isStrip = props.variant === "strip";
   const compacting = useEffectEvent(() => props.compacting?.active === true);
   const fill = useEffectEvent(() => downloadFill(props.models));
@@ -218,7 +217,6 @@ export function VoiceRoom(props: VoiceRoomProps) {
     const light = createCallWave(canvas, {
       reduced,
       lightweight: isStrip,
-      fullBleed: isCall,
       wash: root.querySelector("[data-wash]"),
       // A look may hide the wave for some states (voiceBar.css decides; the cyberpunk look while connecting
       // and with no signal), and the compacting defrag covers it: then the wave draws nothing at all. Read once
@@ -240,7 +238,6 @@ export function VoiceRoom(props: VoiceRoomProps) {
         return {
           look: frame.look,
           audio: frame.audio,
-          hearing: hearing(),
           reading: false,
           open: compacting() || hiddenFor.hidden,
         };
