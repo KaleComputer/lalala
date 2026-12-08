@@ -5,8 +5,11 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { promisify } from "node:util";
 
 import { stateDir } from "./stateDir.mjs";
+
+const execFileAsync = promisify(NodeChildProcess.execFile);
 
 const T3_HOME = process.env.T3CODE_HOME?.trim() || NodePath.join(NodeOS.homedir(), ".t3");
 const STATE_DIR = stateDir();
@@ -34,7 +37,7 @@ const ORCHESTRATION_PROTOCOL = 2;
 const RUNTIME_FILE = NodePath.join(T3_HOME, "userdata/server-runtime.json");
 
 /** This machine's running T3 server's origin, from its runtime file (read only). */
-function localOrigin() {
+export function localOrigin() {
   if (process.env.LALALA_T3_ORIGIN) return process.env.LALALA_T3_ORIGIN.replace(/\/$/, "");
   try {
     return JSON.parse(NodeFS.readFileSync(RUNTIME_FILE, "utf8")).origin;
@@ -137,6 +140,23 @@ export function sessionInfo() {
  * Mints a one-time pairing token with `t3 pair` (only the two orchestration scopes voice needs),
  * exchanges it for a bearer session, and stores that in a 0600 file. Nothing is printed.
  */
+/**
+ * A one-time pairing link (two minutes) for this machine's T3 Code, for the app's own page: the page
+ * trades it for a session of its own and talks to T3 itself (through this server's `/__t3`, so a
+ * phone reaches it too). Never logged.
+ */
+export async function mintPageLink() {
+  const [command, prefix] = t3Command();
+  const { stdout } = await execFileAsync(
+    command,
+    [...prefix, "pair", "--base-dir", T3_HOME, "--ttl", "2m", "--label", "lalala page"],
+    { encoding: "utf8" },
+  );
+  const link = /(https?:\/\/\S*#token=\S+)/.exec(stdout)?.[1];
+  if (!link) throw new Error("could not read a pairing link from `t3 pair`");
+  return link;
+}
+
 export async function pair() {
   const [command, prefix] = t3Command();
   const out = NodeChildProcess.execFileSync(

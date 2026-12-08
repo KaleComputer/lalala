@@ -1,3 +1,5 @@
+import { t3Url } from "../voice/adapters/harness/t3";
+
 // Standalone: one page, the canvas. A thread route opens that thread in the T3 Code app instead.
 const location = { pathname: "/canvas" };
 export function useLocation<T = typeof location>(options?: { select?: (l: typeof location) => T }): T {
@@ -15,7 +17,7 @@ function loadEnvironmentId(): void {
       const origin = globalThis.__lalalaAdapters?.harness?.origin?.() ?? null;
       if (!origin) return;
       const descriptor = (await (
-        await fetch(new URL("/.well-known/t3/environment", origin))
+        await fetch(t3Url(origin, "/.well-known/t3/environment"))
       ).json()) as { environmentId?: string };
       environmentId = descriptor.environmentId ?? null;
     } catch {

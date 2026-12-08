@@ -35,6 +35,7 @@ import {
 import {
   T3Socket,
   canPairLocal,
+  mintPageLink,
   forgetSession,
   pair,
   pairWithCode,
@@ -799,6 +800,18 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? "").split("?")[0];
         if (!path.startsWith(`${PREFIX}/`)) return next();
+        // The app's own page pairs with this computer's T3 Code by itself: a one-time link it trades
+        // for its own session (through /__t3, vite/t3proxy.mjs) and the brain thread to follow.
+        if (path === `${PREFIX}/pairing` && req.method === "POST") {
+          if (!canPairLocal()) {
+            json(res, 404, { error: "No T3 Code on this computer" });
+            return;
+          }
+          mintPageLink()
+            .then((link) => json(res, 200, { link, threadId: state.threadId ?? null }))
+            .catch(() => json(res, 502, { error: "T3 Code did not pair" }));
+          return;
+        }
         if (path === `${PREFIX}/settle` && req.method === "POST") {
           settleThread()
             .then((result) => json(res, 200, result))

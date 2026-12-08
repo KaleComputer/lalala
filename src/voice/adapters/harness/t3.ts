@@ -9,6 +9,13 @@ const SESSION_KEY = "lalala.t3.session";
 
 export type Session = { origin: string; accessToken: string; expiresAt: number };
 
+/**
+ * A path on a T3 server. Its address may carry a path of its own (the app's server passes this
+ * computer's T3 through at `/__t3`), so a T3 path is appended to it, never resolved against it.
+ */
+export const t3Url = (origin: string, path: string) =>
+  /^https?:\/\//i.test(path) ? path : `${origin.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+
 const LOOPBACK = /^(localhost|127(?:\.\d+){3}|\[::1\])$/i;
 const PRIVATE = /^(10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d+){2}|[^.]+\.local)$/i;
 
@@ -127,7 +134,7 @@ export async function pairWithLink(input: string, via?: string): Promise<Session
   const permission = isLocalOrigin(origin) ? await localNetworkPermission() : null;
   let response: Response;
   try {
-    response = await localFetch(`${origin}/oauth/token`, {
+    response = await localFetch(t3Url(origin, "/oauth/token"), {
       method: "POST",
       body,
       // A LAN address that isn't there hangs for a minute; Chrome's permission prompt waits on the user.
@@ -177,7 +184,7 @@ export class T3Socket {
   async connect(timeoutMs?: number) {
     let ticketResponse: Response;
     try {
-      ticketResponse = await localFetch(`${this.session.origin}/api/auth/websocket-ticket/rpc`, {
+      ticketResponse = await localFetch(t3Url(this.session.origin, "/api/auth/websocket-ticket/rpc"), {
         method: "POST",
         headers: { authorization: `Bearer ${this.session.accessToken}` },
         ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
@@ -192,7 +199,7 @@ export class T3Socket {
     if (ticketResponse.status === 401) throw new Error("T3 no longer accepts this pairing: pair again in the settings.");
     if (!ticketResponse.ok) throw new Error(`T3 answered ${ticketResponse.status}.`);
     const { ticket } = await ticketResponse.json();
-    const url = new URL("/ws", this.session.origin.replace(/^http/, "ws"));
+    const url = new URL(t3Url(this.session.origin.replace(/^http/, "ws"), "/ws"));
     url.searchParams.set("orchestrationProtocol", String(PROTOCOL));
     url.searchParams.set("wsTicket", ticket);
     const ws = new WebSocket(url);

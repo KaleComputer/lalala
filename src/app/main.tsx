@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 
 import { installAdapters } from "../voice/adapters";
 import { pairedHarness } from "../voice/adapters/harness/paired";
+import { pairThisComputer } from "./pairThisComputer";
 import { serverStorage } from "../voice/adapters/storage/server";
 import { StreamerFilter } from "../voice/streamerMode";
 import { ErrorBoundary } from "../voice/v3/ErrorBoundary";
@@ -23,7 +24,8 @@ let userRulesLoaded: Promise<unknown> | null = null;
 globalThis.__lalalaLoadUserRules = () => (userRulesLoaded ??= import("./userRules"));
 
 // The chat, the call, the agents and the brain's model go through the same harness as on
-// lalala.talk: this tab, paired with T3 Code itself (Settings → Connection). What lalala.talk does
+// lalala.talk: this tab, paired with T3 Code itself. Here it pairs with this computer's T3 on its
+// own (./pairThisComputer.ts); Settings → Connection can pair another one. What lalala.talk does
 // through T3's files and terminal stays with this computer's own server here: layout and settings,
 // the brain's card files, the speech service and the away inbox.
 const { readFile: _projectFile, writeFile: _writeProjectFile, run: _terminal, inbox: _inbox, ...harness } =
@@ -36,6 +38,9 @@ installAdapters({
       (response) => (response.ok ? response.text() : null),
     ),
 });
+
+// Paired with this computer's T3 Code from the first load, no Settings step.
+void pairThisComputer();
 
 // The voice is always there (the canvas's cards read this).
 setVoiceOpen(true);

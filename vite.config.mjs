@@ -14,6 +14,8 @@ import { imageLodPlugin } from "./vite/imageLod.mjs";
 import { isolationPlugin } from "./vite/isolation.mjs";
 import { leakGuardPlugin } from "./vite/leakGuard.mjs";
 import { t3BridgePlugin } from "./vite/t3bridge.mjs";
+import { localOrigin } from "./vite/t3client.mjs";
+import { t3ProxyPlugin } from "./vite/t3proxy.mjs";
 import { uiBridgePlugin } from "./vite/uiBridge.mjs";
 import { lalalaPlugin } from "./vite/voice.ts";
 import { buildVersion } from "./site/version.mjs";
@@ -86,6 +88,8 @@ export default defineConfig(({ mode }) => {
       ...(site
         ? [leakGuardPlugin({ root: import.meta.dirname })]
         : [
+            // This computer's T3 Code at /__t3, for the page's own harness (and a phone behind a tunnel).
+            t3ProxyPlugin({ target: localOrigin }),
             t3BridgePlugin({
               threadId: process.env.LALALA_THREAD_ID?.trim(),
               workspaceRoot: brainRoot,

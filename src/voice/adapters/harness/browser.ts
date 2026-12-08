@@ -44,6 +44,7 @@ import {
   readBrainThread,
   readSession,
   readShell,
+  t3Url,
   uuid,
 } from "./t3";
 
@@ -307,7 +308,7 @@ export function browserHarness(): HarnessAdapter {
     const minted = await link.request<{ relativeUrl: string }>("assets.createUrl", {
       resource: { _tag: "attachment", attachmentId: attachment.id, disposition: "inline" },
     });
-    const response = await fetch(new URL(minted.relativeUrl, brain.session.origin), { cache: "force-cache" });
+    const response = await fetch(t3Url(brain.session.origin, minted.relativeUrl), { cache: "force-cache" });
     if (!response.ok) throw new Error(`T3 answered ${response.status}`);
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
@@ -862,7 +863,7 @@ export function browserHarness(): HarnessAdapter {
           { type: "file", name: file.name || "file", mimeType, sizeBytes: file.size },
         );
         await new Promise<void>((resolve, reject) => {
-          xhr.open("POST", new URL(minted.relativeUrl, brain.session.origin), true);
+          xhr.open("POST", t3Url(brain.session.origin, minted.relativeUrl), true);
           xhr.setRequestHeader("content-type", mimeType);
           xhr.upload.addEventListener("progress", (event) => {
             if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
