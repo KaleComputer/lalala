@@ -103,9 +103,18 @@ if (typeof window !== "undefined") {
 export type Tab = "chat" | "canvas" | "agents";
 const fromUrl = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
 const isTab = (value: unknown): value is Tab => value === "chat" || value === "canvas" || value === "agents";
-// Chat is where the app opens; ?tab= opens another (a link from the brain, a test).
+// Chat is where the app opens; ?tab= opens another (a link from the brain, a test, a reload).
 const tab = store<Tab>(isTab(fromUrl) ? fromUrl : "chat");
 export const useTab = () => useSyncExternalStore(tab.subscribe, tab.get, tab.get);
+// The open tab goes into the address (?tab=), so a reload opens the same tab. Chat is the plain address.
+if (typeof window !== "undefined") {
+  tab.subscribe(() => {
+    const url = new URL(window.location.href);
+    if (tab.get() === "chat") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", tab.get());
+    if (url.href !== window.location.href) history.replaceState(history.state, "", url);
+  });
+}
 export const openTab = (next: Tab) => tab.set(next);
 export const currentTab = tab.get;
 
