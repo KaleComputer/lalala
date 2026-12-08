@@ -14,7 +14,9 @@ import {
 
 import type { AgentThreadRef, ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
+import { useBrainVersion } from "../adapters/harness/paired";
 import { isAudioPath } from "../audioTags";
+import { openVoiceSettings } from "../settingsOpen";
 import { StreamerText } from "../streamerMode";
 import { readAgentThread } from "../t3Api";
 import type { VoiceFileRef } from "../VoiceInput";
@@ -514,10 +516,44 @@ export const Chat = memo(function Chat({
   );
 });
 
+const selectLinkError = (state: BridgeState) => state.error;
+
 function Empty({ connected }: { readonly connected: boolean }) {
+  // A pairing or thread pick re-reads whether this browser is paired.
+  useBrainVersion();
+  const error = useFrameBridge(selectLinkError);
+  if (connected) {
+    return (
+      <div className="v3-empty" data-v3-empty="">
+        <p>One chat. Ask for anything.</p>
+      </div>
+    );
+  }
+  const paired = globalThis.__lalalaAdapters?.harness?.paired?.() !== false;
+  // Not paired yet, or paired and T3 not answering: one button, straight to Settings' Connection page.
   return (
-    <div className="v3-empty" data-v3-empty="">
-      <p>{connected ? "One chat. Ask for anything." : "Not connected to T3 Code yet. Settings, Connection."}</p>
+    <div className="v3-empty v3-unlinked" data-v3-empty="" data-v3-unlinked={paired ? "reconnecting" : "unpaired"}>
+      <div className="v3-unlinked-card" data-cut="">
+        <span className="v3-unlinked-mark" aria-hidden="true">
+          <Icon name="plug" />
+        </span>
+        <h2>{paired ? "Reaching T3 Code" : "Connect T3 Code"}</h2>
+        <p>
+          {paired
+            ? (error ?? "Connecting to your T3 Code…")
+            : "lalala talks to your agents through your own T3 Code. Pair this browser once: your words go from here straight to it."}
+        </p>
+        <button
+          type="button"
+          className="v3-unlinked-go"
+          data-cut=""
+          data-v3-connect=""
+          onClick={() => openVoiceSettings("Connection")}
+        >
+          <Icon name="plug" />
+          <span>{paired ? "Connection" : "Connect"}</span>
+        </button>
+      </div>
     </div>
   );
 }
