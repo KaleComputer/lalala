@@ -142,7 +142,7 @@ async function canvas(chrome, size) {
     };
   })()`);
   check(/^Canvases \(Main\)$/.test(top.order[0] ?? "") && /call/i.test(top.order[1] ?? "") && top.iconOnly, `top bar right: the Canvases button, icon-only, beside the call (${top.order.join(", ")})`);
-  check(!top.row && !top.brand, "no row of canvas buttons or + in the top bar; no mark (minimal)");
+  check(!top.row && top.brand, "no row of canvas buttons or + in the top bar; lalala's mark top left");
   check(!top.dots && top.settings && top.call, "top bar keeps Settings and CALL on the Canvas tab (no dots menu)");
   await chrome.until(`!!document.querySelector("[data-v3-canvas-map] canvas")`, "the canvas map");
   const map = await chrome.page(`(() => {

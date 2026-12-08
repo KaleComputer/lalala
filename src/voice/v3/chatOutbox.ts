@@ -11,6 +11,9 @@ const KEY = "lalala:outbox";
 const JOURNAL_KEY = "lalala:outbox:journal";
 const HOLD_EVENT = "lalala:outbox-hold";
 const UPDATED_EVENT = "lalala:outbox-updated";
+const RELEASED_EVENT = "lalala:outbox-released";
+/** How long delivered words stay on show waiting for T3's own copy of them (the chat drops them as it comes). */
+const AWAIT_COPY_MS = 30_000;
 
 type StoredWord = {
   readonly id: string;
@@ -46,6 +49,9 @@ const listeners = new Set<() => void>();
 let listening = false;
 let memoryOutbox: ReadonlyArray<StoredWord> | null = null;
 let snapshot: ReadonlyArray<PendingWords> = [];
+/** Delivered words still on show until T3's copy arrives (the chat hides them once it has that row). */
+const awaiting = new Map<string, { readonly words: PendingWords; readonly until: number }>();
+let awaitTimer = 0;
 
 function parseStored(raw: string | null): ReadonlyArray<StoredWord> {
   if (!raw || raw === "[]") return [];
@@ -89,9 +95,11 @@ function readStored(): ReadonlyArray<StoredWord> {
 
 function rebuildSnapshot(): ReadonlyArray<PendingWords> {
   const stored = readStored();
-  if (stored.length === 0) return snapshot.length === 0 ? snapshot : [];
+  const now = Date.now();
+  for (const [id, wait] of awaiting) if (wait.until <= now) awaiting.delete(id);
+  if (stored.length === 0 && awaiting.size === 0) return snapshot.length === 0 ? snapshot : [];
   const pics = pendingPictures();
-  return stored.map((words) => ({
+  const next: PendingWords[] = stored.map((words) => ({
     id: words.id,
     messageId: words.messageId,
     text: words.text,
@@ -99,6 +107,22 @@ function rebuildSnapshot(): ReadonlyArray<PendingWords> {
     images: pics.get(words.id) ?? [],
     recording: words.recording,
   }));
+  if (awaiting.size > 0) {
+    const inOutbox = new Set(stored.map((words) => words.id));
+    for (const [id, wait] of awaiting) if (!inOutbox.has(id)) next.push(wait.words);
+    next.sort((a, b) => a.at - b.at);
+  }
+  return next;
+}
+
+/** Words just delivered: kept on show (as sending) until T3's copy is in the chat, or for 30 s at most. */
+function onReleased(event: Event) {
+  const id = (event as CustomEvent<unknown>).detail;
+  const words = snapshot.find((entry) => entry.id === id);
+  if (words === undefined || (words.text.trim() === "" && words.images.length === 0)) return;
+  awaiting.set(words.id, { words: { ...words, recording: null, sent: true }, until: Date.now() + AWAIT_COPY_MS });
+  window.clearTimeout(awaitTimer);
+  awaitTimer = window.setTimeout(refresh, AWAIT_COPY_MS + 50);
 }
 
 function refresh() {
@@ -112,6 +136,7 @@ function ensureListening() {
   if (listening || typeof window === "undefined") return;
   listening = true;
   snapshot = rebuildSnapshot();
+  window.addEventListener(RELEASED_EVENT, onReleased);
   window.addEventListener(UPDATED_EVENT, refresh);
   window.addEventListener("storage", (event) => {
     if (event.key === KEY || event.key === null) refresh();

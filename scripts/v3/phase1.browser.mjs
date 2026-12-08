@@ -103,9 +103,9 @@ async function run(server, size) {
         callBg: call && getComputedStyle(call).backgroundColor,
       };
     })()`);
-    check(!top.mark && top.brandText === "" && !top.hasSubtitle, `top bar: minimal, no mark, LALALA or subtitle ("${top.brandText}")`);
-    const settingsEdge = await chrome.page(`(() => { const t = document.querySelector("[data-v3-top]").getBoundingClientRect(); const s = document.querySelector("[data-v3-settings]").getBoundingClientRect(); return Math.round(s.left - t.left); })()`);
-    check(settingsEdge >= 0 && settingsEdge <= 24, `top bar: Settings at the bar's left edge (${settingsEdge} px in)`);
+    check(top.mark && top.brandText === "" && !top.hasSubtitle, `top bar: lalala's mark, no LALALA or subtitle ("${top.brandText}")`);
+    const leftEdge = await chrome.page(`(() => { const t = document.querySelector("[data-v3-top]").getBoundingClientRect(); const m = document.querySelector("[data-v3-brand]").getBoundingClientRect(); const s = document.querySelector("[data-v3-settings]").getBoundingClientRect(); return { mark: Math.round(m.left - t.left), settings: Math.round(s.left - m.right) }; })()`);
+    check(leftEdge.mark >= 0 && leftEdge.mark <= 24 && leftEdge.settings >= 0 && leftEdge.settings <= 16, `top bar: the mark at the bar's left edge, Settings right after it (${JSON.stringify(leftEdge)})`);
     check(!top.hasDotsMenu && !top.hasModelChip, "top bar: no dots menu and no extra model chip");
     check(
       top.buttonCount <= 2 &&
@@ -232,13 +232,13 @@ async function run(server, size) {
         plusInBox: !!pr && !!br && pr.left >= br.left && pr.right <= br.right && pr.top >= br.top && pr.bottom <= br.bottom,
         boxH: br?.height ?? 0,
         order: !!pr && !!field && !!mic && !!send && pr.right <= field.getBoundingClientRect().left && field.getBoundingClientRect().right <= mic.getBoundingClientRect().left && mic.getBoundingClientRect().right <= send.getBoundingClientRect().left,
-        sendRound: !!send && getComputedStyle(send).borderTopLeftRadius === "50%",
+        sendCutCorners: !!send && getComputedStyle(send).borderTopLeftRadius === "0px" && /polygon/.test(getComputedStyle(send).clipPath),
         micIconOnly: !!mic && mic.textContent.trim() === "" && !!mic.querySelector("svg") && !!mic.getAttribute("aria-label"),
         railBg: rail?.backgroundImage ?? "",
         railTop: rail?.top ?? "",
       };
     })()`);
-    check(isCut8(chromeGeom.boxCut) && chromeGeom.sendRound, "composer card uses the 8px TL+BR cut, the send is round");
+    check(isCut8(chromeGeom.boxCut) && chromeGeom.sendCutCorners, "composer card uses the 8px TL+BR cut, the send has cut corners");
     check(!chromeGeom.frameBrackets && !/repeating-linear-gradient/.test(chromeGeom.boxSurfaceBg), "a plain card: no side brackets, scanlines or tick rail");
     check(chromeGeom.plusInBox && chromeGeom.order && chromeGeom.boxH <= 50, `empty, one row: + left, the words, mic and send right (${chromeGeom.boxH.toFixed(0)} px)`);
     check(chromeGeom.micIconOnly, "the mic is icon-only with a label");

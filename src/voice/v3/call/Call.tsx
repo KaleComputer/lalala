@@ -12,7 +12,7 @@ import { SIGNED_OUT_TEXT } from "../../voiceErrors";
 import type { VoiceEngine } from "../../voiceEngine";
 import { VoiceRoom } from "../../VoiceRoom";
 import { Icon } from "../Icon";
-import { openTab, setCallView } from "../stores";
+import { setCallView } from "../stores";
 import { type CallState, callClock, callState, characterMode, shortMicName } from "../callFormat";
 import { runCharacter } from "./ascii";
 import "./call.css";
@@ -176,7 +176,7 @@ export function CallScreen({
   modeRef.current = mode;
   const driver = useRef<ReturnType<typeof runCharacter> | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Character A draws itself as text (a frame loop outside React)
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Character A draws itself as text (plain DOM, outside React)
   useLayoutEffect(() => {
     driver.current = runCharacter(character.current!, () => modeRef.current);
     return () => {
@@ -184,7 +184,7 @@ export function CallScreen({
       driver.current = null;
     };
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new state wakes Character A's loop (stopped while it rests)
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new state draws Character A's still frame again (clean or torn)
   useEffect(() => {
     driver.current?.wake();
   }, [mode]);
@@ -208,33 +208,8 @@ export function CallScreen({
       data-v3-incall=""
       data-state={state}
     >
-      <header className="v3-incall-top">
-        <button
-          type="button"
-          className="v3-call-top-btn"
-          data-cut=""
-          data-v3-call-chat=""
-          aria-label="Chat"
-          title="Chat"
-          onClick={() => {
-            setCallView("strip");
-            openTab("chat");
-          }}
-        >
-          <Icon name="message-square" />
-        </button>
-        <button
-          type="button"
-          className="v3-call-top-btn"
-          data-cut=""
-          data-v3-call-min=""
-          aria-label="Minimize the call"
-          title="Minimize the call"
-          onClick={() => setCallView("strip")}
-        >
-          <Icon name="minimize-2" />
-        </button>
-      </header>
+      {/* The app's top bar lies over this room (lalala's mark, Settings, and the button back to the chat). */}
+      <div className="v3-incall-top" aria-hidden="true" />
 
       <div className="v3-who">
         <pre ref={character} className="v3-char" data-v3-char="" aria-hidden="true" />

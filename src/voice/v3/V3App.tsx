@@ -13,6 +13,7 @@ import type { ChatSendStatus } from "./chatSend";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Icon, type IconName } from "./Icon";
 import { bindIosViewport } from "./iosViewport";
+import { Mark } from "./Mark";
 import {
   openTab,
   recordCall,
@@ -20,6 +21,7 @@ import {
   setCanvasPanelHost,
   setCanvasTabHost,
   type Tab,
+  useCallView,
   useFrameBridge,
   useTab,
 } from "./stores";
@@ -77,8 +79,10 @@ export function V3App() {
   const brainThreadId = useFrameBridge(selectBrainId);
   const model = useBrainModel();
   const live = callState.live || startOnReady;
-  const starting = callState.starting || startOnReady;
   const callStartedAt = useCallStart(live);
+  const callView = useCallView();
+  // The call screen is up (CallRuntime shows it while the engine is live and the view is full).
+  const inCall = callState.live && callView === "full";
 
   const updateCallState = useCallback((next: CallRuntimeState) => {
     setCallState((prev) =>
@@ -193,12 +197,7 @@ export function V3App() {
 
   return (
     <div ref={rootRef} className="v3" data-v3="" data-tab={tab}>
-      <TopBar
-        live={live}
-        starting={starting}
-        onCall={startOrOpenCall}
-        tab={tab}
-      />
+      <TopBar live={live} inCall={inCall} onCall={startOrOpenCall} tab={tab} />
       <main className="v3-main">
         {tab === "chat" ? (
           <Chat
@@ -331,18 +330,25 @@ function useCallStart(live: boolean): number | null {
 
 const TopBar = memo(function TopBar({
   live,
-  starting,
+  inCall,
   onCall,
   tab,
 }: {
   readonly live: boolean;
-  readonly starting: boolean;
+  readonly inCall: boolean;
   readonly onCall: () => void;
   readonly tab: Tab;
 }) {
-  // Minimal: Settings on the left; the Canvases button (on Canvas) and the call on the right.
+  // One bar for the chat and the call (it stays over the call screen), so nothing in it moves
+  // between them: lalala's mark and Settings on the left; the Canvases button (on Canvas) and the
+  // call on the right. In the call, that same button takes the call down to the chat.
+  const label = inCall ? "Minimize the call" : live ? "Back to the call" : "Start a call (Ctrl+Option+V)";
   return (
-      <header className="v3-top" data-v3-top="" data-tab={tab}>
+    <header className="v3-top" data-v3-top="" data-tab={tab} data-incall={inCall ? "" : undefined}>
+      <div className="v3-top-l">
+        <div className="v3-brand" data-v3-brand="" role="img" aria-label="lalala">
+          <Mark size={24} />
+        </div>
         <button
           type="button"
           className="v3-act"
@@ -354,34 +360,27 @@ const TopBar = memo(function TopBar({
         >
           <Icon name="settings" />
         </button>
-        <div className="v3-top-r">
-          {/* The Canvas tab's Canvases button (CanvasSwitcher's, with the canvas's code) goes here. */}
-          <span className="v3-cvhost" data-cut="" ref={setCanvasTabHost} data-v3-canvas-tab-host="" />
-          <button
-            type="button"
-            className="v3-call"
-            data-cut=""
-            data-v3-call=""
-            data-live={live ? "" : undefined}
-            data-starting={live && starting ? "" : undefined}
-            aria-label={live ? "Back to the call" : "Start a call (Ctrl+Option+V)"}
-            title={live ? "Back to the call" : "Start a call (Ctrl+Option+V)"}
-            onClick={onCall}
-          >
-            {live ? (
-              <span className="v3-live-wave" data-v3-live-wave="" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-            ) : (
-              <Icon name="phone" />
-            )}
-          </button>
-        </div>
-        {/* Its list of canvases drops down from the bar's right edge. */}
-        <div className="v3-cvpanel-host" ref={setCanvasPanelHost} data-v3-canvas-panel-host="" />
-      </header>
+      </div>
+      <div className="v3-top-r">
+        {/* The Canvas tab's Canvases button (CanvasSwitcher's, with the canvas's code) goes here. */}
+        <span className="v3-cvhost" data-cut="" ref={setCanvasTabHost} data-v3-canvas-tab-host="" />
+        <button
+          type="button"
+          className="v3-call"
+          data-cut=""
+          data-v3-call=""
+          data-live={live ? "" : undefined}
+          data-incall={inCall ? "" : undefined}
+          aria-label={label}
+          title={label}
+          onClick={inCall ? () => setCallView("strip") : onCall}
+        >
+          <Icon name={inCall ? "minimize-2" : "phone"} />
+        </button>
+      </div>
+      {/* Its list of canvases drops down from the bar's right edge. */}
+      <div className="v3-cvpanel-host" ref={setCanvasPanelHost} data-v3-canvas-panel-host="" />
+    </header>
   );
 });
 

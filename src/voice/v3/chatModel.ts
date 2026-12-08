@@ -69,6 +69,8 @@ export type PendingWords = {
   readonly at: number;
   readonly images: ReadonlyArray<File>;
   readonly recording: unknown;
+  /** Delivered, waiting for T3's own copy (the chat shows it as sending until that row comes). */
+  readonly sent?: boolean;
 };
 
 type Trigger = { readonly kind?: string };
@@ -494,7 +496,7 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
       const words = input.held[i]!;
       if (onThread.has(words.messageId)) continue;
       if (words.text.trim() === "" && words.images.length === 0) continue;
-      const pending = input.heldLong || words.recording !== null ? "held" : "sending";
+      const pending = !words.sent && (input.heldLong || words.recording !== null) ? "held" : "sending";
       entries.push(getHeldEntry(words, pending));
     }
   }

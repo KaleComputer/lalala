@@ -95,7 +95,7 @@ export const Chat = memo(function Chat({
   const held = useChatPending();
   const calls = useCalls();
   const since = useSince();
-  const heldLong = held.length > 0 && heldMessage !== null;
+  const heldLong = heldMessage !== null && held.some((words) => !words.sent);
   const entries = useMemo(
     () =>
       chatEntries({
@@ -113,6 +113,7 @@ export const Chat = memo(function Chat({
 
   const listRef = useRef<HTMLDivElement>(null);
   const msgsRef = useRef<HTMLDivElement>(null);
+  const footRef = useRef<HTMLDivElement>(null);
   const topSpacerRef = useRef<HTMLDivElement>(null);
   const bottomSpacerRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
@@ -330,6 +331,22 @@ export const Chat = memo(function Chat({
     });
     msgsObserver.observe(msgs);
 
+    // The composer (and a held banner over it) lies over the list's end and grows upward as the user
+    // types: the list keeps its whole height free under the last message, and at the end it follows,
+    // so the last message is never hidden under it (Tim, 8 Dec).
+    const foot = footRef.current;
+    const chat = foot?.parentElement ?? null;
+    let footH = -1;
+    const footObserver = new ResizeObserver(() => {
+      if (!foot || !chat) return;
+      const next = Math.round(foot.offsetHeight);
+      if (next === footH) return;
+      footH = next;
+      chat.style.setProperty("--v3-foot-h", `${next}px`);
+      if (atBottomRef.current) list.scrollTop = list.scrollHeight;
+    });
+    if (foot) footObserver.observe(foot);
+
     // Passive scroll listener: schedules at most one rAF check and skips re-renders while the
     // currently mounted overscan slice still has comfortable headroom above and below the viewport.
     const onScroll = () => {
@@ -360,6 +377,7 @@ export const Chat = memo(function Chat({
       scrollRafRef.current = 0;
       listObserver.disconnect();
       msgsObserver.disconnect();
+      footObserver.disconnect();
     };
   }, []);
 
@@ -479,7 +497,7 @@ export const Chat = memo(function Chat({
           ) : null}
         </div>
       </div>
-      <div className="v3-foot">
+      <div className="v3-foot" ref={footRef}>
         <div className="v3-col v3-bottom">
           {heldLong ? (
             <div className="v3-held" role="status" data-v3-held="" data-cut="">

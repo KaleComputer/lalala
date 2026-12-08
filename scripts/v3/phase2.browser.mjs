@@ -2,10 +2,10 @@
 // call: the wine backdrop under static scanlines, Character A (the mark turning as text) in four
 // corner brackets, the state in cyan, the timer, the device bar's own room (VoiceRoom: Presence's
 // frame and wave, the listening wash, the room's notes, the compacting defrag), the last sentence and
-// three controls (audio route with its microphone picker, End, Mute). Character A turns at 25 frames
-// a second at most while lalala thinks or speaks, rests and stops drawing while it listens, stops
-// while the page is hidden and tears up on an error. Minimize shrinks the call to the strip above the
-// tabs (timer, the same room, mute, end); the strip opens it again; End ends the session.
+// three controls (Settings, End, Mute). Character A stands still in every state (Tim, 8 Dec: no
+// spinning) and tears up on an error. The app's one top bar (lalala's mark, Settings, the call
+// button) stays over the call, nothing in it moving; its call button minimizes the call to the chat
+// and, there, a calm cyan phone (no animation) opens it again; End ends the session.
 // Then every state of the room, driven through the real pipeline, with a phone screenshot each in
 // $LALALA_V3_SHOTS/states/ (listening, hearing, thinking, speaking, stopped, connecting, loading,
 // models, compacting, holding, offline, reconnecting, paused, topic, error, strip-speaking).
@@ -162,7 +162,7 @@ async function run(server, size) {
       const box = (selector) => { const r = document.querySelector(selector)?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null; };
       const ctl = ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].map(box);
       const char = box("[data-v3-char]");
-      const topBtns = ["[data-v3-call-chat]", "[data-v3-call-min]"].map((sel) => {
+      const topBtns = ["[data-v3-top] [data-v3-settings]", "[data-v3-top] [data-v3-call]"].map((sel) => {
         const el = document.querySelector(sel);
         return {
           rect: box(sel),
@@ -175,6 +175,9 @@ async function run(server, size) {
       return {
         ctl, char, topBtns,
         hasRoute: !!document.querySelector("[data-v3-call-route]"),
+        chatButton: !!document.querySelector("[data-v3-incall] [data-v3-call-chat]"),
+        markOnTop: !!document.elementFromPoint(24, 27)?.closest("[data-v3-top] [data-v3-brand]"),
+        callOnTop: (() => { const r = document.querySelector("[data-v3-top] [data-v3-call]").getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-v3-top] [data-v3-call]"); })(),
         inside: [...ctl, char, box("[data-v3-call-timer]"), box("[data-v3-room]"), ...topBtns.map((b) => b.rect)].every((r) => r && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5),
         topClearsChar: topBtns.every((b) => b.rect && char && b.rect.bottom <= char.top + 1),
         overflow: document.documentElement.scrollWidth - innerWidth,
@@ -182,9 +185,10 @@ async function run(server, size) {
     })()`);
     check(layout.inside && layout.topClearsChar, "every part of the call is on screen without overlap");
     check(!layout.hasRoute, "audio-device / Bluetooth button removed from call view");
+    check(!layout.chatButton && layout.markOnTop && layout.callOnTop, "the app's top bar over the call: lalala's mark top left, no chat button there, the call button top right");
     check(
       layout.topBtns.every((b) => b.icon && b.text === "" && b.aria.length > 0 && b.title.length > 0),
-      `call top buttons are icon-only with aria-label & title (${layout.topBtns.map((b) => b.aria).join(", ")})`,
+      `top-bar buttons over the call are icon-only with aria-label & title (${layout.topBtns.map((b) => b.aria).join(", ")})`,
     );
     check(
       layout.ctl.every((r) => r && Math.round(r.width) === 78 && Math.round(r.height) === 78),
@@ -275,25 +279,19 @@ async function run(server, size) {
     check(room.frame === "listening", `Presence's frame follows the call (${room.frame})`);
     check(!room.ascii && !(await chrome.page(`!!document.querySelector("[data-v3-wave]")`)), "no ASCII imitation of the wave");
 
-    // ── Character A: turns slowly in true 3D while listening, ≤ 25 fps; hidden, it stops ──
-    const idleTurning = await frames("[data-v3-char]", 1_200);
+    // ── Character A: the mark as text, standing still (no frame drawn, no animation) ──
+    const idle = await frames("[data-v3-char]", 1_200);
     const listenMode = await chrome.page(`document.querySelector("[data-v3-char]").dataset.mode`);
-    check(listenMode === "rest" && idleTurning >= 10 && idleTurning <= 34, `listening: Character A turns slowly in 3D (${listenMode}, ${idleTurning} frames in 1.2 s)`);
+    check(listenMode === "rest" && idle === 0, `listening: Character A stands still (${listenMode}, ${idle} frames in 1.2 s)`);
     const lines = await chrome.page(`document.querySelector("[data-v3-char]").textContent.split("\\n").filter(Boolean)`);
     check(lines.length >= 20 && lines.every((line) => line.length <= 44) && lines.join("").replace(/\s/g, "").length > 200, `Character A is the mark as text (${lines.length} rows)`);
 
-    // ── thinking: turns in 3D, ≤ 25 fps; hidden pauses it ──
+    // ── thinking: still standing still ──
     await bridge({ type: "active", value: true });
     await waitState("THINKING");
-    const turning = await frames("[data-v3-char]", 1_500);
-    check(turning >= 15 && turning <= 42, `thinking: Character A turns in 3D at ≤ 25 fps (${turning} frames in 1.5 s)`);
-    await hidden(true);
-    await sleep(150);
-    const whileHidden = await frames("[data-v3-char]", 1_000);
-    await hidden(false);
-    const back = await frames("[data-v3-char]", 800);
-    check(whileHidden === 0, `hidden page: Character A stops (${whileHidden} frames)`);
-    check(back > 0, `shown again: it turns again (${back} frames)`);
+    const thinking = await frames("[data-v3-char]", 1_500);
+    const charAnims = await chrome.page(`document.querySelector("[data-v3-char]").getAnimations({ subtree: true }).length`);
+    check(thinking === 0 && charAnims === 0, `thinking: Character A doesn't turn (${thinking} frames, ${charAnims} animations)`);
 
     // ── speaking: caption syncs to actual audio clock (sentence 1 first, word highlight advances, then sentence 2) ──
     const now = new Date().toISOString();
@@ -303,8 +301,8 @@ async function run(server, size) {
     });
     await bridge({ type: "active", value: false });
     await waitState("SPEAKING", 60_000);
-    const speakingMode = await chrome.page(`document.querySelector("[data-v3-char]").dataset.mode`);
-    check(speakingMode === "spin", `speaking: Character A turns in 3D (${speakingMode})`);
+    const speakingFrames = await frames("[data-v3-char]", 600);
+    check(speakingFrames === 0, `speaking: Character A stands still (${speakingFrames} frames)`);
     await chrome.until(`!!document.querySelector("[data-v3-said] [data-v3-word='now']")`, "live word highlight in caption", 10_000);
     const firstCaption = await chrome.page(`(() => {
       const el = document.querySelector("[data-v3-said]");
@@ -418,12 +416,12 @@ async function run(server, size) {
     check(true, "Mute again unmutes");
 
     // ── minimize: NO bottom call strip; compact live top-right indicator returns to call ──
-    await chrome.click("[data-v3-call-min]");
+    await chrome.click("[data-v3-top] [data-v3-call]");
     await chrome.until(`!document.querySelector("[data-v3-incall]")`, "call minimized");
     const minimized = await chrome.page(`(() => {
       const btn = document.querySelector("[data-v3-call]");
       const s = getComputedStyle(btn);
-      const wave = btn.querySelector("[data-v3-live-wave]");
+      const running = btn.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length;
       return {
         strip: !!document.querySelector("[data-v3-strip]"),
         char: !!document.querySelector("[data-v3-char]"),
@@ -433,7 +431,7 @@ async function run(server, size) {
         title: btn.getAttribute("title") ?? "",
         color: s.color,
         bg: s.backgroundColor,
-        hasWave: !!wave && wave.querySelectorAll("i").length === 3,
+        calm: running === 0 && !!btn.querySelector("svg"),
         topButtons: document.querySelectorAll("[data-v3-top] .v3-top-r button").length,
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
@@ -441,13 +439,13 @@ async function run(server, size) {
     check(!minimized.strip && !minimized.char, "minimized: bottom call strip is completely gone, Character A gone");
     check(
       minimized.live &&
-        minimized.hasWave &&
+        minimized.calm &&
         minimized.text === "" &&
         minimized.color === CYAN &&
         minimized.bg !== "rgb(255, 94, 84)" &&
         /back to the call/i.test(minimized.aria) &&
         /back to the call/i.test(minimized.title),
-      `minimized: compact icon-only cyan live indicator returns to call (${JSON.stringify(minimized)})`,
+      `minimized: a calm icon-only cyan phone (no animation) returns to the call (${JSON.stringify(minimized)})`,
     );
     check(minimized.topButtons <= 4 && minimized.overflow <= 0, `minimized: top bar <= 4 buttons (${minimized.topButtons}), no overflow (${minimized.overflow})`);
     if (size.mobile) await chrome.screenshot(NodePath.join(SHOTS, "phase2-phone-minimized.png"));
@@ -458,13 +456,15 @@ async function run(server, size) {
       check(!onTab.strip && onTab.live && onTab.settings, `${tab}: live indicator + Settings stay in top bar with no bottom strip`);
     }
 
-    // ── top-right live indicator returns to call; call's Chat button minimizes and opens Chat ──
+    // ── the top-right call button returns to the call, and minimizes it again from the same spot ──
     await chrome.click("[data-v3-call]");
     await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "back to the full call");
     check(true, "tapping the live top-right indicator returns to the full call");
-    await chrome.click("[data-v3-call-chat]");
-    await chrome.until(`!document.querySelector("[data-v3-incall]") && document.querySelector("[data-v3-tab='chat']").hasAttribute("data-on") && !!document.querySelector("[data-v3-call][data-live]")`, "Chat with live top-right indicator");
-    check(true, "the call's Chat button minimizes it and opens Chat");
+    await chrome.click("[data-v3-top] [data-v3-call]");
+    await chrome.until(`!document.querySelector("[data-v3-incall]") && !!document.querySelector("[data-v3-call][data-live]")`, "the tab with the live top-right indicator");
+    await chrome.click("[data-v3-tab='chat']");
+    await chrome.until(`document.querySelector("[data-v3-tab='chat']").hasAttribute("data-on")`, "Chat");
+    check(true, "the top-right button minimizes the call; Chat is a tab away");
     await chrome.click("[data-v3-call]");
     await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "the call from top-right live indicator");
     check(true, "tapping top-right live indicator from Chat opens the call full screen");
@@ -612,10 +612,10 @@ async function roomStates(server) {
     await waitState(["LISTENING", "HEARING"], 20_000);
 
     // minimized in chat: no bottom strip, only the compact live top-right indicator returning to call
-    await chrome.click("[data-v3-call-chat]");
+    await chrome.click("[data-v3-top] [data-v3-call]");
     await chrome.until(`!document.querySelector("[data-v3-incall]") && !!document.querySelector("[data-v3-call][data-live]")`, "minimized in chat");
     await sleep(400);
-    check(await chrome.page(`!document.querySelector("[data-v3-strip]") && !!document.querySelector("[data-v3-call][data-live] [data-v3-live-wave]")`), "minimized-in-chat: live top-right indicator only, no bottom strip");
+    check(await chrome.page(`!document.querySelector("[data-v3-strip]") && document.querySelector("[data-v3-call][data-live]").getAnimations({ subtree: true }).length === 0`), "minimized-in-chat: a calm top-right indicator only, no bottom strip");
     await shot("minimized-in-chat", "minimized call in chat with compact live indicator");
 
     await chrome.click("[data-v3-call]");
@@ -644,7 +644,7 @@ async function roomStates(server) {
 
     // held words: the brain can't be reached from the test server, so a typed send waits in the outbox
     await waitState(["LISTENING", "HEARING"], LISTENING_MS);
-    await chrome.click("[data-v3-call-chat]");
+    await chrome.click("[data-v3-top] [data-v3-call]");
     await chrome.until(`!document.querySelector("[data-v3-incall]") && !!document.querySelector("[data-v3-call][data-live]")`, "minimized over Chat");
     await chrome.page(`document.querySelector("[data-v3-composer] textarea").focus()`);
     await chrome.cdp("Input.insertText", { text: "and the pricing page too" });

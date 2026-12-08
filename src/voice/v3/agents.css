@@ -10,6 +10,10 @@
 }
 .v3-fleet {
   min-height: 100%;
+  /* A big screen keeps the fleet in a column too, never edge to edge (Tim, 8 Dec). */
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 12px;

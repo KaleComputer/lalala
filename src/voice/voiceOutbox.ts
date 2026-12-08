@@ -58,6 +58,8 @@ type Journal = { readonly heard: ReadonlyArray<HeardEntry>; readonly delivered: 
 
 const KEY = "lalala:outbox";
 const JOURNAL_KEY = "lalala:outbox:journal";
+/** Words were delivered (chatOutbox listens: it keeps them on show until T3's copy arrives). */
+const RELEASED_EVENT = "lalala:outbox-released";
 const JOURNAL_ROUTE = "/__lalala/transcripts";
 const JOURNAL_RETRY_MS = 5_000;
 const JOURNAL_RETRY_MAX_MS = 60_000;
@@ -358,7 +360,12 @@ export function holdWords(
 }
 
 /** The thread took the words: out of the outbox, and the journal hears they arrived (with any joined into them). */
-export function releaseWords(id: string): void {
+export function releaseWords(id: string, delivered = true): void {
+  // The chat keeps showing delivered words until T3's own copy of them arrives (chatOutbox), so a
+  // sent message never blinks out of the chat in between.
+  if (delivered && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(RELEASED_EVENT, { detail: id }));
+  }
   const journal = readJournal();
   const outbox = readOutbox();
   const merged = outbox.find((words) => words.id === id)?.merged ?? [];
@@ -467,7 +474,7 @@ export async function recordingAudio(id: string): Promise<Int16Array | null> {
 
 /** The recording became words (it keeps its place and ids); null: it had none of his, and it goes. */
 export function fillRecording(id: string, text: string | null): void {
-  if (text === null) return releaseWords(id);
+  if (text === null) return releaseWords(id, false);
   const journal = readJournal();
   const outbox = readOutbox();
   const words = outbox.find((entry) => entry.id === id);

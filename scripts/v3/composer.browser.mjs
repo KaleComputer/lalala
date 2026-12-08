@@ -1,8 +1,8 @@
 // lalala v3: the composer lies over the chat's end. Empty, one compact row: +, the words, the mic and
-// a round send. From the first character a card opens upward over the chat (the chat never moves):
-// three lines of words over the + (left) and the mic and send (right), which never move, then more a
-// line at a time; empty again, it closes back to the row. At rest the list
-// keeps the last time whole above it. Reading further up, a button jumps to the end, and new
+// a cut-corner send. From the first character a card opens upward over the chat: three lines of words
+// over the + (left) and the mic and send (right), which never move, then more a line at a time; empty
+// again, it closes back to the row. At the end the chat follows it up, so the last message always
+// shows whole above it (Tim, 8 Dec); read further up, the chat stays where it is. Reading further up, a button jumps to the end, and new
 // messages leave the reader where they are. Starts its own lalala (temp state, its own port) and a
 // headless, muted Chrome; the brain thread is a fixture (scripts/v3/fixture.mjs).
 // Run: node scripts/v3/composer.browser.mjs   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
@@ -59,7 +59,7 @@ const GEOM = `(() => {
     filled: document.querySelector("[data-v3-composer]").hasAttribute("data-filled"),
     plusLeft: pr.left,
     micLeft: mr.left,
-    round: getComputedStyle(send).borderTopLeftRadius === "50%",
+    cut: getComputedStyle(send).borderTopLeftRadius === "0px" && /polygon/.test(getComputedStyle(send).clipPath),
     buttonsTop: sr.top,
     sendBottom: sr.bottom,
     navUnder: !!nav && nav.getBoundingClientRect().top >= br.bottom,
@@ -85,7 +85,7 @@ async function run(server, size) {
     await sleep(600);
 
     const base = await chrome.page(GEOM);
-    check(base.inBox && base.order && base.oneRow && base.round && base.fieldBetween, "empty: one row, + on the left, the words, then the mic and a round send");
+    check(base.inBox && base.order && base.oneRow && base.cut && base.fieldBetween, "empty: one row, + on the left, the words, then the mic and a cut-corner send");
     check(base.boxH <= 50, `empty: one line high (${base.boxH.toFixed(0)} px)`);
     check(base.navUnder, "the tabs sit under the composer");
     check(base.atEnd <= 2 && base.gap >= 16, `at rest: the last time shows whole above the composer (${base.gap.toFixed(1)} px)`);
@@ -100,7 +100,7 @@ async function run(server, size) {
     check(first.filled && first.fieldOver && Math.abs(first.fieldH - 80) <= 1, `the first character: the card, three lines (${first.fieldH.toFixed(0)} px) over the buttons`);
     check(Math.abs(first.boxBottom - base.boxBottom) <= 1 && first.boxH > base.boxH, `it opens upward (${base.boxH.toFixed(0)} → ${first.boxH.toFixed(0)} px)`);
     check(Math.abs(first.buttonsTop - base.buttonsTop) <= 0.5 && Math.abs(first.plusLeft - base.plusLeft) <= 0.5 && Math.abs(first.micLeft - base.micLeft) <= 0.5, "the +, mic and send stay where the row had them");
-    check(Math.abs(first.lastTop - base.lastTop) <= 1 && first.scrollTop === base.scrollTop, "the chat doesn't move as it opens");
+    check(first.atEnd <= 2 && first.gap >= 0 && first.listH === base.listH, `as it opens, the chat follows: the last time stays whole above it (${first.gap.toFixed(1)} px)`);
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-typing.png`));
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
@@ -119,12 +119,12 @@ async function run(server, size) {
     const jumps = steps.slice(1).map((g, i) => g.boxH - steps[i].boxH);
     check(jumps.every((d) => d >= -1 && d % 22 <= 1.5), `a line (22 px) at a time, no layout jump (${jumps.map((d) => d.toFixed(0)).join(", ")})`);
     check(steps.every((g) => g.order && g.inBox && g.oneRow && g.fieldOver && Math.abs(g.buttonsTop - base.buttonsTop) <= 0.5), "the +, mic and send never move; the words grow over them");
-    check(steps.every((g) => Math.abs(g.lastTop - base.lastTop) <= 1 && g.scrollTop === base.scrollTop && g.listH === base.listH), "the chat never moves: the composer grows over it");
+    check(steps.every((g) => g.atEnd <= 2 && g.gap >= 0 && g.listH === base.listH), `the chat follows it up: the last time never goes under it (${steps.map((g) => g.gap.toFixed(0)).join(", ")} px)`);
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-grown.png`));
 
     await sleep(3_000);
     const later = await chrome.page(GEOM);
-    check(Math.abs(later.lastTop - base.lastTop) <= 1, "later on: the chat is still where it was");
+    check(Math.abs(later.lastTop - grown.lastTop) <= 1, "later on: the chat is still where it was");
 
     await chrome.page(`(() => { const f = document.querySelector("[data-v3-composer] textarea"); f.select(); })()`);
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
@@ -141,6 +141,17 @@ async function run(server, size) {
     await sleep(500);
     const after = await chrome.page(`document.querySelector("[data-v3-list]").scrollTop`);
     check(Math.abs(after - before) <= 1, `a new message leaves the reader where they are (${before} → ${after})`);
+    // Reading further up, the opening composer leaves the reader where they are too.
+    const reading = await chrome.page(`document.querySelector("[data-v3-list]").scrollTop`);
+    await chrome.page(`document.querySelector("[data-v3-composer] textarea").focus({ preventScroll: true })`);
+    await chrome.cdp("Input.insertText", { text: "a\nb\nc\nd" });
+    await sleep(300);
+    const stillReading = await chrome.page(`document.querySelector("[data-v3-list]").scrollTop`);
+    check(Math.abs(stillReading - reading) <= 1, `reading further up, the composer opening moves nothing (${reading} → ${stillReading})`);
+    await chrome.page(`(() => { const f = document.querySelector("[data-v3-composer] textarea"); f.select(); })()`);
+    await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+    await chrome.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
+    await sleep(200);
     const jumpIcon = await chrome.page(`(() => { const b = document.querySelector("[data-v3-jump]"); return b.textContent.trim() === "" && !!b.querySelector("svg") && !!b.getAttribute("aria-label"); })()`);
     check(jumpIcon, "the jump button is icon-only");
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-jump.png`));
