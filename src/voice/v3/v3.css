@@ -434,6 +434,10 @@
   max-width: 100%;
   padding: 5px 5px 10px;
 }
+/* Every picture's size known: the plate is as wide as they (or its words) need, not the column. */
+.v3-plate[data-pics]:not(:has(.v3-pic:not([data-native]))) {
+  width: fit-content;
+}
 .v3-plate[data-pics] p {
   padding: 8px 9px 0;
 }
@@ -444,16 +448,20 @@
 .v3-me[data-pending="held"] .v3-meta {
   color: var(--v3-yellow);
 }
-/* Pictures whole, at their own shape (4:3 until one has loaded), one under the other, never cropped;
+/* Pictures whole, at their own size and shape (the column at 4:3 until one has loaded), one under the
+   other, never cropped or blown up;
    a very tall one stops at 75% of the screen and shows whole inside it. The full one opens on a tap. */
 .v3-pics {
   display: grid;
-  grid-template-columns: 1fr;
+  /* minmax(0, …): a picture wider than the column shrinks to it instead of stretching the track. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 .v3-pic {
   display: block;
-  width: 100%;
+  /* Its own width once known (never blown up past its pixels), the column caps it. */
+  width: var(--v3-pic-w, 100%);
+  max-width: 100%;
   --cut-tl: var(--v3-cut);
   --cut-br: var(--v3-cut);
   --cut-line: transparent;

@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type DragEvent,
   type MouseEvent,
   lazy,
@@ -30,6 +31,7 @@ import {
   chatThumbUrl,
   findLocalFallbackUrl,
   imageRatio,
+  imageWidth,
   rememberImageRatio,
   retainLocalImageUrl,
   warmImageUrl,
@@ -617,8 +619,10 @@ function ChatThumb({
   readonly onOpen: () => void;
 }) {
   const [shown, setShown] = useState(() => fallback ?? src);
-  // The picture at its own shape, uncropped: 4:3 until it has loaded once here, then its own.
+  // The picture at its own size and shape, uncropped and never blown up past its own pixels (the
+  // column caps a big one): the column's width at 4:3 until it has loaded once here.
   const [ratio, setRatio] = useState(() => imageRatio(fullSrc));
+  const [width, setWidth] = useState(() => imageWidth(fullSrc));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- upgrades local blob preview to remote thumbnail once decoded
   useEffect(() => {
     if (fallback === null || shown === src) return;
@@ -646,7 +650,12 @@ function ChatThumb({
       className="v3-pic"
       data-cut=""
       data-v3-thumb=""
-      style={ratio === undefined ? undefined : { aspectRatio: String(ratio) }}
+      data-native={width === undefined ? undefined : ""}
+      style={
+        ratio === undefined
+          ? undefined
+          : ({ aspectRatio: String(ratio), "--v3-pic-w": `${width}px` } as CSSProperties)
+      }
       aria-label="Open the picture"
       title="Open the picture"
       onPointerDown={() => {
@@ -661,9 +670,12 @@ function ChatThumb({
         decoding="async"
         onLoad={(event) => {
           const img = event.currentTarget;
-          rememberImageRatio(fullSrc, img.naturalWidth, img.naturalHeight);
+          // A thumbnail only fills in the shape; the original's own size wins (the harness knows it).
+          rememberImageRatio(fullSrc, img.naturalWidth, img.naturalHeight, { original: shown === fullSrc });
           const next = imageRatio(fullSrc);
           if (next !== undefined && next !== ratio) setRatio(next);
+          const nextWidth = imageWidth(fullSrc);
+          if (nextWidth !== undefined && nextWidth !== width) setWidth(nextWidth);
         }}
       />
     </button>
