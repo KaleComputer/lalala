@@ -1,8 +1,9 @@
 // lalala v3: the composer lies over the chat's end. Empty, one compact row: +, the words, the mic and
 // a cut-corner send. From the first character a card opens upward over the chat: three lines of words
 // over the + (left) and the mic and send (right), which never move, then more a line at a time; empty
-// again, it closes back to the row. At the end the chat follows it up, so the last message always
-// shows whole above it (Tim, 8 Dec); read further up, the chat stays where it is. Reading further up, a button jumps to the end, and new
+// again, it closes back to the row. The chat never moves for it (Tim, 8 Dec: no jumping): the list
+// keeps the composer's room at its end, so scrolling down shows the last message whole above it.
+// Reading further up, a button jumps to the end, and new
 // messages leave the reader where they are. Starts its own lalala (temp state, its own port) and a
 // headless, muted Chrome; the brain thread is a fixture (scripts/v3/fixture.mjs).
 // Run: node scripts/v3/composer.browser.mjs   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
@@ -100,7 +101,7 @@ async function run(server, size) {
     check(first.filled && first.fieldOver && Math.abs(first.fieldH - 80) <= 1, `the first character: the card, three lines (${first.fieldH.toFixed(0)} px) over the buttons`);
     check(Math.abs(first.boxBottom - base.boxBottom) <= 1 && first.boxH > base.boxH, `it opens upward (${base.boxH.toFixed(0)} → ${first.boxH.toFixed(0)} px)`);
     check(Math.abs(first.buttonsTop - base.buttonsTop) <= 0.5 && Math.abs(first.plusLeft - base.plusLeft) <= 0.5 && Math.abs(first.micLeft - base.micLeft) <= 0.5, "the +, mic and send stay where the row had them");
-    check(first.atEnd <= 2 && first.gap >= 0 && first.listH === base.listH, `as it opens, the chat follows: the last time stays whole above it (${first.gap.toFixed(1)} px)`);
+    check(Math.abs(first.lastTop - base.lastTop) <= 0.5 && first.scrollTop === base.scrollTop && first.listH === base.listH, `as it opens, the chat doesn't move (${base.lastTop.toFixed(1)} → ${first.lastTop.toFixed(1)})`);
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-typing.png`));
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
@@ -119,19 +120,31 @@ async function run(server, size) {
     const jumps = steps.slice(1).map((g, i) => g.boxH - steps[i].boxH);
     check(jumps.every((d) => d >= -1 && d % 22 <= 1.5), `a line (22 px) at a time, no layout jump (${jumps.map((d) => d.toFixed(0)).join(", ")})`);
     check(steps.every((g) => g.order && g.inBox && g.oneRow && g.fieldOver && Math.abs(g.buttonsTop - base.buttonsTop) <= 0.5), "the +, mic and send never move; the words grow over them");
-    check(steps.every((g) => g.atEnd <= 2 && g.gap >= 0 && g.listH === base.listH), `the chat follows it up: the last time never goes under it (${steps.map((g) => g.gap.toFixed(0)).join(", ")} px)`);
+    check(steps.every((g) => Math.abs(g.lastTop - base.lastTop) <= 0.5 && g.scrollTop === base.scrollTop && g.listH === base.listH), `as it grows, the chat never moves (${steps.map((g) => g.lastTop.toFixed(0)).join(", ")})`);
+    // What it covers is a scroll away: at the list's end, the last time shows whole above it.
+    await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event("scroll")); })()`);
+    await sleep(200);
+    const reach = await chrome.page(GEOM);
+    check(reach.atEnd <= 2 && reach.gap >= 0, `scrolled to the end, the last time shows whole above the grown composer (${reach.gap.toFixed(1)} px)`);
     await chrome.screenshot(NodePath.join(SHOTS, `composer-${size.name}-grown.png`));
 
     await sleep(3_000);
     const later = await chrome.page(GEOM);
-    check(Math.abs(later.lastTop - grown.lastTop) <= 1, "later on: the chat is still where it was");
+    check(Math.abs(later.lastTop - reach.lastTop) <= 1, "later on: the chat is still where it was");
 
     await chrome.page(`(() => { const f = document.querySelector("[data-v3-composer] textarea"); f.select(); })()`);
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
     await sleep(300);
     const cleared = await chrome.page(GEOM);
-    check(Math.abs(cleared.boxH - base.boxH) <= 1 && Math.abs(cleared.gap - base.gap) <= 1, `cleared: the box and the gap are as at rest (${cleared.gap.toFixed(1)} px)`);
+    check(Math.abs(cleared.boxH - base.boxH) <= 1 && Math.abs(cleared.lastTop - later.lastTop) <= 0.5, `cleared: the box is as at rest and the chat doesn't drop (${later.lastTop.toFixed(1)} → ${cleared.lastTop.toFixed(1)})`);
+    // The room the closed composer left goes on the next scroll: back at the end, the gap is as at rest.
+    await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop -= 400; l.dispatchEvent(new Event("scroll")); })()`);
+    await sleep(200);
+    await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event("scroll")); })()`);
+    await sleep(300);
+    const back = await chrome.page(GEOM);
+    check(back.atEnd <= 2 && Math.abs(back.gap - base.gap) <= 1, `scrolled up and back: the gap is as at rest (${back.gap.toFixed(1)} px)`);
 
     // Reading further up: a jump button; new messages leave the reader where they are.
     await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop = l.scrollHeight - l.clientHeight - 900; l.dispatchEvent(new Event("scroll")); })()`);

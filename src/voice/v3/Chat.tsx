@@ -117,6 +117,8 @@ export const Chat = memo(function Chat({
   const topSpacerRef = useRef<HTMLDivElement>(null);
   const bottomSpacerRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
+  // Keeps the list at its end when something new comes at the end (see the ResizeObserver effect).
+  const toEndRef = useRef<() => void>(() => {});
   const heightsRef = useRef(new Map<string, number>());
   const offsetsRef = useRef<Float64Array>(new Float64Array(1));
   const viewportRef = useRef({
@@ -268,13 +270,12 @@ export const Chat = memo(function Chat({
         totalHeight: Math.round(total),
       };
       if (atBottomRef.current) {
-        list.scrollTop = list.scrollHeight;
+        toEndRef.current();
       } else if (deltaAbove !== 0) {
         list.scrollTop = Math.max(0, scrollTop + deltaAbove);
       }
     } else if (atBottomRef.current) {
-      const gapToEnd = list.scrollHeight - list.scrollTop - list.clientHeight;
-      if (gapToEnd > 1) list.scrollTop = list.scrollHeight;
+      toEndRef.current();
     }
   }, [entries, sliceRange.start, sliceRange.end, streamingTailOnly, remeasured]);
 
@@ -310,10 +311,7 @@ export const Chat = memo(function Chat({
       const widthChanged = Math.abs(w - viewportRef.current.width) > 2;
       viewportRef.current = { width: w, height: h };
       if (widthChanged) heightsRef.current.clear();
-      if (atBottomRef.current) {
-        const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
-        if (gap > 1) list.scrollTop = list.scrollHeight;
-      }
+      if (atBottomRef.current) toEnd();
       if (widthChanged && offsetsRef.current.length > 1) {
         const next = computeRange(offsetsRef.current, list.scrollTop, h, OVERSCAN_PX);
         setRange({ ...next, version: offsetsVersionRef.current });
@@ -324,32 +322,60 @@ export const Chat = memo(function Chat({
     listObserver.observe(list);
 
     const msgsObserver = new ResizeObserver(() => {
-      if (atBottomRef.current) {
-        const gap = list.scrollHeight - list.scrollTop - list.clientHeight;
-        if (gap > 1) list.scrollTop = list.scrollHeight;
-      }
+      if (atBottomRef.current) toEnd();
     });
     msgsObserver.observe(msgs);
 
-    // The composer (and a held banner over it) lies over the list's end and grows upward as the user
-    // types: the list keeps its whole height free under the last message, and at the end it follows,
-    // so the last message is never hidden under it (Tim, 8 Dec).
+    // The composer (and a held banner over it) lies over the list's end and grows upward over it as
+    // the user types. The chat never moves for it (Tim, 8 Dec: "when u click and start writing the
+    // whole chat history jumps... when u send the message, everything jumps back down"): the list's
+    // room at its end (--v3-foot-h) grows with the composer, so whatever it covers can be scrolled
+    // to, but the list doesn't follow it up; when the composer shrinks, the room shrinks only as far
+    // as nothing on screen moves, and what's left is used up by the next message at the end.
     const foot = footRef.current;
     const chat = foot?.parentElement ?? null;
     let footH = -1;
+    let pad = -1;
+    const setPad = (next: number) => {
+      if (next === pad || !chat) return;
+      pad = next;
+      chat.style.setProperty("--v3-foot-h", `${next}px`);
+    };
+    // The room under the end's view that a smaller room gives up without moving anything on screen.
+    const below = () => Math.max(0, list.scrollHeight - list.clientHeight - list.scrollTop);
+    const trim = () => {
+      if (pad > footH && footH >= 0) setPad(Math.max(footH, Math.round(pad - below())));
+    };
+    // At the end and something new came at the end (a message, a reply growing): the list lifts to
+    // its end over the composer as it is now (a send clears it in the same frame), only up; were that
+    // a move down, it keeps the room it has and nothing moves.
+    const toEnd = () => {
+      const room = foot ? Math.round(foot.offsetHeight) : footH;
+      if (room < 0 || pad < 0) {
+        if (below() > 1) list.scrollTop = list.scrollHeight;
+        return;
+      }
+      const endAtRoom = list.scrollHeight - (pad - room) - list.clientHeight;
+      if (endAtRoom >= list.scrollTop - 0.5) {
+        setPad(room);
+        if (below() > 1) list.scrollTop = list.scrollHeight;
+      } else trim();
+    };
+    toEndRef.current = toEnd;
     const footObserver = new ResizeObserver(() => {
       if (!foot || !chat) return;
       const next = Math.round(foot.offsetHeight);
       if (next === footH) return;
       footH = next;
-      chat.style.setProperty("--v3-foot-h", `${next}px`);
-      if (atBottomRef.current) list.scrollTop = list.scrollHeight;
+      if (pad < 0 || next > pad) setPad(next);
+      else trim();
     });
     if (foot) footObserver.observe(foot);
 
     // Passive scroll listener: schedules at most one rAF check and skips re-renders while the
     // currently mounted overscan slice still has comfortable headroom above and below the viewport.
     const onScroll = () => {
+      trim();
       const distFromBottom = list.scrollHeight - list.scrollTop - list.clientHeight;
       atBottomRef.current = distFromBottom < STICK_PX;
       setAway(!atBottomRef.current);
@@ -378,6 +404,7 @@ export const Chat = memo(function Chat({
       listObserver.disconnect();
       msgsObserver.disconnect();
       footObserver.disconnect();
+      toEndRef.current = () => {};
     };
   }, []);
 
@@ -485,7 +512,6 @@ export const Chat = memo(function Chat({
               aria-hidden="true"
             />
           ) : null}
-          <Working />
           {asks.length > 0 ? (
             <Suspense fallback={null}>
               <div className="v3-asks">
@@ -499,6 +525,7 @@ export const Chat = memo(function Chat({
       </div>
       <div className="v3-foot" ref={footRef}>
         <div className="v3-col v3-bottom">
+          <Working />
           {heldLong ? (
             <div className="v3-held" role="status" data-v3-held="" data-cut="">
               <Icon name="triangle-alert" />
@@ -837,7 +864,10 @@ function workingFor(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-/** While the brain's turn runs: a spinner and how long it has been at it (nothing when idle). */
+/**
+ * While the brain's turn runs: a spinner and how long it has been at it (nothing when idle). It sits
+ * over the composer in the gap under the last message, so coming and going moves no message.
+ */
 const Working = memo(function Working() {
   const active = useFrameBridge(selectActive);
   const since = useFrameBridge(selectActiveSince);

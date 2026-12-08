@@ -1,5 +1,7 @@
 // lalala v3 polish (8 Dec): what Tim saw on lalala.talk and the app.
-//   1. Typing never hides the last message: the open composer keeps it whole above itself, at the end.
+//   1. Typing moves nothing (Tim, 8 Dec: "when u click and start writing the whole chat history jumps"):
+//      the composer opens over the chat, and the list's end keeps its room, so scrolling down shows the
+//      last message whole above it. (scripts/v3/steady.browser.mjs checks every frame.)
 //   2. Sending doesn't shake the chat: no layout shift and the new message never moves back and forth,
 //      through the optimistic copy and its swap for T3's own row.
 //   3. The call has no mark and no clock in its middle (Tim, 8 Dec: the top bar's pill has the time).
@@ -90,6 +92,7 @@ async function typing(size) {
   console.log(`\n1+2. typing and sending, ${size.name} (${size.width}×${size.height})`);
   const { chrome, exceptions } = await open(size);
   try {
+    const rest = await chrome.page(LAST);
     await chrome.page(`document.querySelector("[data-v3-composer] textarea").focus()`);
     await chrome.cdp("Input.insertText", { text: "the first line of a longer message" });
     await sleep(120);
@@ -99,11 +102,11 @@ async function typing(size) {
     await sleep(400);
     const open3 = await chrome.page(LAST);
     check(
-      open3.lastBottom <= open3.boxTop + 0.5 && open3.atEnd <= 2,
-      `3 lines typed: the last message ends above the composer (${open3.lastBottom.toFixed(1)} ≤ ${open3.boxTop.toFixed(1)}), at the end (${open3.atEnd.toFixed(1)})`,
+      Math.abs(open3.lastTop - rest.lastTop) <= 0.5,
+      `3 lines typed: the chat hasn't moved (${rest.lastTop.toFixed(1)} → ${open3.lastTop.toFixed(1)})`,
     );
     await chrome.screenshot(NodePath.join(SHOTS, `polish-${size.name}-typing.png`));
-    // More lines: the composer grows a line at a time and the chat follows it up.
+    // More lines: the composer grows a line at a time over the chat.
     for (let i = 4; i <= 7; i += 1) {
       await chrome.cdp("Input.insertText", { text: `\nline ${i} of it` });
       await sleep(150);
@@ -111,8 +114,8 @@ async function typing(size) {
     await sleep(300);
     const open7 = await chrome.page(LAST);
     check(
-      open7.lastBottom <= open7.boxTop + 0.5 && open7.atEnd <= 2,
-      `7 lines typed: still above the composer (${open7.lastBottom.toFixed(1)} ≤ ${open7.boxTop.toFixed(1)}), at the end (${open7.atEnd.toFixed(1)})`,
+      Math.abs(open7.lastTop - rest.lastTop) <= 0.5,
+      `7 lines typed: the chat still hasn't moved (${rest.lastTop.toFixed(1)} → ${open7.lastTop.toFixed(1)})`,
     );
     await chrome.screenshot(NodePath.join(SHOTS, `polish-${size.name}-typing7.png`));
     // Read up, then back down by scrolling: the end still shows the last message whole.

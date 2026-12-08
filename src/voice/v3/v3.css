@@ -545,12 +545,16 @@
   flex: none;
   font-size: 14px;
 }
-/* While the brain's turn runs: a spinner and its clock. */
+/* While the brain's turn runs: a spinner and its clock. It lies over the chat in the gap between the
+   last message and the composer (the foot holds it), so its coming and going moves no message. */
 .v3-working {
+  position: absolute;
+  left: 16px;
+  bottom: calc(100% + 6px);
+  pointer-events: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 4px;
   font: 400 11px/1 var(--v3-fm);
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
@@ -1155,6 +1159,9 @@
   }
   .v3-bottom {
     padding: 6px 0 8px;
+  }
+  .v3-working {
+    left: 0;
   }
 }
 
