@@ -1,19 +1,20 @@
-// The settings sheet (the "…" menu's Settings, Models and connections, the model chip), loaded on its
-// first open: the canvas's settings, with every look's tokens so it is dressed before the canvas loads.
+// The settings sheet (v3's top bar Settings), loaded on its first open: the canvas's settings with
+// the pages both hosts share (src/voice/SettingsPages.tsx), with every look's tokens so it is
+// dressed before the canvas loads.
 // The brain's bridge before any control mounts, so it registers every one.
 import "../uiBridge";
 import "../../index.css";
 import "../extras/looks/looks";
 import { useState } from "react";
 
-import { VoiceSettings } from "../VoiceSettings";
+import { SharedSettings } from "../SettingsPages";
 
 export default function SettingsSheet() {
-  // The sheet hangs its own tab button here; v3 opens it from the menu, so the host stays hidden.
+  // The sheet hangs its own tab button here; v3 opens it from its top bar, so the host stays hidden.
   const [host, setHost] = useState<HTMLSpanElement | null>(null);
   return (
     <span ref={setHost} hidden data-v3-settings-host="">
-      {host !== null ? <VoiceSettings tabHost={host} /> : null}
+      {host !== null ? <SharedSettings tabHost={host} /> : null}
     </span>
   );
 }

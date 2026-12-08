@@ -946,6 +946,8 @@ export type BrowserDelegateTrackerOptions<P = unknown, T extends RawDelegateThre
   readonly onTitle: (threadId: string, title: string) => void;
   readonly onAgents: (agents: AgentRun[]) => void;
   readonly onShellSnapshot?: (snapshot: ShellSnapshot<P, T>) => void;
+  /** Every thread the shell stream names (snapshot, update or removal), on the socket it came on. */
+  readonly onShellThread?: (link: DelegateSocket, thread: RawDelegateThread & { readonly removed?: boolean }) => void;
 };
 
 const isThreadLinkable = (threadId: string): boolean => !threadId.startsWith("turn-item:");
@@ -981,6 +983,7 @@ export function createBrowserDelegateTracker<
 
   const takeShellThread = (link: DelegateSocket, thread: RawDelegateThread) => {
     if (socket !== link) return;
+    options.onShellThread?.(link, thread);
     if (typeof thread.title === "string" && thread.title.trim() !== "") {
       options.onTitle(thread.id, thread.title);
     }
@@ -1029,6 +1032,7 @@ export function createBrowserDelegateTracker<
           takeShellThread(link, shellThreadFromUpdate(chunk.location, chunk.thread));
           emitAgents();
         } else if (chunk.kind === "thread.removed" && typeof chunk.threadId === "string") {
+          options.onShellThread?.(link, { id: chunk.threadId, removed: true });
           if (agents.delete(chunk.threadId)) emitAgents();
         }
       });

@@ -42,17 +42,17 @@ chrome.on("Runtime.exceptionThrown", (params) =>
   exceptions.push(params.exceptionDetails?.exception?.description ?? params.exceptionDetails?.text),
 );
 
+// The tab's harness uploads to T3 (none here): a stand-in (the fixture installs it with the
+// adapters on every load, before a restored file uploads again) that counts them and hands back an id.
+const HARNESS_STUB = `globalThis.__testHarness = {
+  upload: () => {
+    const n = Number(sessionStorage.getItem("test:uploads") ?? 0) + 1;
+    sessionStorage.setItem("test:uploads", String(n));
+    return { done: Promise.resolve({ attachmentId: "pending-test-" + n }), abort() {} };
+  },
+};`;
 let uploads = 0;
-chrome.on("Fetch.requestPaused", (params) => {
-  uploads += 1;
-  const body = Buffer.from(JSON.stringify({ attachmentId: `pending-test-${uploads}` })).toString("base64");
-  void chrome.cdp("Fetch.fulfillRequest", {
-    requestId: params.requestId,
-    responseCode: 200,
-    responseHeaders: [{ name: "content-type", value: "application/json" }],
-    body,
-  });
-});
+const countUploads = async () => (uploads = Number(await chrome.page(`sessionStorage.getItem("test:uploads") ?? 0`)));
 
 const draft = () =>
   chrome.page(`(() => {
@@ -83,8 +83,7 @@ try {
   await chrome.size(393, 852, true);
   await chrome.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
   await chrome.cdp("Network.enable");
-  await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*"] });
-  await chrome.cdp("Fetch.enable", { patterns: [{ urlPattern: "*/__lalala/t3/upload*", requestStage: "Request" }] });
+  await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: HARNESS_STUB });
   await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: beforeLoadSource() });
   await chrome.navigate(server.url);
   await onChat();
@@ -116,6 +115,7 @@ try {
   const { nodeId } = await chrome.cdp("DOM.querySelector", { nodeId: doc.nodeId, selector: "[data-v3-composer] input[type=file]" });
   await chrome.cdp("DOM.setFileInputFiles", { nodeId, files: [picture, notes] });
   await settled();
+  await countUploads();
   check(uploads === 1, `the file uploads once (${uploads})`);
   // The words get only the added picture's and file's names, where the cursor was (the end).
   const NAMED = await chrome.page(`${FIELD}.value`);
@@ -133,6 +133,7 @@ try {
     const d = await draft();
     check(whole(d, NAMED), `back from ${name}: words, picture and file are all there (${show(d)})`);
   }
+  await countUploads();
   check(uploads === 1, `a tab switch never uploads the file again (${uploads})`);
 
   // ── a call starts and ends ──
@@ -156,6 +157,7 @@ try {
     const d = await draft();
     check(whole(d, NAMED), `after a reload: words, picture (shown) and file (uploaded again) are back (${show(d)})`);
   }
+  await countUploads();
   check(uploads === 2, `the restored file uploads again for a fresh T3 attachment (${uploads})`);
 
   // ── crash: no pagehide, only the timed save ──

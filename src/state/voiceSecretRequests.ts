@@ -1,8 +1,7 @@
-// Standalone: the secret cards waiting in any thread come from the T3 bridge, and an answer posts
-// to it. The bridge hands it to T3's own `secrets.answerRequest`; the value is kept nowhere here.
+// Standalone: the secret cards waiting in any thread come from the tab's harness (the paired T3),
+// and an answer goes back through it to T3's own `secrets.answerRequest`; the value is kept nowhere here.
 import { useMemo } from "react";
 import { ENVIRONMENT_ID, useBridge } from "../t3/bridge";
-import { REQUEST_TIMEOUT_MS } from "../voice/voiceErrors";
 
 export interface VoiceSecretThread {
   readonly key: string;
@@ -53,19 +52,11 @@ export function useAnswerVoiceSecret() {
     ask: VoiceSecretAsk,
     answer: VoiceSecretAnswer,
   ): Promise<string | null> => {
-    try {
-      const response = await fetch("/__lalala/t3/secret", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({ threadId: thread.threadId, turnItemId: ask.turnItemId, answer }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      if (response.ok) return null;
-      const body = (await response.json().catch(() => ({}))) as { error?: unknown };
-      return typeof body.error === "string" ? body.error : FAILED;
-    } catch {
-      return FAILED;
-    }
+    // The tab answers on the paired T3 itself (T3's `secrets.answerRequest`); the value is kept nowhere here.
+    const harness = globalThis.__lalalaAdapters?.harness;
+    if (!harness?.answerSecret) return FAILED;
+    return harness
+      .answerSecret({ threadId: thread.threadId, turnItemId: ask.turnItemId, answer })
+      .catch(() => FAILED);
   };
 }

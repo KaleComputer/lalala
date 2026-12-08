@@ -2,8 +2,9 @@ import type { InboxChange } from "../inbox/capture";
 
 /**
  * What differs between the lalala app and lalala.talk, picked once at startup: everything else
- * (canvas, cards, bar, settings, the call and its in-browser speech) is the same code. The app installs the server adapters
- * (main.tsx), the site the browser ones (src/site/adapters.ts), before the canvas loads.
+ * (chat, canvas, cards, bar, settings, the call and its in-browser speech) is the same code, and
+ * both talk to T3 Code through the same harness (./harness/paired.ts). The app keeps layout and
+ * settings on its server (src/app/main.tsx), the site in the browser (src/site/adapters.ts).
  * On a global, because the canvas's extras bundle may import only React and its own folder.
  */
 
@@ -23,9 +24,9 @@ export type StorageAdapter = {
 
 /** The coding harness (T3 Code) the voice works through. */
 export type HarnessAdapter = {
-  /** What the app's `/__lalala/config` answers: the brain's workspace, or null while not set up. */
+  /** The brain's workspace (`t3:<thread id>`), or null while not paired. */
   config(): Promise<{ readonly workspaceRoot: string; readonly model: string | null } | null>;
-  /** The brain thread's events (vite/t3bridge.mjs's `hello`, `row`, `active`). Returns the unsubscribe. */
+  /** The brain thread's events (`hello`, `row`, `active`, `asks`, …, src/t3/bridgeState.ts). Returns the unsubscribe. */
   events(listener: (event: unknown) => void): () => void;
   /** One orchestration command for the harness. */
   send(command: unknown): Promise<unknown>;
@@ -43,6 +44,64 @@ export type HarnessAdapter = {
   inbox?(change: InboxChange | { readonly call: true }): Promise<void>;
   /** Settles the active T3 brain thread (same as T3 Code's thread.settle). */
   settle?(): Promise<void>;
+  /** The paired T3 Code's address, null while unpaired. */
+  origin?(): string | null;
+  /** Whether this browser is paired with a T3 Code and follows a brain thread there. */
+  paired?(): boolean;
+  /** The brain thread's model and T3's models. */
+  brain?(): Promise<HarnessBrain>;
+  /**
+   * A fresh brain thread in the same project, on the same model; resolves with its id. The old one
+   * stays in T3 Code as it was (Reset chat).
+   */
+  newBrainThread?(): Promise<string>;
+  /** Starts the call's brain over on a fresh thread and follows it (Reset chat). */
+  resetBrain?(): Promise<void>;
+  /** Sets the brain thread's model and its options; answers as `brain()`. */
+  configureBrain?(modelSelection: HarnessModelSelection): Promise<HarnessBrain>;
+  /** An agent thread's latest messages, or only its title. */
+  thread?(threadId: string, options?: { readonly titleOnly?: boolean }): Promise<HarnessThread>;
+  /** A message into an agent thread. */
+  sendToThread?(threadId: string, text: string): Promise<void>;
+  /** A file for the next message, uploaded to T3. */
+  upload?(file: File, onProgress: (fraction: number) => void): {
+    readonly done: Promise<{ readonly attachmentId: string }>;
+    readonly abort: () => void;
+  };
+  /** Answers an agent's secret card; what to tell the user when it failed, or null. */
+  answerSecret?(input: {
+    readonly threadId: string;
+    readonly turnItemId: string;
+    readonly answer: { readonly type: "decline" } | { readonly type: "save"; readonly secret: string };
+  }): Promise<string | null>;
+};
+
+export type HarnessModelSelection = {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
+};
+
+export type HarnessBrain = {
+  readonly modelSelection: HarnessModelSelection | null;
+  readonly defaultModelSelection?: { readonly instanceId: string; readonly model: string } | null;
+  readonly providers: ReadonlyArray<{
+    readonly instanceId: string;
+    readonly name: string;
+    readonly models: ReadonlyArray<{ readonly slug: string; readonly name: string; readonly options: ReadonlyArray<unknown> }>;
+  }>;
+};
+
+export type HarnessThread = {
+  readonly id: string;
+  readonly title: string | null;
+  readonly rows: ReadonlyArray<{
+    readonly id: string;
+    readonly role: "user" | "assistant";
+    readonly text: string;
+    readonly at: string | null;
+    readonly streaming: boolean;
+  }>;
 };
 
 export type Adapters = {

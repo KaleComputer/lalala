@@ -23,7 +23,7 @@ export function seedSource({ turns = 120 } = {}) {
     const tail = now - 25 * 60_000;
     rows.push({ visibility: "local", item: { id: "upic", type: "user_message", text: "Can we make the pricing page look like this?", streaming: false, parentItemId: null, messageId: "m-upic", startedAt: iso(tail), updatedAt: iso(tail), runId: "rp", attachments: [
       { id: "pic1", type: "image", name: "sketch.png", mimeType: "image/png", sizeBytes: 1200, url: ${JSON.stringify(PICTURE)} },
-      { id: "doc1", type: "file", name: "notes.pdf", mimeType: "application/pdf", sizeBytes: 3000, url: "/__lalala/t3/attachment/doc1" },
+      { id: "doc1", type: "file", name: "notes.pdf", mimeType: "application/pdf", sizeBytes: 3000, url: "data:application/pdf;base64," },
     ] } });
     rows.push({ visibility: "local", item: { id: "acard", type: "assistant_message", text: "Two things finished. The speech bench is done. [card id=\\"speech-bench\\" title=\\"Speech bench results\\"]", streaming: false, parentItemId: null, startedAt: iso(tail + 30_000), updatedAt: iso(tail + 40_000), runId: "rp" } });
     rows.push({ visibility: "local", item: { id: "nres", type: "notification", text: "", streaming: false, parentItemId: null, startedAt: iso(now - 12 * 60_000), updatedAt: iso(now - 12 * 60_000), runId: "rn", trigger: { kind: "delegated", threadId: "t-x", outcome: "completed", lead: "Landing page fix is merged" } } });
@@ -44,7 +44,31 @@ export function seedSource({ turns = 120 } = {}) {
   })()`;
 }
 
-/** Before the page loads: a call this device had, and when the user was last here. */
+/**
+ * Page-side source, before the page loads: the tab's harness as if paired (this lalala has no T3;
+ * the fixture is the brain thread), so the call button starts a call and its config is this
+ * lalala's. A check adds its own stand-ins in globalThis.__testHarness (an upload, say).
+ */
+export function pairedHarnessSource() {
+  return `(() => {
+    let adapters;
+    Object.defineProperty(globalThis, "__lalalaAdapters", {
+      configurable: true,
+      get: () => adapters,
+      set(next) {
+        adapters = next;
+        if (!next?.harness) return;
+        Object.assign(next.harness, {
+          paired: () => true,
+          config: () => fetch("/__lalala/config").then((r) => r.json()),
+          ...(globalThis.__testHarness ?? {}),
+        });
+      },
+    });
+  })();`;
+}
+
+/** Before the page loads: a call this device had, when the user was last here, and the paired harness. */
 export function beforeLoadSource() {
   return `(() => {
     try {
@@ -52,6 +76,7 @@ export function beforeLoadSource() {
       localStorage.setItem("lalala:v3:calls", JSON.stringify([{ id: "c1", startedAt: now - 22 * 60_000, endedAt: now - 18 * 60_000 }]));
       localStorage.setItem("lalala:v3:seen", JSON.stringify(now - 15 * 60_000));
     } catch {}
+    ${pairedHarnessSource()}
   })();`;
 }
 

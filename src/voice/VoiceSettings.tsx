@@ -28,14 +28,13 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 
 import { useBridge } from "../t3/bridge";
+import { useBrainVersion } from "./adapters/harness/paired";
+import { configureBrain, readBrain } from "./t3Api";
 import { canCompactChat, compactChat, resetChat, subscribeChatCompact } from "./chatActions";
 import { Icon } from "./v3/Icon";
 import { useVoiceBrainContext } from "../state/voiceBrainContext";
 import { formatTokens, useSharedBrainThread } from "./brainCompaction";
-import { ConnectedRows, PairSteps } from "./ConnectFlow";
-import { connectPreview, TALK_CONNECT_COMMAND, TALK_PAIR_COMMAND } from "./connectPreview";
 import { isFollowing, setFollowing, subscribeFollow } from "./follow";
-import { isPairingCode, pairingLink } from "./pairing";
 import { setStreamerMode, StreamerText, useStreamerMode } from "./streamerMode";
 import { topicChime } from "./player";
 import {
@@ -98,7 +97,6 @@ import { VersionLabel } from "./VersionLabel";
 import { lastTabKill, memoryNow } from "./memoryTrail";
 import { ThemeGallery } from "./extras/ThemeGallery";
 import { setSoundVolume, soundOutput, useSoundVolume, withSoundVolume } from "./extras/soundVolume";
-import { REQUEST_TIMEOUT_MS } from "./voiceErrors";
 import "./voiceSettings.css";
 import {
   CONNECTED_HOLD_MS,
@@ -145,27 +143,6 @@ type BrainState =
   | { readonly kind: "missing" }
   | { readonly kind: "error"; readonly message: string; readonly brain: Brain | null }
   | { readonly kind: "ready"; readonly brain: Brain; readonly saving: boolean };
-
-// What the standalone's bridge says about its link to the harness (lalala's vite/t3bridge.mjs).
-type Connection = {
-  readonly harness: string;
-  readonly paired: boolean;
-  readonly connected: boolean;
-  readonly error: string | null;
-  readonly origin: string | null;
-  readonly canPairLocal: boolean;
-  readonly server: { readonly label: string; readonly version: string } | null;
-  readonly session: { readonly expiresAt: number; readonly renews: boolean } | null;
-  readonly brainThread: { readonly id: string; readonly title: string | null } | null;
-  readonly notice?: string | null;
-};
-type ConnectionState =
-  | { readonly kind: "loading" }
-  | { readonly kind: "inside" }
-  | { readonly kind: "ready"; readonly connection: Connection };
-
-const BRAIN_ROUTE = "/__lalala/t3/brain";
-const CONNECTION_ROUTE = "/__lalala/t3/connection";
 
 const isReasoning = (d: Descriptor) =>
   d.type === "select" &&
@@ -230,7 +207,7 @@ const splitKey = (key: string) => {
  */
 export function VoiceSettings(props: {
   readonly tabHost: HTMLElement;
-  readonly pages?: ReadonlyArray<SettingsPage> | undefined;
+  readonly pages: ReadonlyArray<SettingsPage>;
 }) {
   const at = useSyncExternalStore(subscribeOpen, readOpen, readOpen);
   const open = at !== null;
@@ -284,11 +261,7 @@ export function VoiceSettings(props: {
         ? createPortal(
             // The sheet's tokens and its dimmed page; the panel itself shows in the top layer.
             <div data-lalala-settings="">
-              {props.pages ? (
-                <SettingsSheet pages={props.pages} section={at} sheet={sheet} />
-              ) : (
-                <AppSettings section={at} sheet={sheet} />
-              )}
+              <SettingsSheet pages={props.pages} section={at} sheet={sheet} />
             </div>,
             // The page's body, or the states card's frame for a preview bar (extras/BarStates).
             props.tabHost.ownerDocument.body,
@@ -306,18 +279,13 @@ type SheetHooks = {
 
 export { CONNECTED_HOLD_MS, closeVoiceSettings, onVoiceSettingsClosed, openVoiceSettings };
 
-const fetchBrain = () =>
-  fetch(BRAIN_ROUTE, { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
-    .then(async (response): Promise<BrainState> => {
-      if (response.status === 404) return { kind: "missing" };
-      const body = (await response.json().catch(() => ({}))) as Brain & { error?: string };
-      return response.ok
-        ? { kind: "ready", brain: body, saving: false }
-        : { kind: "error", message: body.error ?? "T3 did not answer", brain: null };
-    })
+/** The brain thread's model and T3's models, from the paired T3 through the tab's harness. */
+const fetchBrain = (): Promise<BrainState> =>
+  readBrain()
+    .then((brain): BrainState => ({ kind: "ready", brain: brain as Brain, saving: false }))
     .catch((cause: unknown): BrainState => ({
       kind: "error",
-      message: String(cause),
+      message: cause instanceof Error ? cause.message : String(cause),
       brain: null,
     }));
 
@@ -627,24 +595,33 @@ export function ThemeSection() {
   );
 }
 
-/** The app's pages: the harness connection, the brain's and new threads' models, sound, themes, canvas. */
-function AppSettings(props: { readonly section: string; readonly sheet: SheetHooks }) {
+/**
+ * The brain thread's model and its options, its context and the chat's actions (Voice brain), read
+ * from and set on the paired T3 through the tab's harness: the same in the app and on lalala.talk.
+ */
+export function BrainModelSection() {
   const [brain, setBrain] = useState<BrainState>({ kind: "loading" });
   const savingRef = useRef(false);
   const brainRevision = useRef(0);
   const retryGroup = useRef<HTMLElement | null>(null);
   const [retrying, setRetrying] = useState(false);
+  // A new pairing or thread pick reads the brain again.
+  const brainVersion = useBrainVersion();
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the brain thread's model and T3's models from the dev server while the sheet is open
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the brain thread's model and T3's models from the paired T3 while the page is open
   useEffect(() => {
     let cancelled = false;
+    if (globalThis.__lalalaAdapters?.harness?.paired?.() === false) {
+      setBrain({ kind: "missing" });
+      return;
+    }
     void fetchBrain().then((next) => {
       if (!cancelled) setBrain(next);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [brainVersion]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- transfer focus from the retry row only if it still held focus when the request finished
   useLayoutEffect(() => {
@@ -656,8 +633,7 @@ function AppSettings(props: { readonly section: string; readonly sheet: SheetHoo
   }, [brain.kind]);
 
   const retryBrain = (control?: HTMLElement) => {
-    if (savingRef.current || retrying || (brain.kind !== "error" && brain.kind !== "missing"))
-      return;
+    if (savingRef.current || retrying || brain.kind !== "error") return;
     setRetrying(true);
     const revision = brainRevision.current;
     void fetchBrain().then((next) => {
@@ -670,138 +646,28 @@ function AppSettings(props: { readonly section: string; readonly sheet: SheetHoo
     });
   };
 
-  const configureBrain = (selection: Selection) => {
+  const onConfigure = (selection: Selection) => {
     if (brain.kind !== "ready" && brain.kind !== "error") return;
     const before = brain.brain;
     if (before === null || savingRef.current) return;
     savingRef.current = true;
     brainRevision.current++;
     setBrain({ kind: "ready", brain: { ...before, modelSelection: selection }, saving: true });
-    void fetch(BRAIN_ROUTE, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ modelSelection: selection }),
-    })
-      .then(async (response) => {
-        const body = (await response.json().catch(() => ({}))) as Brain & { error?: string };
-        setBrain(
-          response.ok
-            ? { kind: "ready", brain: body, saving: false }
-            : { kind: "error", message: body.error ?? "T3 refused the change", brain: before },
-        );
-      })
-      .catch((cause: unknown) => setBrain({ kind: "error", message: String(cause), brain: before }))
+    void configureBrain(selection)
+      .then((next) => setBrain({ kind: "ready", brain: next as Brain, saving: false }))
+      .catch((cause: unknown) =>
+        setBrain({
+          kind: "error",
+          message: cause instanceof Error ? cause.message : "T3 refused the change",
+          brain: before,
+        }),
+      )
       .finally(() => {
         savingRef.current = false;
       });
   };
 
-  const known = brain.kind === "ready" ? brain.brain : brain.kind === "error" ? brain.brain : null;
-
-  const [connection, setConnection] = useState<ConnectionState>({ kind: "loading" });
-  const link = connectPreview
-    ? "Not connected"
-    : connection.kind === "inside" || (connection.kind === "ready" && connection.connection.connected)
-      ? "Connected"
-      : connection.kind === "ready"
-        ? "Not connected"
-        : "…";
-  const selection = known?.modelSelection;
-  const brainModel =
-    known && selection ? findModel(known, selection.instanceId, selection.model) : undefined;
-  const { delegates, labs } = useSyncedSettings();
-  const speechLine = useSpeechSummary().line;
-  const canvas = useCanvasValue();
-  const autoStart = useAutoStartCall();
-  const look = useLook();
-  const pages: SettingsPage[] = [
-    {
-      id: "connection",
-      title: "Connection",
-      icon: PAGE_ICONS.connection,
-      value: link,
-      content: (
-        connectPreview ? (
-          <ConnectPreview />
-        ) : (
-          <ConnectionSection onChange={() => retryBrain()} onState={setConnection} />
-        )
-      ),
-    },
-    {
-      id: "startup",
-      title: "Startup",
-      icon: PAGE_ICONS.startup,
-      value: autoStart ? "Starts by itself" : "Starts when you press Start",
-      content: <OpeningSection />,
-    },
-    {
-      id: "brain",
-      title: "Voice brain",
-      icon: PAGE_ICONS.brain,
-      value:
-        brain.kind === "error" && brain.brain !== null
-          ? "Not saved"
-          : (brainModel?.name ?? (brain.kind === "loading" ? "…" : "Unavailable")),
-      content: (
-        <BrainSection
-          state={brain}
-          onConfigure={configureBrain}
-          retrying={retrying}
-          onRetry={retryBrain}
-        />
-      ),
-    },
-    {
-      id: "threads",
-      title: "New threads",
-      icon: PAGE_ICONS.threads,
-      value: delegates.model === null ? "Same as the brain" : (delegates.modelName ?? "Custom"),
-      content: <ThreadsSection brain={known} loading={brain.kind === "loading" || retrying} />,
-    },
-    {
-      id: "sound",
-      title: "Sound & mic",
-      icon: PAGE_ICONS.sound,
-      value: speechLine,
-      content: (
-        <>
-          <SoundSection />
-          <SpeechSection />
-          <CreditsSection />
-        </>
-      ),
-    },
-    {
-      id: "themes",
-      title: "Themes",
-      icon: PAGE_ICONS.themes,
-      value: LOOK_NAMES[look],
-      content: <ThemeSection />,
-    },
-    {
-      id: "canvas",
-      title: "Canvas",
-      icon: PAGE_ICONS.canvas,
-      value: canvas,
-      content: <CanvasRows />,
-    },
-    labsPage(labs),
-  ];
-
-  // A save that failed shows beside the close too, so it is seen from any page.
-  const failed = brain.kind === "error" && brain.brain !== null;
-  return (
-    <SettingsSheet
-      pages={pages}
-      section={props.section}
-      status={
-        brain.kind === "ready" && brain.saving ? "Saving…" : failed ? "Voice brain not saved" : null
-      }
-      failed={failed}
-      sheet={props.sheet}
-    />
-  );
+  return <BrainSection state={brain} onConfigure={onConfigure} retrying={retrying} onRetry={retryBrain} />;
 }
 
 /**
@@ -1179,205 +1045,6 @@ function OptionRows(props: {
   );
 }
 
-const sendConnection = (path: string, body?: object) =>
-  fetch(`${CONNECTION_ROUTE}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body ?? {}),
-  }).then(async (response) => {
-    const result = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) throw new Error(result.error ?? `answered ${response.status}`);
-    return result;
-  });
-
-const fetchConnection = () =>
-  fetch(CONNECTION_ROUTE, { cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
-    .then(async (response): Promise<ConnectionState> => {
-      if (response.status === 404) return { kind: "inside" };
-      return { kind: "ready", connection: (await response.json()) as Connection };
-    })
-    .catch((cause: unknown): ConnectionState => ({
-      kind: "ready",
-      connection: {
-        harness: "T3 Code",
-        paired: false,
-        connected: false,
-        error: String(cause),
-        origin: null,
-        canPairLocal: false,
-        server: null,
-        session: null,
-        brainThread: null,
-      },
-    }));
-
-const PAIR_COMMAND = "npx t3 pair --label lalala";
-/** Asks T3 Code for one small answer through the bridge: what makes the link count as working. */
-const checkConnection = () =>
-  sendConnection("/test").then((result) => {
-    const { ms } = result as { ms?: number };
-    return `Answered in ${ms ?? "?"} ms`;
-  });
-const describe = (cause: unknown) => {
-  const message = (cause instanceof Error ? cause.message : String(cause)).replace(/^T3: /, "");
-  return /token exchange answered 40[01]/.test(message)
-    ? "That pairing link was already used or expired. Make a new one in T3 Code."
-    : message;
-};
-
-/**
- * The harness the voice works through: T3 Code today, the one the app's bridge pairs with. Paste a
- * pairing link and it pairs, checks the link and shows it connected; nothing else to click.
- */
-/** `?connect=fresh`: lalala.talk's connect screen as a visitor sees it before pairing; pairs nothing. */
-function ConnectPreview() {
-  const [problem, setProblem] = useState<string | null>(null);
-  return (
-    <Section title="Connection">
-      <PairSteps
-        command={TALK_PAIR_COMMAND}
-        connectCommand={TALK_CONNECT_COMMAND}
-        working={null}
-        problem={problem}
-        onPair={() =>
-          setProblem("Preview (?connect=fresh): nothing pairs here, the real connection is untouched.")
-        }
-      />
-    </Section>
-  );
-}
-
-function ConnectionSection(props: {
-  readonly onChange: () => void;
-  /** Every new reading, for the Connection row's value in the phone's list. */
-  readonly onState?: (state: ConnectionState) => void;
-}) {
-  const [state, setRawState] = useState<ConnectionState>({ kind: "loading" });
-  const setState = (next: ConnectionState) => {
-    setRawState(next);
-    props.onState?.(next);
-  };
-  const [working, setWorking] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [checked, setChecked] = useState<string | null>(null);
-
-  const check = () => checkConnection().then(setChecked);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the bridge's link to the harness while the sheet is open, and checks it once
-  useEffect(() => {
-    let cancelled = false;
-    void fetchConnection().then((next) => {
-      if (cancelled) return;
-      setState(next);
-      if (next.kind !== "ready" || !next.connection.paired) return;
-      checkConnection().then(
-        (answer) => !cancelled && setChecked(answer),
-        (cause: unknown) => !cancelled && setProblem(describe(cause)),
-      );
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const run = (label: string, work: () => Promise<unknown>) => {
-    setWorking(label);
-    setProblem(null);
-    setChecked(null);
-    void work()
-      .catch((cause: unknown) => {
-        setChecked(null);
-        setProblem(describe(cause));
-      })
-      .then(fetchConnection)
-      .then((next) => {
-        setState(next);
-        setWorking(null);
-      });
-  };
-
-  /** Pairs, then checks the link: T3 Code answering is what makes it Connected. */
-  const pair = (body: object) =>
-    run("Pairing with T3 Code…", async () => {
-      const result = (await sendConnection("/pair", body)) as unknown as Connection;
-      if (!result.connected)
-        throw new Error(result.error?.replace(/^T3: /, "") ?? "T3 Code did not answer. Is it running?");
-      setWorking("Checking the connection…");
-      await check();
-      props.onChange();
-    });
-
-  const title = "Connection";
-  if (state.kind === "loading") return <Section title={title} note="Reading the connection…" />;
-  if (state.kind === "inside") {
-    return (
-      <Section title={title} note="The voice runs inside T3 Code, so it is always connected." />
-    );
-  }
-  const c = state.connection;
-
-  if (!c.paired) {
-    return (
-      <Section title={title}>
-        <PairSteps
-          command={PAIR_COMMAND}
-          working={working}
-          problem={problem}
-          onPair={(input) => {
-            try {
-              // A bare code is for the T3 the app's server already talks to, whatever its port.
-              pair(isPairingCode(input) ? { code: input.trim() } : { link: pairingLink(input) });
-            } catch (cause) {
-              setProblem(describe(cause));
-            }
-          }}
-        >
-          {c.canPairLocal ? (
-            <Row title="Or this computer" description="Pair with the T3 Code running here, in one click.">
-              <Button
-                aria-label="Pair with this computer"
-                data-lalala-settings-button=""
-                disabled={working !== null}
-                onClick={() => pair({ local: true })}
-              >
-                Pair
-              </Button>
-            </Row>
-          ) : null}
-        </PairSteps>
-      </Section>
-    );
-  }
-
-  const error = c.connected ? null : (c.error?.replace(/^T3: /, "") ?? null);
-  return (
-    <Section title={title}>
-      {c.notice ? <p data-lalala-settings-info="">{c.notice}</p> : null}
-      <ConnectedRows
-        ok={c.connected && problem === null}
-        where={[c.server ? `${c.server.label} · v${c.server.version}` : null, c.origin]
-          .filter(Boolean)
-          .join(" · ")}
-        checked={working ?? checked}
-        problem={problem ?? error}
-        expiresAt={c.session?.expiresAt ?? null}
-        renews={c.session?.renews}
-        busy={working !== null}
-        onRetest={() => run("Checking…", () => check().finally(props.onChange))}
-        onDisconnect={() => run("Disconnecting…", () => sendConnection("/disconnect"))}
-      >
-        {c.brainThread ? (
-          <Row title="Thread">
-            <span data-lalala-settings-value="">
-              <StreamerText text={c.brainThread.title ?? c.brainThread.id} />
-            </span>
-          </Row>
-        ) : null}
-      </ConnectedRows>
-    </Section>
-  );
-}
-
 function BrainSection(props: {
   readonly state: BrainState;
   readonly onConfigure: (selection: Selection) => void;
@@ -1387,17 +1054,8 @@ function BrainSection(props: {
   const { state } = props;
   const title = "Voice brain";
   if (state.kind === "loading") return <Section title={title} note="Reading T3…" />;
-  if (state.kind === "missing") {
-    return (
-      <Section
-        title={title}
-        note="The brain's model is set here in the voice app. In T3 Code, use the voice thread's model picker."
-      >
-        <BrainContextRow />
-        <ChatActionRows />
-      </Section>
-    );
-  }
+  // Not paired yet: the Connection page (and the thread picker above) come first.
+  if (state.kind === "missing") return null;
   const brain = state.brain;
   const error = state.kind === "error" ? state.message : null;
   if (brain === null)

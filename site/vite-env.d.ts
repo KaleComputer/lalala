@@ -9,6 +9,9 @@ declare module "*?raw" {
 interface ImportMetaEnv {
   readonly LALALA_HOST: "app" | "site";
   readonly LALALA_PORT: number;
+  // Vite's own (false in the site's build) and the fork's voice switch.
+  readonly DEV: boolean;
+  readonly VITE_LALALA?: string;
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;

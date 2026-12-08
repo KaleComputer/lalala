@@ -20,11 +20,17 @@ starts that service by itself when a task is set to the computer (`scripts/speec
 ## How it works
 
 ```
-browser (mic, canvas) ──▶ lalala server :5780 ──▶ T3 Code server   (pairing + /ws RPC, brain thread)
+browser (mic, chat, canvas) ──────────────────────▶ T3 Code server   (pairing + /ws RPC, brain thread)
+        └──▶ lalala server :5780 (the app only: cards, layout, settings, speech service)
 ```
 
-- **lalala server** (`npm start`): serves the canvas, keeps one connection to T3 Code that follows
-  the brain thread and serves your cards folder. The browser only talks to it.
+- **The browser talks to T3 Code itself**, in the app and on lalala.talk alike: Settings →
+  Connection pairs this browser with your T3 Code, Voice brain picks the thread it talks to. The
+  chat, the call, the Agents tab, pictures and files all go from the tab straight to T3
+  (`src/voice/adapters/harness/paired.ts`).
+- **lalala server** (`npm start`, the app only): serves the page and your cards folder, keeps the
+  canvas layout and settings every device shares, runs the speech service on the computer, and
+  keeps its own link to T3 Code for the away inbox the brain reads.
 - **Brain thread**: an ordinary T3 Code thread in a project rooted at this folder (or the folder
   `LALALA_WORKSPACE_ROOT` names). Its instructions
   are `src/voice/brain.md` plus how this host makes cards (`brain-files.md` or `brain-cards.md`),
@@ -44,8 +50,9 @@ build script). The mode picks the host's entry (`src/app/main.tsx` or `src/site/
 with it the adapters in `src/voice/adapters`:
 
 - **storage**: layout and settings on the lalala server (`server.ts`), or in this browser only (`browser.ts`).
-- **harness**: T3 Code through the lalala server, or straight from the browser to T3 Code.
-  The site's harness also reads files from the brain's project, which is how its cards arrive.
+- **harness**: the same on both, straight from the browser to T3 Code (`harness/paired.ts`). On
+  lalala.talk it also reads and writes files in the brain's project (which is how its cards
+  arrive) and runs the computer's speech through T3's terminal; the app has its server for those.
 
 Speech is the same on both (`src/voice/browserSpeech`).
 

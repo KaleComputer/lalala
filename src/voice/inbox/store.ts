@@ -17,8 +17,9 @@ export const useAwayInbox = () => useSyncedSettings().labs.awayInbox;
 export const useInbox = () => useBridge((state) => state.inbox);
 
 function send(change: InboxChange | { readonly call: true }) {
+  // lalala.talk keeps it in the tab's harness; the app's server keeps its own (the brain reads it there).
   const harness = globalThis.__lalalaAdapters?.harness;
-  if (harness) return void harness.inbox?.(change).catch(() => undefined);
+  if (harness?.inbox) return void harness.inbox(change).catch(() => undefined);
   void fetch(ROUTE, {
     method: "POST",
     headers: { "content-type": "application/json" },
