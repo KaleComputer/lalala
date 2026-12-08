@@ -130,10 +130,11 @@ const summary = (list) =>
     .map((m) => `${m.phase}@${m.t}ms #${m.idx} ${m.d > 0 ? "+" : ""}${m.d}px`)
     .join(", ");
 
-async function run(server, size) {
-  console.log(`\n${size.name} (${size.width}×${size.height})`);
+async function run(server, size, again = false) {
+  console.log(`\n${size.name} (${size.width}×${size.height})${again ? ", again" : ""}`);
   const { chrome, exceptions } = await open(server, size);
   try {
+    await chrome.page(`window.__steadyPage = true`);
     await chrome.page(RECORDER);
     await sleep(300);
     const phase = (name) => chrome.page(`window.__phase = ${JSON.stringify(name)}`);
@@ -203,6 +204,7 @@ async function run(server, size) {
     await chrome.screenshot(NodePath.join(SHOTS, `steady-${size.name}-done.png`));
 
     const frames = await chrome.page(`(() => { window.__stop = true; return window.__frames; })()`);
+    if (!Array.isArray(frames)) throw new Error("the recording is gone");
     const all = moves(frames);
     const of = (name) => all.filter((m) => m.phase === name);
     const counted = (name) => frames.filter((f) => f.phase === name).length;
@@ -239,6 +241,15 @@ async function run(server, size) {
     })()`);
     check(end.atEnd <= 2 && end.bottom <= end.boxTop + 0.5 && /anchored at its end/.test(end.text), `at the end the reply shows whole above the composer (${JSON.stringify(end)})`);
     check(exceptions.length === 0, `no page errors${exceptions.length ? ` (${exceptions.slice(0, 3).join(" | ")})` : ""}`);
+  } catch (error) {
+    // A first run on a cold checkout: Vite optimizes a dependency it just met and reloads the page
+    // under the test, so the recording is gone. Once more on the now warm server; twice is a failure.
+    const reloaded = !(await chrome.page(`window.__steadyPage === true`).catch(() => false));
+    if (reloaded && !again) {
+      console.log(`       (the page reloaded under the test, Vite warming up: ${String(error.message).slice(0, 80)})`);
+      return "reloaded";
+    }
+    throw error;
   } finally {
     await chrome.close();
   }
@@ -246,8 +257,12 @@ async function run(server, size) {
 
 const server = await startServer(root);
 try {
-  await run(server, { name: "desktop", width: 1280, height: 800, mobile: false });
-  await run(server, { name: "phone", width: 393, height: 852, mobile: true });
+  for (const size of [
+    { name: "desktop", width: 1280, height: 800, mobile: false },
+    { name: "phone", width: 393, height: 852, mobile: true },
+  ]) {
+    if ((await run(server, size)) === "reloaded") await run(server, size, true);
+  }
 } finally {
   server.stop();
 }
