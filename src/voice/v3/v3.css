@@ -268,17 +268,22 @@
 .v3-call .v3-icon {
   stroke-width: 2.2;
 }
-/* In a call, out of the call screen: a calm cyan plate with the phone, no motion (Tim, 8 Dec). */
+/* In a call: a calm cyan pill with the phone and the call's time, no end button and no motion
+   (Tim, 8 Dec). On the call screen the same pill, the same size, takes the call down to the chat. */
 .v3-call[data-live] {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
   background: color-mix(in srgb, var(--v3-cyan) 12%, var(--v3-surface));
   color: var(--v3-cyan);
   --cut-line: var(--v3-cyan);
 }
-/* On the call screen the same button, in the same place, takes the call down to the chat. */
-.v3-call[data-incall] {
-  background: var(--v3-surface);
-  color: var(--v3-red);
-  --cut-line: var(--v3-line);
+.v3-call-time {
+  font: 400 12px/1 var(--v3-fm);
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
 }
 .v3-call[data-incall] .v3-icon {
   stroke-width: 2;

@@ -12,6 +12,7 @@ import { hasStoredOutbox, hasStoredRecordings, holdTypedWords } from "./chatOutb
 import type { ChatSendStatus } from "./chatSend";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Icon, type IconName } from "./Icon";
+import { callClock } from "./callFormat";
 import { bindIosViewport } from "./iosViewport";
 import { Mark } from "./Mark";
 import {
@@ -197,7 +198,7 @@ export function V3App() {
 
   return (
     <div ref={rootRef} className="v3" data-v3="" data-tab={tab}>
-      <TopBar live={live} inCall={inCall} onCall={startOrOpenCall} tab={tab} />
+      <TopBar live={live} inCall={inCall} startedAt={callStartedAt} onCall={startOrOpenCall} tab={tab} />
       <main className="v3-main">
         {tab === "chat" ? (
           <Chat
@@ -328,20 +329,41 @@ function useCallStart(live: boolean): number | null {
   return startedAt;
 }
 
+/** The running call's time in the top bar's pill, ticking once a second in its own leaf. */
+const CallTime = memo(function CallTime({ startedAt }: { readonly startedAt: number | null }) {
+  const [now, setNow] = useState(Date.now);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the call's time ticks once a second (a browser timer)
+  useEffect(() => {
+    if (startedAt === null) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+  return (
+    <time className="v3-call-time" data-v3-call-time="">
+      {callClock(startedAt === null ? 0 : now - startedAt)}
+    </time>
+  );
+});
+
 const TopBar = memo(function TopBar({
   live,
   inCall,
+  startedAt,
   onCall,
   tab,
 }: {
   readonly live: boolean;
   readonly inCall: boolean;
+  readonly startedAt: number | null;
   readonly onCall: () => void;
   readonly tab: Tab;
 }) {
   // One bar for the chat and the call (it stays over the call screen), so nothing in it moves
   // between them: lalala's mark and Settings on the left; the Canvases button (on Canvas) and the
-  // call on the right. In the call, that same button takes the call down to the chat.
+  // call on the right. In a call that button is a calm pill with the call's time (Tim, 8 Dec: no
+  // end button, no animation): back to the call from the chat, and down to the chat from the call,
+  // the same size in both.
   const label = inCall ? "Minimize the call" : live ? "Back to the call" : "Start a call (Ctrl+Option+V)";
   return (
     <header className="v3-top" data-v3-top="" data-tab={tab} data-incall={inCall ? "" : undefined}>
@@ -376,6 +398,7 @@ const TopBar = memo(function TopBar({
           onClick={inCall ? () => setCallView("strip") : onCall}
         >
           <Icon name={inCall ? "minimize-2" : "phone"} />
+          {live ? <CallTime startedAt={startedAt} /> : null}
         </button>
       </div>
       {/* Its list of canvases drops down from the bar's right edge. */}

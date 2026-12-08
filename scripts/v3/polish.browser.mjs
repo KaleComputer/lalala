@@ -6,7 +6,8 @@
 //   4. lalala's mark top left, one top bar for the chat and the call: no chat button in the call's
 //      corner, and switching chat ↔ call moves no top-bar button.
 //   5. A big screen keeps the chat column and composer capped and centered.
-//   6. The top-right call button in a call has no animation.
+//   6. In a call, the top-right call button is a calm pill with the call's ticking time (Tim's pick:
+//      no end button, no animation); it opens the call, and on the call screen takes it down again.
 // Starts its own lalala (temp state, its own port) and a headless, muted Chrome with a fake microphone;
 // the brain thread is a fixture (scripts/v3/fixture.mjs), a send goes to a stand-in harness.
 // Run: node scripts/v3/polish.browser.mjs   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
@@ -201,7 +202,8 @@ async function callChecks(size) {
     check(!!call.mark && call.cornerIsMark, `call: lalala's mark top left (${JSON.stringify(call.mark)})`);
     check(!call.chatInCall, "call: no chat button in its top left");
     const same = (a, b) => !!a && !!b && a.every((v, i) => Math.abs(v - b[i]) <= 0.5);
-    check(same(chat.mark, call.mark) && same(chat.settings, call.settings) && same(chat.call, call.call), `chat → call: no top-bar button moves (${JSON.stringify({ chat, call })})`);
+    const edgeOf = (r) => [r[0] + r[2], r[1], r[3]];
+    check(same(chat.mark, call.mark) && same(chat.settings, call.settings) && same(edgeOf(chat.call), edgeOf(call.call)), `chat → call: the mark and Settings stay, the call button keeps its place at the right (${JSON.stringify({ chat, call })})`);
     // The mark: no turning (no frame drawn, no animation on it) for 1 s.
     const still = await chrome.page(`new Promise((resolve) => {
       const el = document.querySelector("[data-v3-char]");
@@ -222,8 +224,18 @@ async function callChecks(size) {
     await sleep(300);
     const back = await chrome.page(TOP);
     const live = await chrome.page(`(() => { const b = document.querySelector("[data-v3-call]"); return { live: b.hasAttribute("data-live"), running: b.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length }; })()`);
-    check(same(chat.mark, back.mark) && same(chat.settings, back.settings) && same(chat.call, back.call), `call → chat: no top-bar button moves`);
+    check(same(chat.mark, back.mark) && same(chat.settings, back.settings) && same(call.call, back.call), `call → chat: no top-bar button moves, the pill the same in both (${JSON.stringify({ call: call.call, back: back.call })})`);
     check(live.live && live.running === 0, `chat in a call: the call button marks it, without animation (${JSON.stringify(live)})`);
+    const pill = await chrome.page(`(async () => {
+      const b = document.querySelector("[data-v3-top] [data-v3-call]");
+      const t1 = b.querySelector("[data-v3-call-time]")?.textContent ?? "";
+      await new Promise((r) => setTimeout(r, 2100));
+      const t2 = b.querySelector("[data-v3-call-time]")?.textContent ?? "";
+      const top = document.querySelector("[data-v3-top]");
+      return { t1, t2, phone: !!b.querySelector("svg"), aria: b.getAttribute("aria-label"), end: !!top.querySelector("[data-v3-call-end], [aria-label*='End' i], [aria-label*='hang' i], [aria-label*='cancel' i]"), buttons: top.querySelectorAll(".v3-top-r button").length };
+    })()`);
+    check(/^\d\d:\d\d$/.test(pill.t1) && pill.t2 > pill.t1 && pill.phone && /back to the call/i.test(pill.aria), `chat in a call: a pill with the phone and the ticking call time (${pill.t1} → ${pill.t2})`);
+    check(!pill.end && pill.buttons === 1, `chat in a call: no end or cancel control in the top bar (${pill.buttons} button)`);
     await chrome.screenshot(NodePath.join(SHOTS, `polish-${size.name}-chat-in-call.png`));
     await chrome.click("[data-v3-top] [data-v3-call]");
     await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "the call again");

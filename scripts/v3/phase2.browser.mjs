@@ -187,7 +187,7 @@ async function run(server, size) {
     check(!layout.hasRoute, "audio-device / Bluetooth button removed from call view");
     check(!layout.chatButton && layout.markOnTop && layout.callOnTop, "the app's top bar over the call: lalala's mark top left, no chat button there, the call button top right");
     check(
-      layout.topBtns.every((b) => b.icon && b.text === "" && b.aria.length > 0 && b.title.length > 0),
+      layout.topBtns.every((b) => b.icon && (b.text === "" || /^\d\d:\d\d$/.test(b.text)) && b.aria.length > 0 && b.title.length > 0),
       `top-bar buttons over the call are icon-only with aria-label & title (${layout.topBtns.map((b) => b.aria).join(", ")})`,
     );
     check(
@@ -440,12 +440,12 @@ async function run(server, size) {
     check(
       minimized.live &&
         minimized.calm &&
-        minimized.text === "" &&
+        /^\d\d:\d\d$/.test(minimized.text) &&
         minimized.color === CYAN &&
         minimized.bg !== "rgb(255, 94, 84)" &&
         /back to the call/i.test(minimized.aria) &&
         /back to the call/i.test(minimized.title),
-      `minimized: a calm icon-only cyan phone (no animation) returns to the call (${JSON.stringify(minimized)})`,
+      `minimized: a calm cyan pill, the phone and the call's time (no animation, no end button), returns to the call (${JSON.stringify(minimized)})`,
     );
     check(minimized.topButtons <= 4 && minimized.overflow <= 0, `minimized: top bar <= 4 buttons (${minimized.topButtons}), no overflow (${minimized.overflow})`);
     if (size.mobile) await chrome.screenshot(NodePath.join(SHOTS, "phase2-phone-minimized.png"));
