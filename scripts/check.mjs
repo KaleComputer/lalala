@@ -69,9 +69,6 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("one thing at a time: one listed item per reply, outside results wait for a quiet talk (scripts/one-thing)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/one-thing/check.test.mjs"]);
 
-step("a card's send with { call: false } never starts a call (scripts/send-typed)");
-run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/send-typed/check.test.mjs"]);
-
 step("card and data edits never count as app updates (scripts/live-update)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/live-update/check.test.mjs"]);
 

@@ -95,7 +95,6 @@ import {
 } from "./voiceOutbox";
 import { syncVoiceTheme } from "./voiceThemeSync";
 import { setStreamerMode } from "./streamerMode";
-import { type SendTyped, type SendTypedOptions, typedSend } from "./sendTyped";
 import {
   ANY_HEARD_TAG,
   forgetSpoken,
@@ -203,7 +202,7 @@ type VoiceConfig = {
  */
 declare global {
   /** The bar's typed send, for cards (extras/ may not import the host): true once the words are held. */
-  var __lalalaSendTyped: SendTyped | undefined;
+  var __lalalaSendTyped: ((text: string) => Promise<boolean>) | undefined;
 }
 
 /** What the voice bar shows and does: every VoiceBar prop the host decides. */
@@ -1388,25 +1387,17 @@ export function useVoiceEngine({
     };
   }, []);
 
-  // Sending out of a call starts one (the user, 8 Nov), so the reply is spoken and the talk goes on;
-  // a card's `{ call: false }` only queues the words (sendTyped.ts).
+  // Sending out of a call starts one (the user, 8 Nov), so the reply is spoken and the talk goes on.
   const submitTyped = useEffectEvent(
-    async (
-      text: string,
-      images?: ReadonlyArray<File>,
-      files?: ReadonlyArray<VoiceFileRef>,
-      options?: SendTypedOptions,
-    ) =>
-      typedSend(options, {
-        inCall: () => sessionRef.current?.active === true,
-        startCall: () => toggle(),
-        send: () => send(text, images, files),
-      }),
+    async (text: string, images?: ReadonlyArray<File>, files?: ReadonlyArray<VoiceFileRef>) => {
+      if (!sessionRef.current?.active) await toggle();
+      return send(text, images, files);
+    },
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands extras/ (cards, which may not import the host) the bar's typed send
   useEffect(() => {
     if (harness) return;
-    globalThis.__lalalaSendTyped = (text, options) => submitTyped(text, undefined, undefined, options);
+    globalThis.__lalalaSendTyped = (text) => submitTyped(text);
     return () => {
       globalThis.__lalalaSendTyped = undefined;
     };
