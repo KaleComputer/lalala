@@ -29,22 +29,18 @@ export function isAudioPath(src: string): boolean {
   return AUDIO_EXT_RE.test(src.trim());
 }
 
-/**
- * Turns a local path or URL into a playable browser URL; local paths go through `/__lalala/audio`
- * on the app's server. lalala.talk has no server for them: "" (the clip is left out).
- */
+/** Turns a local path or URL into a playable browser URL; local paths go through `/__lalala/audio`. */
 export function resolveAudioUrl(raw: string): string {
   const src = raw.trim();
   if (src === "") return "";
   if (
     /^https?:\/\//i.test(src) ||
     /^data:audio\//i.test(src) ||
-    /^blob:/i.test(src)
+    /^blob:/i.test(src) ||
+    src.startsWith("/__lalala/")
   ) {
     return src;
   }
-  if (import.meta.env?.LALALA_HOST === "site") return "";
-  if (src.startsWith("/__lalala/")) return src;
   const local = src.startsWith("file://") ? decodeURIComponent(src.slice("file://".length)) : src;
   return `/__lalala/audio?path=${encodeURIComponent(local)}`;
 }
@@ -109,16 +105,13 @@ export function replyAudio(text: string): ReadonlyArray<AudioClip> {
   if (found.length === 0) return EMPTY_AUDIO;
   found.sort((a, b) => a.index - b.index);
 
-  const clips = found
-    .map((item, idx) => ({
-      id: `${idx}:${item.src}`,
-      src: item.src,
-      url: resolveAudioUrl(item.src),
-      label: item.label,
-      ...(item.duration ? { duration: item.duration } : {}),
-    }))
-    .filter((clip) => clip.url !== "");
-  return clips.length === 0 ? EMPTY_AUDIO : clips;
+  return found.map((item, idx) => ({
+    id: `${idx}:${item.src}`,
+    src: item.src,
+    url: resolveAudioUrl(item.src),
+    label: item.label,
+    ...(item.duration ? { duration: item.duration } : {}),
+  }));
 }
 
 /** Removes `[audio …]` tags and Markdown audio embeds so they are never shown as raw text or spoken aloud. */

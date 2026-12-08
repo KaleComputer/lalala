@@ -78,7 +78,6 @@
   },
   "include": [
     "*.d.ts",
-    "../src/lalala-cards.d.ts",
     "../src/site/**/*.ts",
     "../src/site/**/*.tsx"
   ],

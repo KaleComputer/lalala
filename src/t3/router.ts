@@ -11,11 +11,12 @@ let loading: Promise<void> | null = null;
 function loadEnvironmentId(): void {
   loading ??= (async () => {
     try {
-      // The tab is paired itself: its harness knows where.
-      const origin = globalThis.__lalalaAdapters?.harness?.origin?.() ?? null;
-      if (!origin) return;
+      const connection = (await (await fetch("/__lalala/t3/connection")).json()) as {
+        origin?: string | null;
+      };
+      if (!connection.origin) return;
       const descriptor = (await (
-        await fetch(new URL("/.well-known/t3/environment", origin))
+        await fetch(new URL("/.well-known/t3/environment", connection.origin))
       ).json()) as { environmentId?: string };
       environmentId = descriptor.environmentId ?? null;
     } catch {
@@ -26,10 +27,7 @@ function loadEnvironmentId(): void {
   })();
 }
 
-type Navigation = {
-  readonly to?: string;
-  readonly params?: { readonly environmentId?: string; readonly threadId?: string };
-};
+type Navigation = { readonly to?: string; readonly params?: { readonly threadId?: string } };
 
 const navigate = (options?: Navigation) => {
   const threadId = options?.to === "/$environmentId/$threadId" ? options.params?.threadId : undefined;

@@ -4,7 +4,7 @@ import type { Rect } from "./canvasStore";
 /** The Starter Selector card's stable id on the canvas. */
 export const STARTER_CARD_ID = "starter";
 
-/** Room the device bar and its rail take at the bottom of the first view (matches CanvasCard.tsx). */
+/** Room the device bar and its rail take at the bottom of the first view (matches Landing.tsx / CanvasCard.tsx). */
 export const STARTER_BAR_ROOM = 188;
 
 const SETTINGS_KEY = "lalala:settings";
@@ -134,7 +134,7 @@ export function shouldShowStarter(input: StarterVisibilityInput): boolean {
 
 /**
  * First placement for the Starter Selector: centred in the room above the device bar (same
- * viewport clearance as CanvasCard.tsx's first view), shrinking cleanly on phones and short screens.
+ * viewport clearance as Landing.tsx's `landingAt()`), shrinking cleanly on phones and short screens.
  */
 export function starterAt(viewW: number, viewH: number): Rect {
   const safeW = Number.isFinite(viewW) && viewW > 0 ? viewW : 960;

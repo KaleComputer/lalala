@@ -393,6 +393,7 @@ async function run(server, size) {
   try {
     await chrome.size(size.width, size.height, size.mobile);
     await chrome.cdp("Network.enable");
+    await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*"] });
     await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: beforeLoadSource() });
     await openChat(chrome, server);
     await nav(chrome, size);

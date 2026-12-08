@@ -1,10 +1,8 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import type { BridgeState } from "../../t3/bridge";
-import { callStartsWith, useBrainVersion, wantCallOnConnect } from "../adapters/harness/paired";
 import { setChatCompact } from "../chatActions";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
-import { readBrain } from "../t3Api";
 import type { VoiceFileRef } from "../VoiceInput";
 import type { CallActions, CallRuntimeState } from "./CallRuntime";
 import { Chat } from "./Chat";
@@ -72,7 +70,6 @@ export function V3App() {
   const sendSubscribedRef = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const version = useBrainVersion();
   const needsYou = useFrameBridge(selectNeedsYou);
   const brainThreadId = useFrameBridge(selectBrainId);
   const model = useBrainModel();
@@ -121,12 +118,6 @@ export function V3App() {
   }, [callLoaded, ensureSendDriver]);
 
   const startOrOpenCall = useCallback(() => {
-    // Not paired with T3 Code yet: Connection first; the call starts once it is set up.
-    if (globalThis.__lalalaAdapters?.harness?.paired?.() === false) {
-      wantCallOnConnect(true);
-      openVoiceSettings("Connection");
-      return;
-    }
     setCallView("full");
     if (callActionsRef.current !== null) {
       if (!callLiveRef.current) callActionsRef.current.startCall();
@@ -135,12 +126,6 @@ export function V3App() {
     setCallLoaded(true);
     setStartOnReady(true);
   }, []);
-
-  // The call button led to pairing: the call starts as soon as the brain is followed.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the call the pairing (outside React) was asked for
-  useEffect(() => {
-    if (callStartsWith(version)) startOrOpenCall();
-  }, [version, startOrOpenCall]);
 
   // Global mic hotkey (Ctrl+Option+V) loads the call engine on first press.
   useEffect(() => {
@@ -289,13 +274,13 @@ type Brain = {
 function useBrainModel(): string | null {
   const connected = useFrameBridge(selectConnected);
   const [model, setModel] = useState<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the brain's model from T3 (the app's server, or lalala.talk's harness) whenever the link comes up
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the brain's model from the dev server whenever the link to T3 comes up
   useEffect(() => {
     if (!connected) return;
     const controller = new AbortController();
-    readBrain()
-      .then((brain: Brain) => {
-        if (controller.signal.aborted) return;
+    fetch("/__lalala/t3/brain", { cache: "no-store", signal: controller.signal })
+      .then((response) => (response.ok ? (response.json() as Promise<Brain>) : null))
+      .then((brain) => {
         const selection = brain?.modelSelection;
         if (!selection) return;
         const name = brain.providers

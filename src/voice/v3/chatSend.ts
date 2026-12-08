@@ -10,6 +10,7 @@ import {
   HELD_TEXT,
   NOT_SENT_TEXT,
   OFFLINE_TEXT,
+  REQUEST_TIMEOUT_MS,
   SIGNED_OUT_TEXT,
   voiceErrorText,
 } from "../voiceErrors";
@@ -24,6 +25,7 @@ import {
   syncOutboxFromStorage,
 } from "../voiceOutbox";
 
+const SEND_WITH_IMAGES_TIMEOUT_MS = 30_000;
 const SEND_TRIES = 6;
 const sendBackoffMs = (tries: number) => Math.min(16_000, 1_000 * 2 ** (tries - 1));
 const HELD_RETRY_MS = 15_000;
@@ -144,18 +146,33 @@ function scheduleRetryLoop() {
   }, HELD_RETRY_MS);
 }
 
-/**
- * One turn to the brain through the tab's harness (the paired T3), in the app and on lalala.talk
- * alike. The harness waits for a dropped link itself and fails once it gives up.
- */
-async function dispatchTurn(input: unknown): Promise<{ ok: true } | { ok: false; error: unknown; timedOut?: boolean }> {
+async function dispatchTurn(input: unknown, hasImages: boolean): Promise<{ ok: true } | { ok: false; error: unknown; timedOut?: boolean }> {
   const harness = globalThis.__lalalaAdapters?.harness;
-  if (!harness) return { ok: false, error: new Error("Not paired with T3 Code yet") };
+  if (harness) {
+    try {
+      await harness.send(input);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  }
   try {
-    await harness.send(input);
+    const body = JSON.stringify(input);
+    const timeoutMs = hasImages || body.length > 100_000 ? SEND_WITH_IMAGES_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+    const response = await fetch("/__lalala/t3/send", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const answer = (await response.json().catch(() => ({}))) as { error?: string };
+    if (!response.ok) {
+      return { ok: false, error: new Error(answer.error ?? `send answered ${response.status}`) };
+    }
     return { ok: true };
   } catch (error) {
-    return { ok: false, error };
+    const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+    return { ok: false, error, timedOut };
   }
 }
 
@@ -187,6 +204,7 @@ export async function compactChatNow(why = "menu", force = true): Promise<boolea
         interactionMode: shell.interactionMode,
         createdAt: new Date(sentAt).toISOString(),
       },
+      false,
     );
     if (!res.ok) {
       voiceLog("system", "error", { where: "compact", message: String(res.error) });
@@ -245,6 +263,7 @@ async function sendOne(words: HeldWords): Promise<{ sent: true } | { sent: false
       interactionMode: shell.interactionMode ?? "default",
       createdAt,
     },
+    words.images.length > 0,
   );
   if (!result.ok) {
     return {

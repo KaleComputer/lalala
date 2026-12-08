@@ -27,11 +27,16 @@ async function run(server, size) {
   try {
     await chrome.size(size.width, size.height, size.mobile);
     await chrome.cdp("Network.enable");
+    await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*"] });
     await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: beforeLoadSource() });
+    // The brain as T3 would give it (this lalala has no T3): Settings shows its Voice brain rows.
+    chrome.on("Fetch.requestPaused", ({ requestId }) => {
+      const body = Buffer.from(JSON.stringify({ modelSelection: null, providers: [] })).toString("base64");
+      void chrome.cdp("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }], body });
+    });
+    await chrome.cdp("Fetch.enable", { patterns: [{ urlPattern: "*/__lalala/t3/brain" }] });
     await chrome.navigate(server.url);
     await chrome.until(`!!document.querySelector("[data-v3-composer] textarea") && !document.getElementById("lala-boot")`, "the chat");
-    // The brain as T3 would give it through the tab's harness (this lalala has no T3).
-    await chrome.page(`Object.assign(globalThis.__lalalaAdapters.harness, { brain: async () => ({ modelSelection: null, providers: [] }) })`);
     await chrome.page(seedSource({ turns: 20 }));
     await chrome.until(`document.querySelectorAll("[data-v3-message]").length > 10`, "the seeded messages");
     const ev = (body) =>

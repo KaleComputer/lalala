@@ -8,7 +8,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { installAdapters } from "../voice/adapters";
-import { pairedHarness } from "../voice/adapters/harness/paired";
 import { serverStorage } from "../voice/adapters/storage/server";
 import { StreamerFilter } from "../voice/streamerMode";
 import { ErrorBoundary } from "../voice/v3/ErrorBoundary";
@@ -22,15 +21,9 @@ if (import.meta.hot) void import("../voice/callGuard");
 let userRulesLoaded: Promise<unknown> | null = null;
 globalThis.__lalalaLoadUserRules = () => (userRulesLoaded ??= import("./userRules"));
 
-// The chat, the call, the agents and the brain's model go through the same harness as on
-// lalala.talk: this tab, paired with T3 Code itself (Settings → Connection). What lalala.talk does
-// through T3's files and terminal stays with this computer's own server here: layout and settings,
-// the brain's card files, the speech service and the away inbox.
-const { readFile: _projectFile, writeFile: _writeProjectFile, run: _terminal, inbox: _inbox, ...harness } =
-  pairedHarness;
+// The app keeps layout and settings on its server; lalala.talk installs the browser adapters.
 installAdapters({
   storage: serverStorage,
-  harness,
   readFile: (relativePath) =>
     fetch(`/__lalala/brain-file?path=${encodeURIComponent(relativePath)}`, { cache: "no-store" }).then(
       (response) => (response.ok ? response.text() : null),

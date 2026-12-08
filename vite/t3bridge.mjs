@@ -1,9 +1,19 @@
-// The app's own link to T3 Code, for what only this computer's server does: the away inbox the
-// brain reads (and its digest), the settings every device shares, the agents list for the brain's
-// tools, and the server's own pairing. The page's chat, call and agents never come through here:
-// the tab talks to T3 itself (src/voice/adapters/harness/paired.ts), as on lalala.talk.
+// lalala's stand-in for T3's client state: one socket to T3's public API that follows the
+// brain thread (bounded snapshot, then its events) and sends the user's turns the way the web composer
+// does (`message.dispatch`, attachments persisted first). The page gets it over SSE.
+import { execFile } from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const THUMB_WIDTHS = new Set([320, 640, 1200]);
+const RESIZABLE_IMAGE = /^image\/(png|jpeg|jpg|webp|heic|heif)$/i;
+const ATTACHMENT_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const ATTACHMENT_CACHE_MAX_ITEMS = 128;
+const ATTACHMENT_CACHE_ITEM_CAP = 8 * 1024 * 1024;
+const THUMB_MIN_BYTES = 64 * 1024;
 
 import { stateDir } from "./stateDir.mjs";
 import { createDigest } from "./inboxDigest.mjs";
@@ -44,14 +54,29 @@ import {
   uuid,
 } from "./t3client.mjs";
 import { chatUserText } from "../src/voice/chatText.ts";
-import { agentThreadsOf, slimProviders } from "../src/voice/adapters/harness/rows.ts";
 import { sentMessage } from "../src/voice/sentCommand.ts";
 
 const PREFIX = "/__lalala/t3";
 const MAX_ROWS = 400;
 const SEND_WAITS_FOR_T3_MS = 5_000;
+// A data event, not an SSE comment, so the page (src/t3/bridge.ts) can tell a live stream from one a
+// restart left open behind the phone's front door, which never ends it.
+const PING_EVERY_MS = 10_000;
+// T3's per-file attachment cap (PROVIDER_SEND_TURN_MAX_FILE_BYTES); the mint refuses anything larger.
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 // T3's secret cards (`request_secret`): a thread's shell names its waiting card by this turn item id.
 const SECRET_ITEM = "turn-item:secret-request:";
+// T3's own texts for a card that can't be answered. Anything else gets the generic line, so nothing
+// T3 or the socket says back (which could quote the request) reaches the page or a log.
+const SECRET_FAILURES = {
+  load_failed: "Could not load the secret request.",
+  not_found: "This secret request no longer exists.",
+  already_answered: "This secret request was already answered.",
+  agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
+  store_failed: "Could not store the secret.",
+  record_failed: "Saved the secret, but could not update the request.",
+};
+const SECRET_FAILED = "Could not answer the request. Try again.";
 // The context id of the brain's rules on a user message (src/voice/brief.ts), so every device
 // sees they went once.
 const briefIdOf = (item) =>
@@ -61,8 +86,61 @@ const briefIdOf = (item) =>
     : null;
 // A message's words may ride only on its message (`textOmitted`): this many recent texts are kept.
 const MAX_MESSAGE_TEXTS = 600;
+/** The Agents tab's detail view: an agent thread's last messages. */
+const AGENT_THREAD_ROWS = 80;
+const ATTACHMENT_ID = /^[a-z0-9_-]{1,128}$/i;
+/** The page's own route for one of the brain thread's attachments (v3's chat pictures and files). */
+const attachmentUrl = (id) => `${PREFIX}/attachment/${encodeURIComponent(id)}`;
+const slimAttachments = (attachments) =>
+  (Array.isArray(attachments) ? attachments : [])
+    .filter((attachment) => typeof attachment?.id === "string" && ATTACHMENT_ID.test(attachment.id))
+    .map((attachment) => ({
+      id: attachment.id,
+      type: attachment.type === "image" ? "image" : "file",
+      name: typeof attachment.name === "string" ? attachment.name : "file",
+      mimeType: typeof attachment.mimeType === "string" ? attachment.mimeType : "application/octet-stream",
+      sizeBytes: typeof attachment.sizeBytes === "number" ? attachment.sizeBytes : 0,
+      url: attachmentUrl(attachment.id),
+    }));
 const PROJECT_NAME = "lalala";
 const BRAIN_TITLE = "brain";
+// The agent threads a brain tool call started or messaged (delegate_task's child, t3_thread_send's
+// target): v3's chat links the reply of that run to them.
+const AGENT_TOOL = /(?:^|__)(delegate_task|t3_thread_send)$/;
+const parsedOutput = (output) => {
+  if (typeof output !== "string") return output ?? null;
+  try {
+    return JSON.parse(output);
+  } catch {
+    return null;
+  }
+};
+// A delegate's name for the chat's link: its title, else the first line of its task.
+function delegateTitle(input) {
+  if (typeof input.title === "string" && input.title.trim() !== "") return input.title.trim();
+  const line = typeof input.task === "string" ? (input.task.trim().split("\n")[0] ?? "").trim() : "";
+  if (line === "") return null;
+  return line.length > 70 ? `${line.slice(0, 69).trimEnd()}…` : line;
+}
+function agentThreadsOf(item) {
+  if (item.type !== "dynamic_tool" || item.status === "failed") return null;
+  const tool = AGENT_TOOL.exec(typeof item.toolName === "string" ? item.toolName : "")?.[1];
+  if (tool === undefined) return null;
+  const input = item.input ?? {};
+  const delegated = tool === "delegate_task";
+  const id = delegated ? parsedOutput(item.output)?.childThreadId : (input.threadId ?? parsedOutput(item.output)?.threadId);
+  if (typeof id !== "string" || id === "") return null;
+  // A thread on a linked machine (another environment) can't be read from here: the page skips it.
+  const environmentId = delegated ? input.target?.environmentId : input.environmentId;
+  return [
+    {
+      id,
+      title: delegated ? delegateTitle(input) : null,
+      environmentId: typeof environmentId === "string" && environmentId !== "" ? environmentId : null,
+    },
+  ];
+}
+
 // The user's own send commands (LALALA_SENT_COMMANDS in .env): what the brain sent with one shows
 // in v3's chat (src/voice/sentCommand.ts), never spoken.
 const sentCommands = () =>
@@ -89,6 +167,11 @@ const slim = (visibility, item, texts) => ({
           item.type === "user_message"
           ? chatUserText(item.text || (item.textOmitted ? (texts?.get(item.messageId) ?? "") : ""))
           : "",
+    // The pictures and files that went with a message, as the page's own attachment route.
+    attachments:
+      item.type === "user_message" || item.type === "assistant_message"
+        ? slimAttachments(item.attachments)
+        : [],
     streaming: item.streaming === true,
     parentItemId: item.parentItemId ?? null,
     // The user's message by its id: replies that start after it answer it (topicHold).
@@ -103,6 +186,20 @@ const slim = (visibility, item, texts) => ({
     trigger: inboxTrigger(item),
   },
 });
+
+// The settings page's model lists: enabled, installed providers and each model's own options.
+const slimProviders = (providers) =>
+  providers
+    .filter((provider) => provider.enabled && provider.installed && provider.models.length > 0)
+    .map((provider) => ({
+      instanceId: provider.instanceId,
+      name: provider.displayName ?? provider.driver,
+      models: provider.models.map((model) => ({
+        slug: model.slug,
+        name: model.name,
+        options: model.capabilities?.optionDescriptors ?? [],
+      })),
+    }));
 
 // The voice settings every device shares (the page's voiceSettings.ts); the newest write wins.
 const settingsFile = () =>
@@ -216,6 +313,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
   // When the brain's oldest running turn began its work (ms; null when idle): v3's chat times it.
   const activeSince = () => activeSinceOf(state.runs.values());
   const context = () => deriveBrainContext(state);
+  const compacting = () => context()?.compacting === true;
   // Newest report of the thread's active provider session.
   const takeUsage = (turn) => {
     if (turn.tokenUsage === undefined) return;
@@ -663,6 +761,26 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
   }
 
   /** Hands the user's answer to T3's own `secrets.answerRequest`. Returns what to tell him, or null. */
+  async function answerSecret(input) {
+    const ask = state.asks.get(String(input?.turnItemId ?? ""));
+    if (ask === undefined) return SECRET_FAILURES.not_found;
+    const decline = input.answer?.type === "decline";
+    const secret = decline ? "" : String(input.answer?.secret ?? "").trim();
+    if ((!decline && secret === "") || socket === null) return SECRET_FAILED;
+    try {
+      await socket.request("secrets.answerRequest", {
+        threadId: ask.threadId,
+        turnItemId: ask.turnItemId,
+        answer: decline ? { type: "decline" } : { type: "save", secret },
+      });
+    } catch (error) {
+      const reason = /"reason":"([a-z_]+)"/.exec(String(error?.message))?.[1];
+      return SECRET_FAILURES[reason] ?? SECRET_FAILED;
+    }
+    if (state.asks.delete(ask.turnItemId)) broadcastAsks();
+    return null;
+  }
+
   async function readServer(via) {
     const config = await via.request("server.getConfig", {});
     state.server = {
@@ -752,6 +870,355 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
     return socket;
   }
 
+  async function send({ commandId, threadId, message, runtimeMode, interactionMode }) {
+    const via = await connectedSocket();
+    if (threadId !== state.threadId) throw new Error("Not the brain thread");
+    // Two devices back at once both ask; one compaction is enough.
+    if (message.idleCompaction !== undefined && compacting()) return null;
+    const uploads = (message.attachments ?? []).filter((a) => typeof a.dataUrl === "string");
+    const attachments =
+      uploads.length === 0
+        ? []
+        : (
+            await via.request("assets.persistChatAttachments", {
+              threadId,
+              messageId: message.messageId,
+              attachments: uploads,
+            })
+          ).attachments;
+    void runtimeMode;
+    void interactionMode;
+    return via.request("orchestration.dispatchCommand", {
+      type: "message.dispatch",
+      // The page's outbox keeps one id per message, so T3 takes a resend after a lost answer once.
+      commandId: typeof commandId === "string" && commandId !== "" ? commandId : uuid(),
+      createdBy: "user",
+      creationSource: "web",
+      threadId,
+      messageId: message.messageId,
+      text: message.text,
+      ...(message.context === undefined ? {} : { context: message.context }),
+      attachments,
+      ...(message.idleCompaction === undefined ? {} : { idleCompaction: message.idleCompaction }),
+      deliveryIntent: "auto",
+      dispatchMode: { type: "start_immediately" },
+    });
+  }
+
+  // An agent's own thread for the Agents tab's detail view: its messages, newest last. Only threads
+  // the Agents tab lists (top-level threads); a message goes to any of them but the brain's (the chat).
+  // Also the threads the brain's own tool calls started or messaged (its chat links to them).
+  const brainNamed = (id) => {
+    for (const row of state.rows.values()) {
+      const named = row.item.agentThreads?.find((thread) => thread.id === id);
+      if (named && (named.environmentId === null || named.environmentId === state.environmentId)) return true;
+    }
+    return false;
+  };
+  function agentThreadId(id, { send = false } = {}) {
+    if (typeof id !== "string" || !(state.agents.has(id) || brainNamed(id)) || (send && id === state.threadId)) {
+      throw Object.assign(new Error("Not an agent thread"), { status: 404 });
+    }
+    return id;
+  }
+
+  async function readAgentThread(id, { titleOnly = false } = {}) {
+    const threadId = agentThreadId(id);
+    const known = state.agents.get(threadId)?.title ?? state.titles.get(threadId) ?? null;
+    if (titleOnly && known !== null) return { id: threadId, title: known, rows: [] };
+    const via = await connectedSocket();
+    const projection = await via.snapshot(
+      "orchestration.subscribeThread",
+      { threadId, acceptBoundedSnapshot: true },
+      (chunk) => chunk.projection,
+    );
+    const texts = new Map(
+      (projection?.messages ?? [])
+        .filter((message) => typeof message?.text === "string")
+        .map((message) => [message.id, message.text]),
+    );
+    const rows = (projection?.visibleTurnItems ?? [])
+      .filter(
+        (row) =>
+          row.visibility !== "synthetic" &&
+          (row.item.type === "user_message" ||
+            (row.item.type === "assistant_message" && row.item.parentItemId == null)),
+      )
+      .map((row) => slim(row.visibility, row.item, texts).item)
+      .filter((item) => item.text.trim() !== "")
+      .slice(-AGENT_THREAD_ROWS)
+      .map((item) => ({
+        id: item.id,
+        role: item.type === "user_message" ? "user" : "assistant",
+        text: item.text,
+        at: item.startedAt ?? item.updatedAt,
+        streaming: item.streaming,
+      }));
+    const title = projection?.thread?.title ?? known;
+    if (typeof title === "string") state.titles.set(threadId, title);
+    return { id: threadId, title, rows: titleOnly ? [] : rows };
+  }
+
+  async function sendToAgent({ threadId: id, text }) {
+    const threadId = agentThreadId(id, { send: true });
+    if (typeof text !== "string" || text.trim() === "") throw new Error("Nothing to send");
+    const via = await connectedSocket();
+    await via.request("orchestration.dispatchCommand", {
+      type: "message.dispatch",
+      commandId: uuid(),
+      createdBy: "user",
+      creationSource: "web",
+      threadId,
+      messageId: uuid(),
+      text: text.trim(),
+      attachments: [],
+      deliveryIntent: "auto",
+      dispatchMode: { type: "start_immediately" },
+    });
+    return { ok: true };
+  }
+
+  async function readBrain() {
+    if (!socket) throw new Error(state.error ?? "Not connected to T3 Code");
+    const config = await readServer(socket);
+    return {
+      modelSelection: state.thread?.modelSelection ?? null,
+      defaultModelSelection: config.settings?.defaultModelSelection ?? null,
+      providers: slimProviders(config.providers),
+    };
+  }
+
+  // The brain thread's model and options, the way t3_thread_configure sets them.
+  async function configureBrain({ modelSelection }) {
+    if (!socket) throw new Error(state.error ?? "Not connected to T3 Code");
+    if (typeof modelSelection?.instanceId !== "string" || typeof modelSelection.model !== "string") {
+      throw new Error("modelSelection needs instanceId and model");
+    }
+    const current = state.thread?.providerInstanceId ?? state.thread?.modelSelection?.instanceId;
+    await socket.request("orchestration.dispatchCommand", {
+      type: current === modelSelection.instanceId ? "thread.model-selection.set" : "provider.switch",
+      commandId: uuid(),
+      threadId: state.threadId,
+      modelSelection,
+    });
+    state.thread = { ...state.thread, modelSelection, providerInstanceId: modelSelection.instanceId };
+    return readBrain();
+  }
+
+  /**
+   * Reset chat (v3's "…" menu): a fresh brain thread in the same project, on the same model, which
+   * the bridge follows from now on. The old thread stays in T3 Code as it was.
+   */
+  async function resetBrain() {
+    const via = await connectedSocket();
+    const thread = state.thread;
+    if (!thread) throw new Error("No brain thread yet");
+    const previous = state.threadId;
+    const { threadId } = await via.request("orchestration.launchThread", {
+      commandId: uuid(),
+      creationSource: "web",
+      projectId: thread.projectId,
+      title: BRAIN_TITLE,
+      modelSelection: thread.modelSelection,
+      runtimeMode: thread.runtimeMode ?? "full-access",
+      interactionMode: thread.interactionMode ?? "default",
+      workspaceStrategy: { type: "root" },
+    });
+    storeBrain(threadId, configuredThreadId || null);
+    state.threadId = threadId;
+    state.rows = new Map();
+    state.texts = new Map();
+    state.runs = new Map();
+    state.usage = null;
+    state.compactions = new Set();
+    state.compactionItems = new Map();
+    state.contextLine = "null";
+    broadcast(hello());
+    reconnect();
+    return { ok: true, threadId, previous };
+  }
+
+  const attachmentCache = new Map();
+  let attachmentCacheBytes = 0;
+  const attachmentInFlight = new Map();
+
+  function cacheGet(key) {
+    const entry = attachmentCache.get(key);
+    if (!entry) return null;
+    attachmentCache.delete(key);
+    attachmentCache.set(key, entry);
+    return entry;
+  }
+
+  function cacheSet(key, contentType, body) {
+    if (body.length > ATTACHMENT_CACHE_ITEM_CAP) return;
+    const prev = attachmentCache.get(key);
+    if (prev) {
+      attachmentCacheBytes -= prev.body.length;
+      attachmentCache.delete(key);
+    }
+    while (
+      attachmentCache.size >= ATTACHMENT_CACHE_MAX_ITEMS ||
+      attachmentCacheBytes + body.length > ATTACHMENT_CACHE_MAX_BYTES
+    ) {
+      const oldestKey = attachmentCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = attachmentCache.get(oldestKey);
+      attachmentCacheBytes -= oldest.body.length;
+      attachmentCache.delete(oldestKey);
+    }
+    attachmentCache.set(key, { contentType, body });
+    attachmentCacheBytes += body.length;
+  }
+
+  async function resizeImageMac(bytes, maxWidth) {
+    if (process.platform !== "darwin") return null;
+    const dir = await NodeFS.promises.mkdtemp(NodePath.join(NodeOS.tmpdir(), "lalala-thumb-"));
+    const src = NodePath.join(dir, "in");
+    const dst = NodePath.join(dir, "out.jpg");
+    try {
+      await NodeFS.promises.writeFile(src, bytes);
+      await execFileAsync("/usr/bin/sips", [
+        "-Z",
+        String(maxWidth),
+        "-s",
+        "format",
+        "jpeg",
+        "-s",
+        "formatOptions",
+        "82",
+        src,
+        "--out",
+        dst,
+      ]);
+      const out = await NodeFS.promises.readFile(dst);
+      return out.length > 0 && out.length < bytes.length ? out : null;
+    } catch {
+      return null;
+    } finally {
+      await NodeFS.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  async function fetchAttachmentBuffer(id) {
+    const cached = cacheGet(id);
+    if (cached) return cached;
+    let pending = attachmentInFlight.get(id);
+    if (!pending) {
+      pending = (async () => {
+        const minted = await socket.request("assets.createUrl", {
+          resource: { _tag: "attachment", attachmentId: id, disposition: "inline" },
+        });
+        const response = await fetch(new URL(minted.relativeUrl, t3Origin()));
+        if (!response.ok || !response.body) {
+          throw Object.assign(new Error(`T3 answered ${response.status}`), { status: 502 });
+        }
+        const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+        const declared = Number(response.headers.get("content-length") ?? "0");
+        if (declared > ATTACHMENT_CACHE_ITEM_CAP) {
+          return { contentType, body: null, response };
+        }
+        const body = Buffer.from(await response.arrayBuffer());
+        cacheSet(id, contentType, body);
+        return { contentType, body, response: null };
+      })().finally(() => {
+        attachmentInFlight.delete(id);
+      });
+      attachmentInFlight.set(id, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * One of the brain thread's attachments (v3's chat pictures and files): T3 signs a URL for it and
+   * the bytes come through here, since the phone can't reach T3 itself. Cached in memory with fast
+   * optional `?w=640` thumbnails for chat pictures so scrolling and reloads paint instantly.
+   */
+  async function attachment(id, req, res, width) {
+    if (!socket) throw Object.assign(new Error(state.error ?? "Not connected to T3 Code"), { status: 502 });
+    const known = [...state.rows.values()].some((row) =>
+      (row.item.attachments ?? []).some((attachment) => attachment.id === id),
+    );
+    if (!ATTACHMENT_ID.test(id) || !known) throw Object.assign(new Error("unknown attachment"), { status: 404 });
+
+    const thumbWidth = THUMB_WIDTHS.has(width) ? width : 0;
+    const cacheKey = thumbWidth > 0 ? `${id}:w${thumbWidth}` : id;
+    const etag = `"${cacheKey}"`;
+    if (req.headers["if-none-match"] === etag) {
+      res.writeHead(304, {
+        etag,
+        "cache-control": "private, max-age=604800, immutable",
+      });
+      res.end();
+      return;
+    }
+
+    const sendBuffered = (contentType, body) => {
+      res.writeHead(200, {
+        "content-type": contentType,
+        "content-length": String(body.length),
+        etag,
+        "cache-control": "private, max-age=604800, immutable",
+        "x-content-type-options": "nosniff",
+      });
+      res.end(body);
+    };
+
+    if (thumbWidth > 0) {
+      const thumbHit = cacheGet(cacheKey);
+      if (thumbHit) {
+        sendBuffered(thumbHit.contentType, thumbHit.body);
+        return;
+      }
+    }
+
+    const loaded = await fetchAttachmentBuffer(id);
+    if (loaded.body === null && loaded.response?.body) {
+      res.writeHead(200, {
+        "content-type": loaded.contentType,
+        "cache-control": "private, max-age=604800, immutable",
+        "x-content-type-options": "nosniff",
+      });
+      const reader = loaded.response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        res.write(value);
+      }
+      res.end();
+      return;
+    }
+
+    if (
+      thumbWidth > 0 &&
+      loaded.body !== null &&
+      loaded.body.length >= THUMB_MIN_BYTES &&
+      RESIZABLE_IMAGE.test(loaded.contentType)
+    ) {
+      let thumbPromise = attachmentInFlight.get(cacheKey);
+      if (!thumbPromise) {
+        thumbPromise = resizeImageMac(loaded.body, thumbWidth)
+          .then((resized) => {
+            if (!resized) return null;
+            const entry = { contentType: "image/jpeg", body: resized };
+            cacheSet(cacheKey, entry.contentType, entry.body);
+            return entry;
+          })
+          .finally(() => {
+            attachmentInFlight.delete(cacheKey);
+          });
+        attachmentInFlight.set(cacheKey, thumbPromise);
+      }
+      const thumb = await thumbPromise;
+      if (thumb) {
+        sendBuffered(thumb.contentType, thumb.body);
+        return;
+      }
+    }
+
+    sendBuffered(loaded.contentType, loaded.body);
+  }
+
   async function settleThread() {
     const via = await connectedSocket();
     await via.request("orchestration.dispatchCommand", {
@@ -777,6 +1244,65 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
       req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
       req.on("error", reject);
     });
+  // The paperclip's file (src/state/voiceUpload.ts): held here, then T3 mints a pending upload and
+  // takes the bytes on its signed URL. The send claims it by id, like the web composer's upload.
+  const tooLarge = () =>
+    Object.assign(new Error(`file too large (${MAX_UPLOAD_BYTES / 1024 / 1024} MB max)`), {
+      status: 413,
+    });
+  const readUpload = (req) =>
+    new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      // Past the cap the rest drains unread, so the phone still gets the 413's reason.
+      req.on("data", (chunk) => {
+        size += chunk.length;
+        if (size <= MAX_UPLOAD_BYTES) chunks.push(chunk);
+      });
+      req.on("end", () =>
+        size > MAX_UPLOAD_BYTES ? reject(tooLarge()) : resolve(Buffer.concat(chunks)),
+      );
+      req.on("error", reject);
+    });
+
+  async function upload(req) {
+    if (!socket) throw new Error(state.error ?? "Not connected to T3 Code");
+    if (Number(req.headers["content-length"]) > MAX_UPLOAD_BYTES) {
+      throw tooLarge();
+    }
+    let name = "file";
+    try {
+      const header = decodeURIComponent(String(req.headers["x-lalala-name"] ?? ""));
+      name = header.trim().slice(0, 255) || "file";
+    } catch {}
+    const mimeType =
+      String(req.headers["content-type"] ?? "").split(";")[0].trim().slice(0, 100) ||
+      "application/octet-stream";
+    const bytes = await readUpload(req);
+    if (bytes.length === 0) throw Object.assign(new Error("empty file"), { status: 400 });
+    const minted = await socket.request("attachments.createUploadUrl", {
+      type: "file",
+      name,
+      mimeType,
+      sizeBytes: bytes.length,
+    });
+    const response = await fetch(new URL(minted.relativeUrl, t3Origin()), {
+      method: "POST",
+      headers: { "content-type": mimeType, "content-length": String(bytes.length) },
+      body: bytes,
+    }).catch((cause) => {
+      throw new Error(`T3 upload unreachable (${cause.message})`);
+    });
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).trim().slice(0, 200);
+      const { attachmentId } = minted;
+      void socket?.request("attachments.delete", { attachmentId }).catch(() => {});
+      const reason = `T3 refused the upload (${response.status}${detail ? `: ${detail}` : ""})`;
+      throw Object.assign(new Error(reason), { status: 502 });
+    }
+    return { attachmentId: minted.attachmentId };
+  }
+
   const json = (res, status, body) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body));
@@ -799,9 +1325,84 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? "").split("?")[0];
         if (!path.startsWith(`${PREFIX}/`)) return next();
+        if (path === `${PREFIX}/events`) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-store",
+            connection: "keep-alive",
+            "x-accel-buffering": "no",
+          });
+          res.write(`data: ${JSON.stringify(hello())}\n\n`);
+          listeners.add(res);
+          const keepAlive = setInterval(() => res.write('data: {"type":"ping"}\n\n'), PING_EVERY_MS);
+          req.on("close", () => {
+            clearInterval(keepAlive);
+            listeners.delete(res);
+          });
+          return;
+        }
+        if (path === `${PREFIX}/send` && req.method === "POST") {
+          readBody(req)
+            .then((raw) => send(JSON.parse(raw)))
+            .then(() => json(res, 200, { ok: true }))
+            .catch((error) => json(res, 502, { error: error.message }));
+          return;
+        }
+        if (path === `${PREFIX}/reset` && req.method === "POST") {
+          resetBrain()
+            .then((result) => json(res, 200, result))
+            .catch((error) => json(res, 502, { error: error.message }));
+          return;
+        }
+        if (path.startsWith(`${PREFIX}/attachment/`) && req.method === "GET") {
+          let id = "";
+          try {
+            id = decodeURIComponent(path.slice(`${PREFIX}/attachment/`.length));
+          } catch {}
+          const query = (req.url ?? "").split("?")[1] ?? "";
+          const width = Number(new URLSearchParams(query).get("w") ?? "0");
+          attachment(id, req, res, width).catch((error) => {
+            if (!res.headersSent) json(res, error.status ?? 502, { error: error.message });
+            else res.end();
+          });
+          return;
+        }
         if (path === `${PREFIX}/settle` && req.method === "POST") {
           settleThread()
             .then((result) => json(res, 200, result))
+            .catch((error) => json(res, 502, { error: error.message }));
+          return;
+        }
+        if (path === `${PREFIX}/upload` && req.method === "POST") {
+          upload(req)
+            .then((result) => json(res, 200, result))
+            .catch((error) => {
+              if (!res.headersSent) json(res, error.status ?? 502, { error: error.message });
+            });
+          return;
+        }
+        if (path === `${PREFIX}/secret` && req.method === "POST") {
+          // The body holds a secret: it is never logged, kept or echoed, and errors are fixed texts.
+          readBody(req)
+            .then((raw) => answerSecret(JSON.parse(raw)))
+            .then((problem) =>
+              problem === null
+                ? json(res, 200, { ok: true })
+                : json(res, 409, { error: problem }),
+            )
+            .catch(() => json(res, 502, { error: SECRET_FAILED }));
+          return;
+        }
+        if (path === `${PREFIX}/brain` && req.method === "GET") {
+          readBrain()
+            .then((brain) => json(res, 200, brain))
+            .catch((error) => json(res, 502, { error: error.message }));
+          return;
+        }
+        if (path === `${PREFIX}/brain` && req.method === "POST") {
+          readBody(req)
+            .then((raw) => configureBrain(JSON.parse(raw)))
+            .then((brain) => json(res, 200, brain))
             .catch((error) => json(res, 502, { error: error.message }));
           return;
         }
@@ -824,6 +1425,20 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
         }
         if (path === `${PREFIX}/connection/disconnect` && req.method === "POST") {
           json(res, 200, disconnect());
+          return;
+        }
+        if (path === `${PREFIX}/thread` && req.method === "GET") {
+          const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
+          readAgentThread(query.get("id"), { titleOnly: query.has("title") })
+            .then((thread) => json(res, 200, thread))
+            .catch((error) => json(res, error.status ?? 502, { error: error.message }));
+          return;
+        }
+        if (path === `${PREFIX}/thread/send` && req.method === "POST") {
+          readBody(req)
+            .then((raw) => sendToAgent(JSON.parse(raw || "{}")))
+            .then((result) => json(res, 200, result))
+            .catch((error) => json(res, error.status ?? 502, { error: error.message }));
           return;
         }
         if (path === `${PREFIX}/agents` && req.method === "GET") {

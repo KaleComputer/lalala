@@ -17,9 +17,9 @@ import {
   readWorkspace,
   saveAddress,
   Unreachable,
-} from "./adapters/harness/t3";
-import { ConnectedRows, isPhone, PairSteps } from "./ConnectFlow";
-import { isLocalOrigin, readAddress, readPairing } from "./pairing";
+} from "../voice/adapters/harness/t3";
+import { ConnectedRows, isPhone, PairSteps } from "../voice/ConnectFlow";
+import { isLocalOrigin, readAddress, readPairing } from "../voice/pairing";
 import {
   closeVoiceSettings,
   CONNECTED_HOLD_MS,
@@ -27,8 +27,8 @@ import {
   type PickGroup,
   Row,
   Section,
-} from "./VoiceSettings";
-import { disconnectBrain, followBrainThread } from "./adapters/harness/paired";
+} from "../voice/VoiceSettings";
+import { disconnectBrain, followBrainThread } from "./adapters";
 
 type Workspace = Awaited<ReturnType<typeof readWorkspace>>;
 type Connected = { readonly session: Session; readonly socket: T3Socket; readonly workspace: Workspace };

@@ -38,6 +38,7 @@ async function run(server, size) {
     await chrome.size(size.width, size.height, size.mobile);
     await chrome.cdp("Network.enable");
     // The fixture is the brain thread: the real stream would replace it with "not paired".
+    await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*"] });
     await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: beforeLoadSource() });
     // A test picture for the composer's file picker.
     const picture = NodePath.join(NodeOS.tmpdir(), `lalala-v3-pic-${process.pid}.png`);

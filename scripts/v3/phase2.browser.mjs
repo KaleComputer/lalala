@@ -16,7 +16,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { pairedHarnessSource, seedSource } from "./fixture.mjs";
+import { seedSource } from "./fixture.mjs";
 import { NOT_ON_CHAT, launchChrome, sleep, startServer } from "./lib.mjs";
 
 const root = NodePath.resolve(import.meta.dirname, "../..");
@@ -83,9 +83,9 @@ async function run(server, size) {
     await chrome.size(size.width, size.height, size.mobile);
     await chrome.cdp("Network.enable");
     // The fixture is the brain thread: the real stream would replace it with "not paired".
+    await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*"] });
     // Every module the page loads stays listed (the default keeps 250; the canvas alone has more).
     await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: "performance.setResourceTimingBufferSize(100000)" });
-    await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: pairedHarnessSource() });
     await chrome.navigate(server.url);
     await chrome.until(
       `!!document.querySelector("[data-v3-call]") && !document.querySelector("[data-v3-call]").disabled && !document.getElementById("lala-boot")`,
@@ -515,8 +515,7 @@ async function phonePage(server, { block = [], before = null } = {}) {
   );
   await chrome.size(STATE_SIZE.width, STATE_SIZE.height, true);
   await chrome.cdp("Network.enable");
-  await chrome.cdp("Network.setBlockedURLs", { urls: [...block] });
-  await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: pairedHarnessSource() });
+  await chrome.cdp("Network.setBlockedURLs", { urls: ["*/__lalala/t3/events*", ...block] });
   await chrome.navigate(server.url);
   await chrome.until(`!!document.querySelector("[data-v3-call]") && !document.querySelector("[data-v3-call]").disabled && !document.getElementById("lala-boot")`, "the chat and its CALL");
   await chrome.page(seedSource({ turns: 20 }));

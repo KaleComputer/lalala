@@ -1,10 +1,8 @@
 // One agent's thread on the Agents tab: back to the list, its name and latest status, its messages
-// (read from T3 Code through the app's server, or lalala.talk's harness: src/voice/t3Api.ts) and a
-// line to send it a message.
+// (read from T3 Code through the dev server, /__lalala/t3/thread) and a line to send it a message.
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { StreamerText } from "../streamerMode";
-import { readAgentThread, sendToAgentThread } from "../t3Api";
 import { formatClock } from "./chatModel";
 import { type FleetRun, runTime } from "./fleets";
 import { Icon } from "./Icon";
@@ -55,8 +53,9 @@ export function AgentThread({
   const load = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const body = await readAgentThread(id);
-        if (signal?.aborted) return;
+        const response = await fetch(`/__lalala/t3/thread?id=${encodeURIComponent(id)}`, { cache: "no-store", signal });
+        const body = (await response.json()) as Thread & { error?: string };
+        if (!response.ok) throw new Error(body.error ?? "Couldn't read this agent's thread");
         setThread(body);
         setProblem(null);
       } catch (error) {
@@ -67,7 +66,7 @@ export function AgentThread({
     [id],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the agent's thread from T3 while it is open (network + a browser timer)
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the agent's thread from the dev server while it is open (network + a browser timer)
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
@@ -92,7 +91,15 @@ export function AgentThread({
     if (text === "" || sending) return;
     setSending(true);
     try {
-      await sendToAgentThread(id, text);
+      const response = await fetch("/__lalala/t3/thread/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: id, text }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? "Couldn't send");
+      }
       setDraft("");
       atEndRef.current = true;
       await load();

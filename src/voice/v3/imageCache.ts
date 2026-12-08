@@ -1,4 +1,4 @@
-// Small bounded blob-URL cache, thumbnails and decoder warm-up for v3 chat images.
+// Small bounded blob-URL cache and decoder warm-up for v3 chat images.
 // Keeps already-decoded local previews alive across Composer -> pending message -> confirmed server
 // message so sent pictures never re-decode or flash black, and pre-warms nearby chat thumbnails.
 
@@ -59,6 +59,15 @@ export function findLocalFallbackUrl(name: string, sizeBytes: number): string | 
   return sentByMeta.get(`${name}:${sizeBytes}`) ?? null;
 }
 
+/**
+ * A local bridge attachment's sizes for a chat picture as wide as the column: 640 px on a phone,
+ * 1200 px where the column is wide or the screen dense; null for other URLs.
+ */
+export function chatThumbSrcSet(url: string): string | null {
+  if (!url.startsWith("/__lalala/t3/attachment/") || url.includes("?")) return null;
+  return `${url}?w=640 640w, ${url}?w=1200 1200w`;
+}
+
 // Width / height of the pictures seen this session, so a known one draws at its shape at once.
 const ratios = new Map<string, number>();
 const MAX_RATIOS = 512;
@@ -74,18 +83,12 @@ export function rememberImageRatio(key: string, width: number, height: number) {
   ratios.set(key, width / height);
 }
 
-// Small copies of the chat's pictures, made in this tab when it fetched them from T3 (the harness,
-// src/voice/adapters/harness/browser.ts): the full picture's URL → its thumbnail's.
-const thumbs = new Map<string, string>();
-
-/** The harness made a thumbnail for the picture at `url`. */
-export function rememberThumb(url: string, thumbUrl: string) {
-  thumbs.set(url, thumbUrl);
-}
-
-/** The URL to draw a chat picture's thumbnail from: its small copy when there is one, else itself. */
+/** Returns the fast resized thumbnail URL for a local bridge attachment, or the original URL. */
 export function chatThumbUrl(url: string): string {
-  return thumbs.get(url) ?? url;
+  if (url.startsWith("/__lalala/t3/attachment/") && !url.includes("?")) {
+    return `${url}?w=640`;
+  }
+  return url;
 }
 
 /** Pre-fetches and decodes a thumbnail URL off the critical path so scrolling reveals it instantly. */

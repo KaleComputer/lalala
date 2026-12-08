@@ -28,8 +28,7 @@ const POLL_MS = 2_000;
 declare global {
   var __lalalaHost: Record<string, unknown> | undefined;
   var __lalalaDeviceBar: typeof DeviceBarPreview | undefined;
-  // As extras/CanvasCard declares it (cards log only as "system").
-  var __lalalaLog: ((who: "system", type: string, data?: Record<string, unknown>) => void) | undefined;
+  var __lalalaLog: typeof voiceLog | undefined;
   var __lalalaOpenThread: ((threadId: string) => void) | undefined;
 }
 // The session log for extras/, which may not import it (CanvasCard logs a card that threw).
@@ -129,7 +128,7 @@ function followPublishedExtras(onLoad: (loaded: Loaded) => void): () => void {
 }
 
 /**
- * The canvas's extras layer. On lalala.talk, lalala's own canvas (no user cards, no server). On the phone's production build it loads extras/ as its own
+ * The canvas's extras layer. On the phone's production build it loads extras/ as its own
  * bundle (extras.config.ts) and swaps in each newly published one, keeping the call running.
  */
 export function VoiceExtrasSlot() {
@@ -152,16 +151,6 @@ export function VoiceExtrasSlot() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the extras module, and on the phone build follows its published build id
   useEffect(() => {
-    // lalala.talk has no extras build to follow and no user cards: lalala's own canvas, bundled.
-    if (import.meta.env.LALALA_HOST === "site") {
-      let cancelled = false;
-      void import("./extras/VoiceExtras").then((module) => {
-        if (!cancelled) setLoaded({ id: "site", module: module as unknown as ExtrasModule });
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
     if (!import.meta.env.DEV) return followPublishedExtras(setLoaded);
     let cancelled = false;
     void importExtras(DEV_ENTRY)

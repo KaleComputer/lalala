@@ -1,5 +1,5 @@
 // The standalone's stand-in for T3's client state (apps/web/src/state): the brain thread's shell
-// and visible turn items, fed by the tab's harness (the paired T3 Code's own socket).
+// and visible turn items, fed by the dev server's T3 bridge (vite/t3bridge.mjs) over SSE.
 import { useSyncExternalStore } from "react";
 import type { AgentRun } from "../voice/agents/model";
 import {
@@ -27,22 +27,56 @@ const set = (next: BridgeState) => {
 function onEvent(event: BridgeEvent) {
   set(reduceBridgeState(state, event));
 }
-/** One bridge event into the page's state, as the harness adapter delivers it. */
+/** One bridge event into the page's state, as the SSE stream or a harness adapter delivers it. */
 export const applyBridgeEvent = onEvent;
 
-let started = false;
-function start() {
-  if (started || typeof window === "undefined") return;
-  started = true;
-  // The tab follows T3 itself, in the app and on lalala.talk alike: the harness adapter
-  // (src/voice/adapters/harness/paired.ts) speaks the same events.
-  globalThis.__lalalaAdapters?.harness?.events((event) => onEvent(event as never));
+// The bridge pings every 10 s. A restart behind the phone's front door can leave the stream open
+// and silent forever (every reply lost until a reload), so a quiet stream is reopened; so is
+// one the browser closed for good (the front door's 502 while lalala restarts).
+const STALE_AFTER_MS = 25_000;
+const CHECK_EVERY_MS = 5_000;
+const REOPEN_AFTER_MS = 2_000;
+
+let source: EventSource | null = null;
+let lastEventAt = 0;
+let reopenTimer = 0;
+
+function open() {
+  window.clearTimeout(reopenTimer);
+  source?.close();
+  lastEventAt = Date.now();
+  const next = new EventSource("/__lalala/t3/events");
+  source = next;
+  next.onerror = () => {
+    if (source !== next || next.readyState !== EventSource.CLOSED) return;
+    window.clearTimeout(reopenTimer);
+    reopenTimer = window.setTimeout(open, REOPEN_AFTER_MS);
+  };
+  next.onmessage = (message) => {
+    if (source !== next) return;
+    lastEventAt = Date.now();
+    onEvent(JSON.parse(message.data));
+  };
 }
 
-// Started by the first listener, not on import: in a split build this module can run before the
-// host has installed its adapters, and would then miss the harness.
+function reopenIfStale() {
+  if (Date.now() - lastEventAt > STALE_AFTER_MS) open();
+}
+
+function start() {
+  // lalala.talk's tab follows T3 itself (the harness adapter); the app hears its dev server's bridge.
+  const harness = globalThis.__lalalaAdapters?.harness;
+  if (harness) return void harness.events((event) => onEvent(event as never));
+  open();
+  window.setInterval(reopenIfStale, CHECK_EVERY_MS);
+  // A backgrounded phone runs no timers; coming back checks at once.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") reopenIfStale();
+  });
+}
+if (typeof window !== "undefined") start();
+
 const subscribe = (listener: () => void) => {
-  start();
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
