@@ -153,6 +153,24 @@ change needs it (`.githooks/reference-transaction`). For pushes from elsewhere, 
    device). Speech-to-text needs WebGPU with 16-bit floats (current Chrome, Edge or Safari); without
    it, the bar says so.
 
+## Inside T3 Code's own window (experiment)
+
+T3 Code's desktop app can swap its window for another frontend ([custom
+frontends](https://github.com/pingdotgg/t3code/blob/main/docs/user/custom-frontends.md), nightly from
+0.1.16). lalala.talk's build runs there as it is: the desktop hands the page its own T3 address and
+credential, so there is no pairing, and the first open sets up the voice thread by itself.
+
+```bash
+npm run t3-frontend
+```
+
+Then in T3 Code: View → Use Custom Frontend…, paste the full path of `.t3-frontend` in this
+checkout, Trust and Use. Run it again after edits; the window reloads when the build lands. View →
+Restore Bundled Frontend brings T3's own window back. T3's window runs scripts only from its own
+files and Hugging Face refuses it, so the build carries the speech runtime and Parakeet 110M and
+0.6B (fp16) itself (`src/voice/browserSpeech/cdn.ts`, about 1.4 GB, downloaded once). No server is
+involved: settings and the canvas live in that window, like on lalala.talk.
+
 ## Phone and tablet (optional)
 
 The phone needs HTTPS for the microphone, so `http://<mac-ip>:5780` loads the canvas but can't

@@ -12,6 +12,7 @@ import { EttinTokenizer, ettinInputs, wordIndex } from "./matcha/ettin.js";
 import { webGpuWorks } from "./gpuTrial";
 import { MAX_IDS, splitIpaPieces } from "./ipaPieces";
 import { termsReplacer } from "./terms";
+import { cdn } from "./cdn";
 
 // Transformers.js 4.3.2 with onnxruntime-web 1.31.1 instead of its pinned 1.31.0-dev (faster wasm), built
 // for the browser by esm.sh; the runtime's wasm comes from jsDelivr. The models are float32-only web
@@ -163,7 +164,7 @@ let queue: Promise<unknown> = Promise.resolve();
 // Phones (and any CPU run): yesterday's working setup, onnxruntime-web's plain wasm build imported
 // directly, no Transformers.js. Transformers.js always loads onnxruntime's WebGPU-capable build, and
 // with it lalala's page went past Tim's iPhone limit next to the canvas (16 Nov; 3.8.1 and 4.3.2 both).
-const ORT_DIRECT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/ort.wasm.min.mjs";
+const ORT_DIRECT = cdn("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/ort.wasm.min.mjs");
 type DirectSession = {
   run(feeds: Record<string, unknown>): Promise<Record<string, Tensor>>;
   release(): Promise<void>;

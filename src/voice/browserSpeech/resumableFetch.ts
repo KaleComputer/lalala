@@ -197,6 +197,12 @@ export async function downloadFile(
   if (saved === null || have === 0) {
     response = await fetch(url);
     const size = Number(response.headers.get("content-length"));
+    // A host that sends no length (T3 Code's window serving its build folder): whole, no resume.
+    if (response.ok && response.body !== null && !response.headers.has("content-length")) {
+      const blob = await response.blob();
+      onBytes(blob.size, blob.size);
+      return blob;
+    }
     if (!response.ok || !(size > 0) || response.body === null) {
       void response.body?.cancel();
       throw new Error(`download ${response.status}`);

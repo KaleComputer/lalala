@@ -7,11 +7,12 @@ import "./wasmMeter";
 import { externalGraph } from "./onnxExternal";
 import { trackFiles } from "./readout";
 import { downloadFile, dropAllDownloads, isDownloaded, keepDownloads } from "./resumableFetch";
+import { cdn } from "./cdn";
 
-const PARAKEET_JS = "https://cdn.jsdelivr.net/npm/parakeet.js@1.4.4/+esm";
-const BASE_06B = "https://huggingface.co/ysdede/parakeet-tdt-0.6b-v2-onnx/resolve/main/";
+const PARAKEET_JS = cdn("https://cdn.jsdelivr.net/npm/parakeet.js@1.4.4/+esm");
+const BASE_06B = cdn("https://huggingface.co/ysdede/parakeet-tdt-0.6b-v2-onnx/resolve/main/");
 // NVIDIA's stock parakeet-tdt_ctc-110m (CC-BY-4.0), in the same layout parakeet.js loads.
-const BASE_110M = "https://huggingface.co/OpenVoiceOS/nvidia-parakeet-tdt_ctc-110m-onnx/resolve/main/";
+const BASE_110M = cdn("https://huggingface.co/OpenVoiceOS/nvidia-parakeet-tdt_ctc-110m-onnx/resolve/main/");
 const DECODER = "decoder_joint-model.int8.onnx";
 
 type Model = {
@@ -153,12 +154,14 @@ async function loadBuild(parakeet: ParakeetModule, build: Build) {
 }
 
 // The runtime parakeet.js loads (its bundle imports this exact URL, so this is the same module).
-const ORT_ESM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/+esm";
+const ORT_ESM = cdn("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/+esm");
+const ORT_DIST = cdn("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/");
 type Ort = {
   InferenceSession: {
     create(url: string, options?: Record<string, unknown>): Promise<unknown>;
   };
   Tensor: new (type: "float32", data: Float32Array, dims: number[]) => unknown;
+  env: { wasm: { wasmPaths?: string } };
 };
 
 /** parakeet.js sizes its zero decoder states for 2 layers; the 110M's decoder has 1. */
@@ -208,6 +211,10 @@ const NO_ROOM =
   "Not enough storage for the voice models in this window. Private windows get little: open lalala.talk in a normal window.";
 
 async function load(choice: unknown, ceiling: unknown) {
+  // parakeet.js points the runtime at jsDelivr unless it already has a path: the same one, through
+  // cdn.ts (T3 Code's window serves the runtime itself).
+  const ort = (await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ ORT_ESM)) as Ort;
+  ort.env.wasm.wasmPaths ??= ORT_DIST;
   const parakeet = (await import(/* @vite-ignore */ /* webpackIgnore: true */ /* turbopackIgnore: true */ PARAKEET_JS)) as ParakeetModule;
   // "auto": phones the 110M, desktops the 0.6B on the GPU where WebGPU has 16-bit floats, else on the CPU.
   const build =

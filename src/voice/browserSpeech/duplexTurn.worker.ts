@@ -13,9 +13,10 @@ import {
   extractCausalProsody,
 } from "../duplexFeatures";
 import { applyDuplexDecision, type DuplexSystemState } from "../duplexTurn";
+import { cdn } from "./cdn";
 
-const ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/ort.wasm.min.mjs";
-const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/";
+const ORT = cdn("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/ort.wasm.min.mjs");
+const ORT_DIST = cdn("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/");
 const MODEL_PATH = "/models/duplex-turn-policy/model.int8.onnx";
 
 // Right-aligned streaming window: 2.56 s (T = 32 encoder frames @ 80 ms) matches the trained

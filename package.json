@@ -13,6 +13,7 @@
     "speech": "scripts/speech.sh",
     "transcripts": "node scripts/transcripts.mjs",
     "build:site": "vite build --mode site",
+    "t3-frontend": "node scripts/t3-frontend.mjs",
     "check": "node scripts/check.mjs",
     "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },

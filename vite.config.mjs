@@ -147,8 +147,8 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       // A tunnel (NetBird, Tailscale) sends its own Host.
       allowedHosts: true,
-      // The site's own build (site/out, site/.next) is no part of the app.
-      watch: { ignored: ["**/site/**"] },
+      // The site's own builds (site/out, site/.next, .t3-frontend) are no part of the app.
+      watch: { ignored: ["**/site/**", "**/.t3-frontend/**"] },
     },
   };
 });

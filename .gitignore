@@ -10,3 +10,5 @@ src/voice/brain.user.md
 src/voice/brain.turn.md
 # Your cards, when the brain's project is this checkout (vite/cards.mjs); never in this repo
 /cards/
+# lalala built as T3 Code's own window (npm run t3-frontend)
+/.t3-frontend/

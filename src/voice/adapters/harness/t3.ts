@@ -157,6 +157,11 @@ export async function pairWithLink(input: string, via?: string): Promise<Session
     accessToken: result.access_token as string,
     expiresAt: Date.now() + Number(result.expires_in) * 1000,
   };
+  return saveSession(session);
+}
+
+/** Keeps a session for the next load (a pairing, or T3 Code's own window handing over its credential). */
+export function saveSession(session: Session): Session {
   localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   return session;
 }

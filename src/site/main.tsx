@@ -15,12 +15,16 @@ import { ErrorBoundary } from "../voice/v3/ErrorBoundary";
 import { V3App } from "../voice/v3/V3App";
 import { openVoiceSettings } from "../voice/settingsOpen";
 import { setVoiceOpen } from "../voice/voiceOpen";
+import { pairWithT3Desktop } from "./t3Desktop";
 
 // The old /connect page sends visitors here (/?connect): the settings open at Connection.
 if (new URLSearchParams(location.search).has("connect")) {
   history.replaceState(null, "", "/");
   openVoiceSettings("Connection");
 }
+
+// Running as T3 Code's own window (View → Use Custom Frontend…): paired with it already.
+void pairWithT3Desktop();
 
 // The voice is always there (the canvas's cards read this).
 setVoiceOpen(true);
