@@ -1,10 +1,9 @@
 // lalala v3, phase 2: the call. CALL (top right, on every tab) and Ctrl+Option+V open the full-screen
-// call: the wine backdrop under static scanlines, Character A (the mark turning as text) in four
-// corner brackets, the state in cyan, the timer, the device bar's own room (VoiceRoom: Presence's
-// frame and wave, the listening wash, the room's notes, the compacting defrag), the last sentence and
-// three controls (Settings, End, Mute). Character A stands still in every state (Tim, 8 Dec: no
-// spinning) and tears up on an error. The app's one top bar (lalala's mark, Settings, the call
-// button) stays over the call, nothing in it moving; its call button minimizes the call to the chat
+// call: the wine backdrop under static scanlines, no mark, no clock and no Settings in its middle
+// (Tim, 8 Dec: the top bar's pill has the time, its Settings sits left of the call), the device bar's
+// own room (VoiceRoom: Presence's frame and wave, the listening wash, the room's notes, the compacting
+// defrag), the last sentence and two controls (End, Mute). The app's one top bar (lalala's mark,
+// Settings, the call button) stays over the call; its call button minimizes the call to the chat
 // and, there, a calm cyan phone (no animation) opens it again; End ends the session.
 // Then every state of the room, driven through the real pipeline, with a phone screenshot each in
 // $LALALA_V3_SHOTS/states/ (listening, hearing, thinking, speaking, stopped, connecting, loading,
@@ -29,8 +28,6 @@ const SIZES = [
 const CYAN = "rgb(38, 243, 236)";
 // The call's models download on the first call in a fresh browser.
 const LISTENING_MS = 150_000;
-// Glyphs only a torn-up frame has (asciiLogo.ts's NOISE minus its shading ramp).
-const TORN = /[%&/\\|<>_+01]/;
 const SENTENCES =
   "The bench is done. The small model wins on speed and on accuracy, so I would ship that one. " +
   "It also uses less memory on a phone. The larger one was a little more accurate on names. " +
@@ -58,16 +55,6 @@ async function run(server, size) {
       `state ${[wanted].flat().join("/")}`,
       ms,
     );
-  // Frames drawn into `selector` in `ms` (one text write per frame; a MutationObserver callback each).
-  const frames = (selector, ms) =>
-    chrome.page(`new Promise((resolve) => {
-      const el = document.querySelector(${JSON.stringify(selector)});
-      if (!el) return resolve(-1);
-      let n = 0;
-      const seen = new MutationObserver(() => (n += 1));
-      seen.observe(el, { childList: true, characterData: true, subtree: true });
-      setTimeout(() => { seen.disconnect(); resolve(n); }, ${ms});
-    })`);
   const bridge = (event) =>
     chrome.page(`import("/src/t3/bridge.ts").then((b) => b.applyBridgeEvent(${JSON.stringify(event)}))`);
   const hidden = (on) =>
@@ -118,7 +105,7 @@ async function run(server, size) {
 
     // ── CALL opens the full-screen call ──
     await chrome.click("[data-v3-call]");
-    await chrome.until(`!!document.querySelector("[data-v3-incall] [data-v3-char]")`, "the call screen");
+    await chrome.until(`!!document.querySelector("[data-v3-incall] [data-v3-room]")`, "the call screen");
     const after = (await loadedModules()).filter((name) => /\/src\/voice\/v3\/call\//.test(name));
     check(after.length > 0, `the call's code loads on the first call (${after.length} modules)`);
     const screen = await chrome.page(`(() => {
@@ -147,7 +134,7 @@ async function run(server, size) {
     check(screen.full, "the call covers the whole screen");
     check(screen.wine && screen.scan, `wine gradient (#1c0a10 → #100407 → #060303) under 1px/3px scanlines`);
     check(screen.bad === 0 && screen.animated === 0, `no shadow, filter, blur or CSS animation on v3's own parts of the call (${screen.bad}, ${screen.animated})`);
-    check(screen.brackets === 0 && screen.name === null && screen.visibleState === null, "Character A has no corner brackets, no LALALA label, and no visible status text");
+    check(screen.brackets === 0 && screen.name === null && screen.visibleState === null, "the call has no corner brackets, no LALALA label, and no visible status text");
     check(screen.overflow <= 0, `no sideways overflow (${screen.overflow})`);
 
     // ── connecting, then listening ──
@@ -160,8 +147,8 @@ async function run(server, size) {
 
     const layout = await chrome.page(`(() => {
       const box = (selector) => { const r = document.querySelector(selector)?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null; };
-      const ctl = ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].map(box);
-      const char = box("[data-v3-char]");
+      const ctl = ["[data-v3-call-end]", "[data-v3-call-mute]"].map(box);
+      const room = box("[data-v3-room]");
       const topBtns = ["[data-v3-top] [data-v3-settings]", "[data-v3-top] [data-v3-call]"].map((sel) => {
         const el = document.querySelector(sel);
         return {
@@ -173,17 +160,19 @@ async function run(server, size) {
         };
       });
       return {
-        ctl, char, topBtns,
+        ctl, room, topBtns,
+        middle: { pre: document.querySelectorAll("[data-v3-incall] pre").length, timers: document.querySelectorAll("[data-v3-incall] time, [data-v3-incall] [role=timer]").length },
         hasRoute: !!document.querySelector("[data-v3-call-route]"),
         chatButton: !!document.querySelector("[data-v3-incall] [data-v3-call-chat]"),
         markOnTop: !!document.elementFromPoint(24, 27)?.closest("[data-v3-top] [data-v3-brand]"),
         callOnTop: (() => { const r = document.querySelector("[data-v3-top] [data-v3-call]").getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-v3-top] [data-v3-call]"); })(),
-        inside: [...ctl, char, box("[data-v3-call-timer]"), box("[data-v3-room]"), ...topBtns.map((b) => b.rect)].every((r) => r && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5),
-        topClearsChar: topBtns.every((b) => b.rect && char && b.rect.bottom <= char.top + 1),
+        inside: [...ctl, room, ...topBtns.map((b) => b.rect)].every((r) => r && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.left >= 0 && r.right <= innerWidth + 0.5),
+        topClearsRoom: topBtns.every((b) => b.rect && room && b.rect.bottom <= room.top + 1),
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
     })()`);
-    check(layout.inside && layout.topClearsChar, "every part of the call is on screen without overlap");
+    check(layout.inside && layout.topClearsRoom, "every part of the call is on screen without overlap");
+    check(layout.middle.pre === 0 && layout.middle.timers === 0, `no mark and no clock in the call's middle (${JSON.stringify(layout.middle)})`);
     check(!layout.hasRoute, "audio-device / Bluetooth button removed from call view");
     check(!layout.chatButton && layout.markOnTop && layout.callOnTop, "the app's top bar over the call: lalala's mark top left, no chat button there, the call button top right");
     check(
@@ -205,37 +194,25 @@ async function run(server, size) {
     // ── controls ──
     const controls = await chrome.page(`(() => {
       const s = (selector) => getComputedStyle(document.querySelector(selector));
-      const all = ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].map((sel) => document.querySelector(sel));
+      const all = ["[data-v3-call-end]", "[data-v3-call-mute]"].map((sel) => document.querySelector(sel));
       return {
-        settingsIcon: s("[data-v3-call-settings]").color,
-        settingsBg: s("[data-v3-call-settings]").backgroundColor,
-        settingsAria: document.querySelector("[data-v3-call-settings]")?.getAttribute("aria-label") ?? "",
+        settingsInCall: document.querySelectorAll("[data-v3-incall] [aria-label='Settings']").length,
+        settingsOnTop: document.querySelectorAll("[data-v3-top] [data-v3-settings]").length,
         end: s("[data-v3-call-end]").backgroundColor,
         muteBg: s("[data-v3-call-mute]").backgroundColor,
         muteIcon: s("[data-v3-call-mute]").color,
         ctlText: document.querySelector(".v3-ctl")?.textContent.trim() ?? "",
         allArias: all.every((b) => (b?.getAttribute("aria-label") ?? "").length > 0 && (b?.getAttribute("title") ?? "").length > 0),
-        cut: ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => /polygon/.test(s(sel).clipPath)),
-        icons: ["[data-v3-call-settings]", "[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => !!document.querySelector(sel + " svg")),
+        cut: ["[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => /polygon/.test(s(sel).clipPath)),
+        icons: ["[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => !!document.querySelector(sel + " svg")),
       };
     })()`);
-    check(controls.settingsAria === "Settings" && controls.settingsIcon === "rgb(255, 94, 84)" && controls.settingsBg !== "rgb(255, 94, 84)", `Settings: visible icon-only in call view (${controls.settingsAria})`);
+    check(controls.settingsInCall === 0 && controls.settingsOnTop === 1, `Settings: only the top bar's, none in the call's controls (${JSON.stringify(controls)})`);
     check(controls.end === "rgb(255, 94, 84)", "End: solid signal red");
     check(controls.muteIcon === "rgb(255, 94, 84)" && controls.muteBg !== "rgb(255, 94, 84)", "Mute: red outline, not filled");
     check(controls.cut && controls.icons && controls.ctlText === "" && controls.allArias, "controls are cut-corner, icon-only with aria-label & title");
 
-    // ── the timer and the wave ──
-    const timer = await chrome.page(`(() => {
-      const el = document.querySelector("[data-v3-call-timer]");
-      const s = getComputedStyle(el);
-      return { text: el.textContent, size: s.fontSize, color: s.color, nums: s.fontVariantNumeric };
-    })()`);
-    check(/^\d\d:\d\d$/.test(timer.text), `timer MM:SS (${timer.text})`);
-    check(timer.size === `${size.timer}px` && timer.color === CYAN && /tabular-nums/.test(timer.nums), `timer ${timer.size}, cyan, tabular (${timer.color}, ${timer.nums})`);
-    await sleep(2_100);
-    const later = await chrome.page(`document.querySelector("[data-v3-call-timer]").textContent`);
-    check(later > timer.text, `timer runs (${timer.text} → ${later})`);
-
+    // ── the wave ──
     const room = await chrome.page(`(() => {
       const el = document.querySelector("[data-v3-incall] [data-v3-room]");
       const presence = el?.querySelector("[data-lalala-presence][data-lalala-room='call']");
@@ -279,20 +256,6 @@ async function run(server, size) {
     check(room.frame === "listening", `Presence's frame follows the call (${room.frame})`);
     check(!room.ascii && !(await chrome.page(`!!document.querySelector("[data-v3-wave]")`)), "no ASCII imitation of the wave");
 
-    // ── Character A: the mark as text, standing still (no frame drawn, no animation) ──
-    const idle = await frames("[data-v3-char]", 1_200);
-    const listenMode = await chrome.page(`document.querySelector("[data-v3-char]").dataset.mode`);
-    check(listenMode === "rest" && idle === 0, `listening: Character A stands still (${listenMode}, ${idle} frames in 1.2 s)`);
-    const lines = await chrome.page(`document.querySelector("[data-v3-char]").textContent.split("\\n").filter(Boolean)`);
-    check(lines.length >= 20 && lines.every((line) => line.length <= 44) && lines.join("").replace(/\s/g, "").length > 200, `Character A is the mark as text (${lines.length} rows)`);
-
-    // ── thinking: still standing still ──
-    await bridge({ type: "active", value: true });
-    await waitState("THINKING");
-    const thinking = await frames("[data-v3-char]", 1_500);
-    const charAnims = await chrome.page(`document.querySelector("[data-v3-char]").getAnimations({ subtree: true }).length`);
-    check(thinking === 0 && charAnims === 0, `thinking: Character A doesn't turn (${thinking} frames, ${charAnims} animations)`);
-
     // ── speaking: caption syncs to actual audio clock (sentence 1 first, word highlight advances, then sentence 2) ──
     const now = new Date().toISOString();
     await bridge({
@@ -301,8 +264,6 @@ async function run(server, size) {
     });
     await bridge({ type: "active", value: false });
     await waitState("SPEAKING", 60_000);
-    const speakingFrames = await frames("[data-v3-char]", 600);
-    check(speakingFrames === 0, `speaking: Character A stands still (${speakingFrames} frames)`);
     await chrome.until(`!!document.querySelector("[data-v3-said] [data-v3-word='now']")`, "live word highlight in caption", 10_000);
     const firstCaption = await chrome.page(`(() => {
       const el = document.querySelector("[data-v3-said]");
@@ -352,17 +313,10 @@ async function run(server, size) {
     } else check(true, "the reply finished before the tap (nothing to stop)");
     await waitState(["LISTENING", "HEARING"], 30_000);
 
-    // ── the error: Character A tears up ──
+    // ── the error: the room's own note ──
     await bridge({ type: "hello", connected: false, error: "T3 Code is unreachable" });
     await waitState(["ERROR", "RECONNECTING"]);
     await sleep(300);
-    const torn = await chrome.page(`new Promise((resolve) => {
-      const el = document.querySelector("[data-v3-char]");
-      let tears = 0, n = 0;
-      const timer = setInterval(() => { n += 1; if (${TORN}.test(el.textContent)) tears += 1; if (n === 10) { clearInterval(timer); resolve({ tears, mode: el.dataset.mode, state: document.querySelector("[data-v3-incall]").dataset.state, color: getComputedStyle(document.querySelector("[data-v3-call-timer]")).color }); } }, 90);
-    })`);
-    check(torn.mode === "glitch" && torn.tears >= 3, `${torn.state}: Character A glitches (${torn.tears}/10 frames torn)`);
-    check(torn.color === "rgb(255, 94, 84)", "the error state turns timer red");
     const notice = await chrome.page(`(() => { const n = document.querySelector("[data-v3-room] [data-lalala-note]"); return { kind: n?.dataset.lalalaNote ?? null, text: n?.textContent ?? "", frame: document.querySelector("[data-v3-room] .fr")?.dataset.state }; })()`);
     check(notice.kind === "reconnecting" && notice.frame === "nosignal", `the room's own note and no-signal frame (${JSON.stringify(notice)})`);
     await chrome.page(seedSource({ turns: 20 }));
@@ -370,7 +324,7 @@ async function run(server, size) {
     check(true, "back to listening once the link is up");
 
     // ── Settings from call view (opens over the call; microphone switches live) ──
-    await chrome.click("[data-v3-call-settings]");
+    await chrome.click("[data-v3-top] [data-v3-settings]");
     await chrome.until(`!!document.querySelector("[data-lalala-settings-panel]")`, "Settings over call", 30_000);
     const settingsOverCall = await chrome.page(`(() => {
       const panel = document.querySelector("[data-lalala-settings-panel]");
@@ -424,7 +378,7 @@ async function run(server, size) {
       const running = btn.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length;
       return {
         strip: !!document.querySelector("[data-v3-strip]"),
-        char: !!document.querySelector("[data-v3-char]"),
+        char: !!document.querySelector("[data-v3-incall]"),
         live: btn.hasAttribute("data-live"),
         text: btn.textContent.trim(),
         aria: btn.getAttribute("aria-label") ?? "",
@@ -436,7 +390,7 @@ async function run(server, size) {
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
     })()`);
-    check(!minimized.strip && !minimized.char, "minimized: bottom call strip is completely gone, Character A gone");
+    check(!minimized.strip && !minimized.char, "minimized: bottom call strip is completely gone, the call screen gone");
     check(
       minimized.live &&
         minimized.calm &&
@@ -482,13 +436,8 @@ async function run(server, size) {
     await chrome.until(`!!document.querySelector("[data-v3-incall]")`, "the call from Ctrl+Option+V", 10_000);
     await waitState(["LISTENING", "HEARING"], 60_000);
     check(true, "Ctrl+Option+V starts the call full screen");
-    if (size.mobile) {
-      const foot = await chrome.page(`(() => { const f = document.querySelector("[data-v3-call-foot]"); return getComputedStyle(f).display !== "none" ? f.textContent : null; })()`);
-      check(/speech runs on/i.test(foot ?? ""), `phone footer: ${foot}`);
-    } else {
-      const hud = await chrome.page(`[...document.querySelectorAll("[data-v3-hud]")].filter((el) => getComputedStyle(el).display !== "none").map((el) => el.textContent)`);
-      check(hud.length === 2 && /mic/i.test(hud[0]) && /hears/i.test(hud[0]) && /voice/i.test(hud[1]) && /brain/i.test(hud[1]), `desktop corners: ${hud.join(" | ")}`);
-    }
+    const readouts = await chrome.page(`document.querySelectorAll("[data-v3-incall] [data-v3-hud], [data-v3-incall] [data-v3-call-foot]").length`);
+    check(readouts === 0, `no mic, hears, voice or brain readouts in the call (${readouts})`);
     await chrome.click("[data-v3-call-end]");
     await chrome.until(`!document.querySelector("[data-v3-incall]") && !document.querySelector("[data-v3-call]").hasAttribute("data-live")`, "the call to end");
     check(exceptions.length === 0, `no page errors${exceptions.length ? ` (${exceptions.slice(0, 3).join(" | ")})` : ""}`);
@@ -660,9 +609,6 @@ async function roomStates(server) {
     await noteIs("error", 180_000);
     const tag = await chrome.page(`(() => { const b = document.querySelector("[data-v3-room] [data-lalala-note='error'] [data-lalala-tag]"); return { tag: b?.querySelector("span")?.textContent ?? "", hint: b?.querySelector("small")?.textContent ?? "" }; })()`);
     check(tag.tag.length > 0 && tag.hint.length > 0, `error: the tag and its hint (${tag.tag} · ${tag.hint})`);
-    await chrome.until(`document.querySelector("[data-v3-char]")?.dataset.mode === "glitch"`, "Character A glitch", 5_000);
-    const mode = await chrome.page(`document.querySelector("[data-v3-char]")?.dataset.mode`);
-    check(mode === "glitch", `error: Character A glitches (${mode})`);
     await sleep(500);
     await shot("error", "an error's tag and hint");
 

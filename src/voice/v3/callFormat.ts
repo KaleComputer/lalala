@@ -1,8 +1,7 @@
 // The call's words and numbers, without React or the DOM (so Node's tests load it): its state in one
-// word, the mark's mode for it, the clock, and the audio route the route button names.
+// word, the clock, and the audio route the route button names.
 import { HELD_TEXT, OFFLINE_TEXT } from "../voiceErrors";
 import type { VoiceEngine } from "../voiceEngine";
-import type { CharacterMode } from "./call/ascii";
 import type { IconName } from "./Icon";
 
 // ── what the call is doing, in one word ──
@@ -37,13 +36,6 @@ export function callState(engine: VoiceEngine): CallState {
   if (engine.muted) return "MUTED";
   return bar.state === "hearing" ? "HEARING" : "LISTENING";
 }
-
-export const characterMode = (state: CallState): CharacterMode =>
-  state === "ERROR" || state === "RECONNECTING" || state === "OFFLINE"
-    ? "glitch"
-    : state === "SPEAKING" || state === "THINKING" || state === "CONNECTING"
-      ? "spin"
-      : "rest";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 export const callClock = (ms: number) =>

@@ -1,6 +1,6 @@
 /* lalala v3's call: full screen over everything, wine-dark, top lighter than bottom, under static 1 px
-   red scanlines every 3 px; Character A standing still in 3D, timer in cyan, full-width flowing
-   waveforms without a bar container, three cut-corner controls (Settings, End, Mute). Colours come
+   red scanlines every 3 px; no mark and no clock in the middle (the top bar's pill has the time), full-width
+   flowing waveforms without a bar container, two cut-corner controls (End, Mute). Colours come
    from the look's tokens (Paper and T3 dress it too). */
 
 [data-v3] {
@@ -53,38 +53,6 @@
   height: 54px;
 }
 
-/* ── Character A ── */
-.v3-who {
-  flex: none;
-  margin-top: 32px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.v3-char {
-  margin: 0;
-  font: 400 8px/1 var(--v3-fm);
-  /* One glyph per ch, whatever its box inherits: 44 columns fill the 44ch box cleanly. */
-  letter-spacing: 0;
-  color: var(--v3-ink);
-  white-space: pre;
-  /* 44 × 24 glyphs, held at their size so frames never shift layout. */
-  width: 44ch;
-  height: 24em;
-  overflow: hidden;
-  contain: strict;
-}
-.v3-timer {
-  margin-top: 10px;
-  font: 400 10px/1 var(--v3-fm);
-  letter-spacing: 0.12em;
-  color: var(--v3-cyan);
-  font-variant-numeric: tabular-nums;
-}
-.v3-incall:is([data-state="ERROR"], [data-state="RECONNECTING"], [data-state="OFFLINE"]) .v3-timer {
-  color: var(--v3-red);
-}
-
 /* ── the wave and the last sentence ── */
 .v3-live {
   flex: 1;
@@ -124,7 +92,7 @@
   color: var(--v3-ink-dim);
 }
 
-/* ── the three controls ── */
+/* ── the two controls (End, Mute) ── */
 .v3-ctl {
   flex: none;
   display: flex;
@@ -163,29 +131,9 @@
   --cut-bw: 2px;
 }
 
-/* ── footer: one line on a phone, the corner readouts on a desktop ── */
-.v3-incall-foot {
-  flex: none;
-  margin: 0;
-  padding: 0 0 14px;
-  font: 400 9.5px/1 var(--v3-fm);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--v3-ink-faint);
-}
-.v3-hud {
-  display: none;
-}
-
 @media (min-width: 900px) {
   .v3-incall-top {
     height: 58px;
-  }
-  .v3-who {
-    margin-top: 38px;
-  }
-  .v3-char {
-    font-size: 10px;
   }
   .v3-said {
     font-size: 20px;
@@ -194,40 +142,10 @@
     gap: 46px;
     padding-bottom: 26px;
   }
-  .v3-incall-foot {
-    display: none;
-  }
-  .v3-hud {
-    position: absolute;
-    bottom: 26px;
-    display: grid;
-    gap: 7px;
-    font: 400 9.5px/1 var(--v3-fm);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--v3-ink-faint);
-  }
-  .v3-hud.l {
-    left: 34px;
-  }
-  .v3-hud.r {
-    right: 34px;
-    text-align: right;
-  }
-  .v3-hud b {
-    font-weight: 400;
-    color: var(--v3-ink-dim);
-  }
 }
 
-/* Short phones (and a phone's keyboard): the mark and wave shrink before anything is cut. */
+/* Short phones (and a phone's keyboard): the wave and caption sit closer before anything is cut. */
 @media (max-height: 760px) {
-  .v3-who {
-    margin-top: 16px;
-  }
-  .v3-char {
-    font-size: 6.5px;
-  }
   .v3-live {
     gap: 12px;
   }

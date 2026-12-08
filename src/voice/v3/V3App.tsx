@@ -4,7 +4,6 @@ import type { BridgeState } from "../../t3/bridge";
 import { callStartsWith, useBrainVersion, wantCallOnConnect } from "../adapters/harness/paired";
 import { setChatCompact } from "../chatActions";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
-import { readBrain } from "../t3Api";
 import type { VoiceFileRef } from "../VoiceInput";
 import type { CallActions, CallRuntimeState } from "./CallRuntime";
 import { Chat } from "./Chat";
@@ -42,7 +41,6 @@ const selectNeedsYou = (state: BridgeState) => {
   for (const agent of state.agents) if (agent.status === "waiting") count += 1;
   return count;
 };
-const selectConnected = (state: BridgeState) => state.connected;
 const selectBrainId = (state: BridgeState) => state.shell?.id ?? null;
 
 const readAutoStart = () => {
@@ -78,7 +76,6 @@ export function V3App() {
   const version = useBrainVersion();
   const needsYou = useFrameBridge(selectNeedsYou);
   const brainThreadId = useFrameBridge(selectBrainId);
-  const model = useBrainModel();
   const live = callState.live || startOnReady;
   const callStartedAt = useCallStart(live);
   const callView = useCallView();
@@ -232,8 +229,6 @@ export function V3App() {
             onStarted={onCallStarted}
             actionsRef={callActionsRef}
             onState={updateCallState}
-            startedAt={callStartedAt}
-            model={model}
           />
         </Suspense>
         </ErrorBoundary>
@@ -276,38 +271,6 @@ function Loading({ what }: { readonly what: string }) {
 }
 
 // ── top bar ──
-
-type Brain = {
-  readonly modelSelection: { readonly instanceId: string; readonly model: string } | null;
-  readonly providers: ReadonlyArray<{
-    readonly instanceId: string;
-    readonly models: ReadonlyArray<{ readonly slug: string; readonly name: string }>;
-  }>;
-};
-
-/** The brain thread's model, by its name in T3 Code ("Opus 5.5"); null until known. */
-function useBrainModel(): string | null {
-  const connected = useFrameBridge(selectConnected);
-  const [model, setModel] = useState<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the brain's model from T3 (the app's server, or lalala.talk's harness) whenever the link comes up
-  useEffect(() => {
-    if (!connected) return;
-    const controller = new AbortController();
-    readBrain()
-      .then((brain: Brain) => {
-        if (controller.signal.aborted) return;
-        const selection = brain?.modelSelection;
-        if (!selection) return;
-        const name = brain.providers
-          .find((provider) => provider.instanceId === selection.instanceId)
-          ?.models.find((model) => model.slug === selection.model)?.name;
-        setModel((name ?? selection.model).replace(/^Claude\s+/i, ""));
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [connected]);
-  return model;
-}
 
 /**
  * When the live call started (null out of one): records the call when it ends, and opens it full
@@ -360,8 +323,8 @@ const TopBar = memo(function TopBar({
   readonly tab: Tab;
 }) {
   // One bar for the chat and the call (it stays over the call screen), so nothing in it moves
-  // between them: lalala's mark and Settings on the left; the Canvases button (on Canvas) and the
-  // call on the right. In a call that button is a calm pill with the call's time (Tim, 8 Dec: no
+  // between them: lalala's mark on the left; the Canvases button (on Canvas), Settings and the call
+  // on the right (Tim, 8 Dec: one Settings, top right, left of the call). In a call that button is a calm pill with the call's time (Tim, 8 Dec: no
   // end button, no animation): back to the call from the chat, and down to the chat from the call,
   // the same size in both.
   const label = inCall ? "Minimize the call" : live ? "Back to the call" : "Start a call (Ctrl+Option+V)";
@@ -371,6 +334,11 @@ const TopBar = memo(function TopBar({
         <div className="v3-brand" data-v3-brand="" role="img" aria-label="lalala">
           <Mark size={24} />
         </div>
+      </div>
+      <div className="v3-top-r">
+        {/* The Canvas tab's Canvases button (CanvasSwitcher's, with the canvas's code) goes here. */}
+        <span className="v3-cvhost" data-cut="" ref={setCanvasTabHost} data-v3-canvas-tab-host="" />
+        {/* Settings, the app's only one, just left of the call (Tim, 8 Dec). */}
         <button
           type="button"
           className="v3-act"
@@ -382,10 +350,6 @@ const TopBar = memo(function TopBar({
         >
           <Icon name="settings" />
         </button>
-      </div>
-      <div className="v3-top-r">
-        {/* The Canvas tab's Canvases button (CanvasSwitcher's, with the canvas's code) goes here. */}
-        <span className="v3-cvhost" data-cut="" ref={setCanvasTabHost} data-v3-canvas-tab-host="" />
         <button
           type="button"
           className="v3-call"

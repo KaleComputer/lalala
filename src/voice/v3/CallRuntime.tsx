@@ -27,15 +27,11 @@ const CallRuntime = memo(function CallRuntime({
   onStarted,
   actionsRef,
   onState,
-  startedAt,
-  model,
 }: {
   readonly startOnReady: boolean;
   readonly onStarted: () => void;
   readonly actionsRef: { current: CallActions | null };
   readonly onState: (state: CallRuntimeState) => void;
-  readonly startedAt: number | null;
-  readonly model: string | null;
 }) {
   // Load user rules before voiceEngine sends any turn.
   useEffect(() => {
@@ -93,7 +89,7 @@ const CallRuntime = memo(function CallRuntime({
 
   const live = engine !== null && (engine.phase !== "off" || engine.starting);
   if (!live || engine === null || view !== "full") return null;
-  return <CallScreen engine={engine} startedAt={startedAt} model={model} />;
+  return <CallScreen engine={engine} />;
 });
 
 export default CallRuntime;

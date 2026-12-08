@@ -82,7 +82,7 @@ await import("./resolve.mjs");
 const { chatEntries, replyCards } = await import("../../src/voice/v3/chatModel.ts");
 const { groupFleets, splitTitle, tallyFleets, runTime, runClock, deskTree, phoneTree } = await import("../../src/voice/v3/fleets.ts");
 const factories = await import("../../src/voice/v3/factories.ts");
-const { callClock, callState, characterMode, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
+const { callClock, callState, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
 const { roomNote, presenceState, INFO_MOTION, downloadFill } = await import("../../src/voice/voiceRoomState.ts");
 const voiceErrors = await import("../../src/voice/voiceErrors.ts");
 
@@ -317,7 +317,7 @@ test("factories: a recipe as the words sent to lalala", () => {
   assert.match(factories.factoryBrief({ ...factories.DEFAULT_FACTORIES[0], count: 1 }), /: Ask me what to build.*1 agent\. Checked by/);
 });
 
-test("call: the clock, the state in one word, the mark's mode, the audio route", () => {
+test("call: the clock, the state in one word, the audio route", () => {
   assert.equal(callClock(0), "00:00");
   assert.equal(callClock(-5), "00:00");
   assert.equal(callClock(19_400), "00:19");
@@ -327,16 +327,11 @@ test("call: the clock, the state in one word, the mark's mode, the audio route",
   assert.equal(callState(engine({ state: "error", reconnecting: true })), "RECONNECTING");
   assert.equal(callState(engine({}, { muted: true })), "MUTED");
   assert.equal(callState(engine({}, { starting: true })), "CONNECTING");
-  assert.equal(characterMode("ERROR"), "glitch");
-  assert.equal(characterMode("LISTENING"), "rest");
-  assert.equal(characterMode("THINKING"), "spin");
   const errorEngine = (message, reconnecting = false) => ({ starting: false, phase: "listening", muted: false, bar: { state: "error", message, reconnecting, paused: false } });
   assert.equal(callState(errorEngine(voiceErrors.OFFLINE_TEXT)), "OFFLINE");
   assert.equal(callState(errorEngine(voiceErrors.HELD_TEXT)), "HOLDING");
   assert.equal(callState(errorEngine("x", true)), "RECONNECTING");
   assert.equal(callState(errorEngine("Speech recognition failed")), "ERROR");
-  assert.equal(characterMode("OFFLINE"), "glitch");
-  assert.equal(characterMode("HOLDING"), "rest");
   assert.equal(shortMicName("AirPods Pro (Bluetooth) (05ac:200e)"), "AirPods Pro");
   assert.deepEqual(routeOf("MacBook Pro Microphone (Built-in)", false), { icon: "volume-2", name: "Speaker" });
   assert.equal(routeOf("AirPods Pro", false).icon, "bluetooth");

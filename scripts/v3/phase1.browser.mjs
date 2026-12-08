@@ -104,8 +104,8 @@ async function run(server, size) {
       };
     })()`);
     check(top.mark && top.brandText === "" && !top.hasSubtitle, `top bar: lalala's mark, no LALALA or subtitle ("${top.brandText}")`);
-    const leftEdge = await chrome.page(`(() => { const t = document.querySelector("[data-v3-top]").getBoundingClientRect(); const m = document.querySelector("[data-v3-brand]").getBoundingClientRect(); const s = document.querySelector("[data-v3-settings]").getBoundingClientRect(); return { mark: Math.round(m.left - t.left), settings: Math.round(s.left - m.right) }; })()`);
-    check(leftEdge.mark >= 0 && leftEdge.mark <= 24 && leftEdge.settings >= 0 && leftEdge.settings <= 16, `top bar: the mark at the bar's left edge, Settings right after it (${JSON.stringify(leftEdge)})`);
+    const edges = await chrome.page(`(() => { const t = document.querySelector("[data-v3-top]").getBoundingClientRect(); const m = document.querySelector("[data-v3-brand]").getBoundingClientRect(); const s = document.querySelector("[data-v3-top] [data-v3-settings]").getBoundingClientRect(); const c = document.querySelector("[data-v3-top] [data-v3-call]").getBoundingClientRect(); return { mark: Math.round(m.left - t.left), gap: Math.round(c.left - s.right), settings: document.querySelectorAll("[data-v3-settings]").length }; })()`);
+    check(edges.mark >= 0 && edges.mark <= 24 && edges.gap >= 0 && edges.gap <= 16 && edges.settings === 1, `top bar: the mark at the bar's left edge, the one Settings just left of the call (${JSON.stringify(edges)})`);
     check(!top.hasDotsMenu && !top.hasModelChip, "top bar: no dots menu and no extra model chip");
     check(
       top.buttonCount <= 2 &&

@@ -2,8 +2,8 @@
 //   1. Typing never hides the last message: the open composer keeps it whole above itself, at the end.
 //   2. Sending doesn't shake the chat: no layout shift and the new message never moves back and forth,
 //      through the optimistic copy and its swap for T3's own row.
-//   3. The call's mark stands still (no turning, no animation on it).
-//   4. lalala's mark top left, one top bar for the chat and the call: no chat button in the call's
+//   3. The call has no mark and no clock in its middle (Tim, 8 Dec: the top bar's pill has the time).
+//   4. lalala's mark top left, the one Settings top right left of the call, one top bar for the chat and the call: no chat button in the call's
 //      corner, and switching chat ↔ call moves no top-bar button.
 //   5. A big screen keeps the chat column and composer capped and centered.
 //   6. In a call, the top-right call button is a calm pill with the call's ticking time (Tim's pick:
@@ -196,25 +196,21 @@ async function callChecks(size) {
     check(!!chat.mark && chat.cornerIsMark && chat.mark[0] < 30 && chat.mark[1] < 40, `chat: lalala's mark top left (${JSON.stringify(chat.mark)})`);
     await chrome.screenshot(NodePath.join(SHOTS, `polish-${size.name}-chat-top.png`));
     await chrome.click("[data-v3-call]");
-    await chrome.until(`!!document.querySelector("[data-v3-incall] [data-v3-char]")`, "the call screen");
+    await chrome.until(`!!document.querySelector("[data-v3-incall] [data-v3-room]")`, "the call screen");
     await sleep(800);
     const call = await chrome.page(TOP);
     check(!!call.mark && call.cornerIsMark, `call: lalala's mark top left (${JSON.stringify(call.mark)})`);
     check(!call.chatInCall, "call: no chat button in its top left");
     const same = (a, b) => !!a && !!b && a.every((v, i) => Math.abs(v - b[i]) <= 0.5);
     const edgeOf = (r) => [r[0] + r[2], r[1], r[3]];
-    check(same(chat.mark, call.mark) && same(chat.settings, call.settings) && same(edgeOf(chat.call), edgeOf(call.call)), `chat → call: the mark and Settings stay, the call button keeps its place at the right (${JSON.stringify({ chat, call })})`);
-    // The mark: no turning (no frame drawn, no animation on it) for 1 s.
-    const still = await chrome.page(`new Promise((resolve) => {
-      const el = document.querySelector("[data-v3-char]");
-      let n = 0;
-      const seen = new MutationObserver(() => (n += 1));
-      seen.observe(el, { childList: true, characterData: true, subtree: true });
-      const transforms = [];
-      const t = setInterval(() => transforms.push(getComputedStyle(el).transform), 100);
-      setTimeout(() => { seen.disconnect(); clearInterval(t); resolve({ frames: n, transforms: [...new Set(transforms)], animations: el.getAnimations({ subtree: true }).length, text: el.textContent.length }); }, 1000);
-    })`);
-    check(still.frames === 0 && still.animations === 0 && still.transforms.length === 1 && still.text > 200, `call: the mark stands still (${JSON.stringify(still)})`);
+    const leftOfCall = (t) => !!t.settings && !!t.call && t.call[0] - (t.settings[0] + t.settings[2]) >= 0 && t.call[0] - (t.settings[0] + t.settings[2]) <= 16;
+    check(same(chat.mark, call.mark) && leftOfCall(chat) && leftOfCall(call) && same(edgeOf(chat.call), edgeOf(call.call)), `chat → call: the mark stays, Settings just left of the call button, which keeps its place at the right (${JSON.stringify({ chat, call })})`);
+    // No mark and no clock in the call's middle: the top bar's pill is the call's only time.
+    const middle = await chrome.page(`(() => {
+      const el = document.querySelector("[data-v3-incall]");
+      return { pre: el.querySelectorAll("pre").length, times: el.querySelectorAll("time, [role=timer], [data-v3-call-timer]").length, clock: /\\b\\d\\d:\\d\\d\\b/.test(el.innerText) };
+    })()`);
+    check(middle.pre === 0 && middle.times === 0 && !middle.clock, `call: no mark and no clock in the middle (${JSON.stringify(middle)})`);
     await chrome.screenshot(NodePath.join(SHOTS, `polish-${size.name}-call.png`));
     const anim = await chrome.page(`document.querySelector("[data-v3-top] [data-v3-call]").getAnimations({ subtree: true }).filter((a) => a.playState === "running").length`);
     check(anim === 0, `call: the top-right button has no animation (${anim})`);
@@ -224,7 +220,7 @@ async function callChecks(size) {
     await sleep(300);
     const back = await chrome.page(TOP);
     const live = await chrome.page(`(() => { const b = document.querySelector("[data-v3-call]"); return { live: b.hasAttribute("data-live"), running: b.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length }; })()`);
-    check(same(chat.mark, back.mark) && same(chat.settings, back.settings) && same(call.call, back.call), `call → chat: no top-bar button moves, the pill the same in both (${JSON.stringify({ call: call.call, back: back.call })})`);
+    check(same(chat.mark, back.mark) && same(call.settings, back.settings) && same(call.call, back.call), `call → chat: no top-bar button moves, the pill the same in both (${JSON.stringify({ call: call.call, back: back.call })})`);
     check(live.live && live.running === 0, `chat in a call: the call button marks it, without animation (${JSON.stringify(live)})`);
     const pill = await chrome.page(`(async () => {
       const b = document.querySelector("[data-v3-top] [data-v3-call]");
@@ -232,7 +228,7 @@ async function callChecks(size) {
       await new Promise((r) => setTimeout(r, 2100));
       const t2 = b.querySelector("[data-v3-call-time]")?.textContent ?? "";
       const top = document.querySelector("[data-v3-top]");
-      return { t1, t2, phone: !!b.querySelector("svg"), aria: b.getAttribute("aria-label"), end: !!top.querySelector("[data-v3-call-end], [aria-label*='End' i], [aria-label*='hang' i], [aria-label*='cancel' i]"), buttons: top.querySelectorAll(".v3-top-r button").length };
+      return { t1, t2, phone: !!b.querySelector("svg"), aria: b.getAttribute("aria-label"), end: !!top.querySelector("[data-v3-call-end], [aria-label*='End' i], [aria-label*='hang' i], [aria-label*='cancel' i]"), buttons: top.querySelectorAll(".v3-top-r button:not([data-v3-settings])").length };
     })()`);
     check(/^\d\d:\d\d$/.test(pill.t1) && pill.t2 > pill.t1 && pill.phone && /back to the call/i.test(pill.aria), `chat in a call: a pill with the phone and the ticking call time (${pill.t1} → ${pill.t2})`);
     check(!pill.end && pill.buttons === 1, `chat in a call: no end or cancel control in the top bar (${pill.buttons} button)`);
