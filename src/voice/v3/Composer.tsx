@@ -623,6 +623,7 @@ export const Composer = memo(function Composer(props: {
         <button
           type="button"
           className="v3-plus"
+          data-cut=""
           data-v3-plus=""
           aria-label="Attach pictures or files"
           title="Attach pictures or files"
@@ -641,6 +642,7 @@ export const Composer = memo(function Composer(props: {
         <button
           type="button"
           className="v3-mic"
+          data-cut=""
           data-v3-mic=""
           data-state={mic}
           aria-label={mic === "listening" ? "Done speaking" : mic === "hearing" ? "Writing down your words" : "Speak your message"}

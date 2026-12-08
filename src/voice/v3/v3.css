@@ -903,8 +903,10 @@
   display: grid;
   place-items: center;
   font-size: 20px;
+  /* Their hover and listening fills take the box's cut corners (data-cut), with no line of their own. */
   --cut-tl: var(--v3-cut-s);
   --cut-br: var(--v3-cut-s);
+  --cut-line: transparent;
 }
 .v3-plus {
   grid-area: plus;
