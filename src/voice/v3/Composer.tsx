@@ -661,6 +661,7 @@ export const Composer = memo(function Composer(props: {
           ref={sendBtnRef}
           type="button"
           className="v3-send"
+          data-cut=""
           aria-label="Send"
           title="Send"
           onClick={submit}

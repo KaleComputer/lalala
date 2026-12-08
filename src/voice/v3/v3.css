@@ -936,13 +936,16 @@
   display: grid;
   place-items: center;
   font-size: 18px;
-  border-radius: 50% !important;
   background: color-mix(in srgb, var(--v3-ink) 18%, var(--v3-surface));
   color: var(--v3-ink-dim);
+  --cut-tl: var(--v3-cut-s);
+  --cut-br: var(--v3-cut-s);
+  --cut-line: transparent;
 }
 .v3-send[data-ready] {
   background: var(--v3-ink);
   color: var(--v3-on-ink);
+  --cut-line: transparent;
 }
 .v3-send .v3-icon {
   stroke-width: 2.4;
