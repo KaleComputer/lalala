@@ -59,19 +59,27 @@ export function findLocalFallbackUrl(name: string, sizeBytes: number): string | 
   return sentByMeta.get(`${name}:${sizeBytes}`) ?? null;
 }
 
-// Width / height of the pictures seen this session, so a known one draws at its shape at once.
-const ratios = new Map<string, number>();
-const MAX_RATIOS = 512;
+// The pictures seen this session at their own size (the original's, not a thumbnail's), so a known
+// one draws at its size and shape at once.
+const sizes = new Map<string, { readonly width: number; readonly height: number }>();
+const MAX_SIZES = 512;
 
 /** A picture's width / height once it has loaded here; undefined until then. */
 export function imageRatio(key: string): number | undefined {
-  return ratios.get(key);
+  const size = sizes.get(key);
+  return size === undefined ? undefined : size.width / size.height;
 }
 
-export function rememberImageRatio(key: string, width: number, height: number) {
-  if (width <= 0 || height <= 0) return;
-  if (ratios.size >= MAX_RATIOS) ratios.clear();
-  ratios.set(key, width / height);
+/** A picture's own width in pixels once it has loaded here; undefined until then. */
+export function imageWidth(key: string): number | undefined {
+  return sizes.get(key)?.width;
+}
+
+/** The original's size; a thumbnail (smaller, same shape) never replaces one already known. */
+export function rememberImageRatio(key: string, width: number, height: number, { original = false } = {}) {
+  if (width <= 0 || height <= 0 || (!original && sizes.has(key))) return;
+  if (sizes.size >= MAX_SIZES) sizes.clear();
+  sizes.set(key, { width, height });
 }
 
 // Small copies of the chat's pictures, made in this tab when it fetched them from T3 (the harness,
