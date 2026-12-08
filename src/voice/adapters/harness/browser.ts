@@ -1,9 +1,12 @@
 // lalala.talk's harness: the tab itself follows the brain thread on the visitor's own T3 Code
 // (paired in the settings' Connection section) and sends turns to it, speaking the same events as vite/t3bridge.mjs.
-import type { HarnessAdapter } from "..";
+import type { HarnessAdapter, HarnessModelSelection, HarnessThread } from "..";
+import { chatUserText } from "../../chatText";
 import {
   type RawDelegateThread,
   createBrowserDelegateTracker,
+  isBrainDelegateThread,
+  isShellThreadActive,
 } from "../../agents/model";
 import {
   type Inbox,
@@ -15,6 +18,7 @@ import {
   parseInbox,
 } from "../../inbox/capture";
 import { isLocalOrigin } from "../../pairing";
+import { syncedSettings } from "../../settingsStore";
 import {
   ACTIVE_RUN,
   activeSinceOf,
@@ -29,6 +33,8 @@ import {
   slimCompactionItem,
   slimRun,
 } from "./compaction";
+import { rememberThumb } from "../../v3/imageCache";
+import { type RowAttachment, agentThreadsOf, slimAttachments, slimProviders } from "./rows";
 import {
   type Project,
   SOCKET_CLOSED,
@@ -42,6 +48,48 @@ import {
 } from "./t3";
 
 const MAX_ROWS = 400;
+// A chat picture's thumbnail width: the phone's column (v3's chat).
+const THUMB_WIDTH = 640;
+// A message's words may ride only on its message (`textOmitted`): this many recent texts are kept.
+const MAX_MESSAGE_TEXTS = 600;
+/** The Agents tab's detail view: an agent thread's last messages. */
+const AGENT_THREAD_ROWS = 80;
+// T3's own texts for a secret card that can't be answered; anything else gets the generic line, so
+// nothing T3 says back (which could quote the request) reaches the page.
+const SECRET_FAILURES: Record<string, string> = {
+  load_failed: "Could not load the secret request.",
+  not_found: "This secret request no longer exists.",
+  already_answered: "This secret request was already answered.",
+  agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
+  store_failed: "Could not store the secret.",
+  record_failed: "Saved the secret, but could not update the request.",
+};
+const SECRET_FAILED = "Could not answer the request. Try again.";
+// T3's secret cards (`request_secret`): a thread's shell names its waiting card by this turn item id.
+const SECRET_ITEM = "turn-item:secret-request:";
+
+type SecretItem = {
+  id: string;
+  type?: string;
+  threadId?: string;
+  runId?: string | null;
+  secretStatus?: string;
+  label?: string;
+  reason?: string;
+  placeholder?: string | null;
+  delivery?: string;
+};
+/** A secret card as the page shows it (src/t3/bridgeState.ts's SecretAsk): never a value. */
+const askOf = (thread: { id: string; title?: string | null }, item: SecretItem) => ({
+  threadId: thread.id,
+  turnItemId: item.id,
+  thread: thread.title ?? "",
+  label: item.label ?? "",
+  reason: item.reason ?? "",
+  placeholder: item.placeholder ?? null,
+  file: item.delivery === "file",
+});
+type Ask = ReturnType<typeof askOf>;
 const STEP_TIMEOUT_MS = 10_000;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000];
 // How long a turn waits for a dropped link to come back before it fails.
@@ -53,6 +101,11 @@ type Item = {
   id: string;
   type: string;
   text?: string;
+  textOmitted?: boolean;
+  attachments?: unknown;
+  toolName?: string;
+  input?: unknown;
+  output?: unknown;
   streaming?: boolean;
   parentItemId?: string | null;
   messageId?: string | null;
@@ -80,15 +133,41 @@ type Thread = {
   runtimeMode: string;
   interactionMode: string;
   activeProviderThreadId?: string | null;
+  modelSelection?: HarnessModelSelection | null;
+  providerInstanceId?: string | null;
 };
 
-// The page only reads these fields (VoiceHost, brief.ts), as from the app's bridge.
-const slim = (visibility: string, item: Item) => ({
+/** A message's words: on the item, or only on its message when T3 left them off the item. */
+const wordsOf = (item: Item, texts: ReadonlyMap<string, string>) =>
+  item.text || (item.textOmitted && item.messageId ? (texts.get(item.messageId) ?? "") : "");
+
+// The page only reads these fields (VoiceHost, brief.ts, v3's chat), as from the app's bridge
+// (vite/t3bridge.mjs's slim, with ./rows.ts). `urlOf`: where this tab loads an attachment.
+const slim = (
+  visibility: string,
+  item: Item,
+  texts: ReadonlyMap<string, string>,
+  urlOf: (id: string) => string,
+) => ({
   visibility,
   item: {
+    agentThreads: agentThreadsOf(item),
+    // The user's own send commands are the app's (its .env); lalala.talk has none.
+    sent: null,
     id: item.id,
     type: item.type,
-    text: item.type === "assistant_message" ? (item.text ?? "") : "",
+    text:
+      item.type === "assistant_message"
+        ? wordsOf(item, texts)
+        : // The user's own words as the chat shows them, without what the page added for the brain.
+          item.type === "user_message"
+          ? chatUserText(wordsOf(item, texts))
+          : "",
+    // The pictures and files that went with a message, loaded from the paired T3.
+    attachments:
+      item.type === "user_message" || item.type === "assistant_message"
+        ? slimAttachments(item.attachments, urlOf)
+        : [],
     streaming: item.streaming === true,
     parentItemId: item.parentItemId ?? null,
     // The user's message by its id: replies that start after it answer it, before it never play.
@@ -123,6 +202,25 @@ function readLocalInbox(threadId: string): Inbox {
   }
 }
 
+/** A chat picture's thumbnail: as wide as a phone's column, made here; null when it is small already. */
+async function thumbnailOf(blob: Blob): Promise<Blob | null> {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+  try {
+    const full = await createImageBitmap(blob);
+    const scale = THUMB_WIDTH / full.width;
+    if (scale >= 1) {
+      full.close();
+      return null;
+    }
+    const canvas = new OffscreenCanvas(THUMB_WIDTH, Math.max(1, Math.round(full.height * scale)));
+    canvas.getContext("2d")?.drawImage(full, 0, 0, canvas.width, canvas.height);
+    full.close();
+    return await canvas.convertToBlob({ type: "image/webp", quality: 0.85 });
+  } catch {
+    return null;
+  }
+}
+
 /** The paired T3 and its brain thread, or null until the settings' Connection section has both. */
 export function browserBrain() {
   const session = readSession();
@@ -137,6 +235,8 @@ export function browserHarness(): HarnessAdapter {
     error: null as string | null,
     thread: null as Thread | null,
     rows: new Map<string, Row>(),
+    // Recent message texts by message id (an item may carry only `textOmitted`).
+    texts: new Map<string, string>(),
     runs: new Map<string, SlimRun>(),
     // The brain's context for the page's compact-on-return (src/voice/brainCompaction.ts).
     usage: null as RawUsage | null,
@@ -147,6 +247,12 @@ export function browserHarness(): HarnessAdapter {
     titles: new Map<string, string>(),
     environmentId: null as string | null,
     inbox: parseInbox(null),
+    // Secret cards waiting in any thread, by turn item id; the waiting card each thread's shell
+    // names, by thread id; the brain's running delegates followed for their cards (T3 leaves a
+    // subagent's turn items out of the shell stream), by thread id.
+    asks: new Map<string, Ask>(),
+    waiting: new Map<string, string>(),
+    delegates: new Map<string, () => void>(),
   };
   let socket: T3Socket | null = null;
   let started = false;
@@ -155,6 +261,60 @@ export function browserHarness(): HarnessAdapter {
   let retry: ReturnType<typeof setTimeout> | undefined;
   let permission: PermissionStatus | null = null;
   const waiters = new Set<() => void>();
+  // The brain thread's pictures and files, fetched once from the paired T3 into this tab (a blob
+  // URL: the page's cross-origin isolation would block T3's own URL in an <img>).
+  const attachmentUrls = new Map<string, string>();
+  const attachmentsLoading = new Set<string>();
+  const urlOf = (id: string) => attachmentUrls.get(id) ?? "";
+  const keepText = (id: string, text: unknown) => {
+    if (typeof text !== "string") return;
+    state.texts.delete(id);
+    state.texts.set(id, text);
+    while (state.texts.size > MAX_MESSAGE_TEXTS) state.texts.delete(state.texts.keys().next().value!);
+  };
+  /** Loads the row's attachments not here yet; each one in shows the row again. */
+  const loadAttachments = (row: Row) => {
+    for (const attachment of row.item.attachments) {
+      if (attachmentUrls.has(attachment.id) || attachmentsLoading.has(attachment.id)) continue;
+      attachmentsLoading.add(attachment.id);
+      void fetchAttachment(attachment)
+        .then((url) => {
+          attachmentUrls.set(attachment.id, url);
+          for (const [id, current] of state.rows) {
+            if (!current.item.attachments.some((a) => a.id === attachment.id)) continue;
+            const next: Row = {
+              ...current,
+              item: {
+                ...current.item,
+                attachments: current.item.attachments.map((a) => ({ ...a, url: urlOf(a.id) })),
+              },
+            };
+            state.rows.set(id, next);
+            emit({ type: "row", row: next });
+          }
+        })
+        .catch(() => {
+          // Not reachable now: the next snapshot (a reconnect) asks again.
+        })
+        .finally(() => attachmentsLoading.delete(attachment.id));
+    }
+  };
+  async function fetchAttachment(attachment: RowAttachment) {
+    if (brain === null) throw new Error("Not paired with T3 Code yet");
+    const link = await linked();
+    const minted = await link.request<{ relativeUrl: string }>("assets.createUrl", {
+      resource: { _tag: "attachment", attachmentId: attachment.id, disposition: "inline" },
+    });
+    const response = await fetch(new URL(minted.relativeUrl, brain.session.origin), { cache: "force-cache" });
+    if (!response.ok) throw new Error(`T3 answered ${response.status}`);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    // Its thumbnail first, so the chat draws the small copy from the start.
+    const thumb =
+      attachment.type === "image" || attachment.mimeType.startsWith("image/") ? await thumbnailOf(blob) : null;
+    if (thumb !== null) rememberThumb(url, URL.createObjectURL(thumb));
+    return url;
+  }
 
   const active = () => [...state.runs.values()].some((run) => ACTIVE_RUN.has(run.status));
   const context = () => deriveBrainContext(state);
@@ -201,8 +361,9 @@ export function browserHarness(): HarnessAdapter {
     inboxTimer = setTimeout(() => void writeInbox(), INBOX_WRITE_MS);
   };
   // Read-merge-write: another browser may have written since; an item stays heard once it was.
+  // Only while the away inbox (Labs) is on: nothing lands in the brain's project otherwise.
   async function writeInbox() {
-    if (!socket?.open) return;
+    if (!socket?.open || !syncedSettings().labs.awayInbox) return;
     try {
       const link = socket;
       const root = await rootOf(link);
@@ -223,12 +384,93 @@ export function browserHarness(): HarnessAdapter {
       // The next change writes it again.
     }
   }
+  const emitAsks = () => emit({ type: "asks", asks: [...state.asks.values()] });
+  const forgetAsks = () => {
+    for (const stop of state.delegates.values()) stop();
+    state.delegates.clear();
+    state.waiting.clear();
+    if (state.asks.size === 0) return;
+    state.asks.clear();
+    emitAsks();
+  };
+  /** One thread's shell: its waiting secret card, and a running delegate of the brain followed for its own. */
+  const takeShellAsks = (thread: RawDelegateThread & { removed?: boolean }) => {
+    const link = socket;
+    if (link === null) return;
+    followDelegateAsks(link, thread);
+    const pending = thread.removed ? null : thread.pendingRuntimeRequest?.id;
+    const itemId = typeof pending === "string" && pending.startsWith(SECRET_ITEM) ? pending : null;
+    const was = state.waiting.get(thread.id) ?? null;
+    if (was === itemId) return;
+    if (itemId === null) state.waiting.delete(thread.id);
+    else state.waiting.set(thread.id, itemId);
+    if (was !== null && state.asks.delete(was)) emitAsks();
+    if (itemId === null) return;
+    link
+      .request<{ item?: SecretItem }>("orchestration.getTurnItem", { threadId: thread.id, itemId })
+      .then(({ item }) => {
+        if (socket !== link || state.waiting.get(thread.id) !== itemId) return;
+        if (item?.type !== "secret_request" || item.secretStatus !== "pending") return;
+        state.asks.set(itemId, askOf(thread, item));
+        emitAsks();
+      })
+      .catch(() => {
+        // The next change to this thread's shell reads it again.
+        if (state.waiting.get(thread.id) === itemId) state.waiting.delete(thread.id);
+      });
+  };
+  const followDelegateAsks = (link: T3Socket, thread: RawDelegateThread & { removed?: boolean }) => {
+    const running =
+      !thread.removed && brain !== null && isBrainDelegateThread(thread, brain.threadId) && isShellThreadActive(thread);
+    const followed = state.delegates.get(thread.id);
+    if (!running) {
+      if (followed === undefined) return;
+      followed();
+      state.delegates.delete(thread.id);
+      let dropped = false;
+      for (const [id, ask] of state.asks) {
+        if (ask.threadId === thread.id && state.asks.delete(id)) dropped = true;
+      }
+      if (dropped) emitAsks();
+      return;
+    }
+    if (followed !== undefined) return;
+    const take = (item: SecretItem | undefined, runId?: string | null) => {
+      if (item?.type !== "secret_request" || item.threadId !== thread.id) return;
+      // An old card of a run that died without closing it stays pending forever: only this run's.
+      const waits = item.secretStatus === "pending" && (runId == null || item.runId === runId);
+      if (waits ? state.asks.has(item.id) : !state.asks.delete(item.id)) return;
+      if (waits) state.asks.set(item.id, askOf(thread, item));
+      emitAsks();
+    };
+    const sub = link.stream<{
+      kind: string;
+      projection?: { turnItems?: SecretItem[]; visibleTurnItems?: { item: SecretItem }[] };
+      event?: { type: string; payload: SecretItem };
+    }>("orchestration.subscribeThread", { threadId: thread.id, acceptBoundedSnapshot: true }, (chunk) => {
+      if (state.delegates.get(thread.id) !== stop) return;
+      if (chunk.kind === "snapshot") {
+        const items = chunk.projection?.turnItems ?? chunk.projection?.visibleTurnItems?.map((row) => row.item) ?? [];
+        for (const item of items) take(item, thread.activeRunId);
+      } else if (chunk.kind === "event" && chunk.event?.type === "turn-item.updated") {
+        take(chunk.event.payload);
+      }
+    });
+    const stop = () => sub.stop();
+    state.delegates.set(thread.id, stop);
+    sub.done.catch(() => {}).finally(() => {
+      if (state.delegates.get(thread.id) === stop) state.delegates.delete(thread.id);
+    });
+  };
   const tracker = createBrowserDelegateTracker<Project, RawDelegateThread>({
     brainThreadId: brain?.threadId ?? "",
     titleOf: inboxContext.titleOf,
     linkOf: inboxContext.linkOf,
     onTitle: (threadId, title) => state.titles.set(threadId, title),
     onAgents: (agents) => emit({ type: "agents", agents }),
+    onShellThread: (link, thread) => {
+      if (link === socket) takeShellAsks(thread);
+    },
     onShellSnapshot: (snapshot) => {
       if (snapshot.projects.length > 0) shellProjects = snapshot.projects;
       if (inboxRead) takeInbox();
@@ -244,6 +486,7 @@ export function browserHarness(): HarnessAdapter {
     context: context(),
     agents: tracker.view(),
     inbox: inboxView(),
+    asks: [...state.asks.values()],
   });
   // The first capture in this browser and project finds what the thread already holds: that came
   // before the inbox, so it is heard.
@@ -347,6 +590,7 @@ export function browserHarness(): HarnessAdapter {
       next.onClose = () => {
         socket = null;
         tracker.reset();
+        forgetAsks();
         // Closed on purpose (the last listener left): no reconnect.
         if (!started) return;
         fail("Reconnecting to T3 Code…");
@@ -379,11 +623,16 @@ export function browserHarness(): HarnessAdapter {
               state.usage = null;
               for (const turn of projection.providerTurns) takeUsage(turn);
               state.contextLine = JSON.stringify(context());
+              state.texts = new Map();
+              for (const message of projection.messages as { id: string; text?: unknown }[]) {
+                keepText(message.id, message.text);
+              }
               state.rows = new Map(
                 projection.visibleTurnItems
                   .slice(-MAX_ROWS)
-                  .map((row) => [row.item.id, slim(row.visibility, row.item)]),
+                  .map((row) => [row.item.id, slim(row.visibility, row.item, state.texts, urlOf)]),
               );
+              for (const row of state.rows.values()) loadAttachments(row);
               state.connected = true;
               state.error = null;
               failures = 0;
@@ -401,9 +650,10 @@ export function browserHarness(): HarnessAdapter {
                   Partial<Thread> & { threadId?: string; driver?: string };
               };
               if (type === "turn-item.updated" && payload.threadId === brain.threadId) {
-                const row = slim("local", payload);
+                const row = slim("local", payload, state.texts, urlOf);
                 state.rows.delete(row.item.id);
                 state.rows.set(row.item.id, row);
+                loadAttachments(row);
                 while (state.rows.size > MAX_ROWS) state.rows.delete(state.rows.keys().next().value!);
                 emit({ type: "row", row });
                 if (payload.type === "compaction") {
@@ -432,9 +682,12 @@ export function browserHarness(): HarnessAdapter {
                   state.claude = payload.driver === "claudeAgent";
                   emitContext();
                 }
-              } else if (type === "message.updated" && isCompactionMessage(payload)) {
-                state.compactions.add(payload.id);
-                emitContext();
+              } else if (type === "message.updated") {
+                keepText(payload.id, (payload as { text?: unknown }).text);
+                if (isCompactionMessage(payload)) {
+                  state.compactions.add(payload.id);
+                  emitContext();
+                }
               } else if (type === "thread.updated" && payload.id === brain.threadId) {
                 if (state.thread) state.thread = { ...state.thread, ...payload };
               }
@@ -446,6 +699,7 @@ export function browserHarness(): HarnessAdapter {
           // The thread's stream ended with the socket still up: start over on a fresh one.
           socket = null;
           tracker.reset();
+          forgetAsks();
           next.close();
           fail(`T3: ${error.message}`);
           later();
@@ -484,8 +738,164 @@ export function browserHarness(): HarnessAdapter {
       throw error;
     });
 
+  /** Any thread on the paired T3, once: its snapshot, then the subscription stops. */
+  const threadSnapshot = (link: T3Socket, threadId: string) =>
+    new Promise<{
+      thread?: { title?: string };
+      messages?: { id: string; text?: unknown }[];
+      visibleTurnItems?: { visibility: string; item: Item }[];
+    } | null>((resolve, reject) => {
+      const sub = link.stream<{ kind: string; projection?: never }>(
+        "orchestration.subscribeThread",
+        { threadId, acceptBoundedSnapshot: true },
+        (chunk) => {
+          if (chunk.kind !== "snapshot") return;
+          sub.stop();
+          resolve(chunk.projection ?? null);
+        },
+      );
+      sub.done.then(() => resolve(null), reject);
+    });
+
+  async function readBrainNow() {
+    const link = await linked();
+    const config = await link.request<{
+      settings?: { defaultModelSelection?: { instanceId: string; model: string } };
+      providers: Parameters<typeof slimProviders>[0];
+    }>("server.getConfig", {});
+    return {
+      modelSelection: state.thread?.modelSelection ?? null,
+      defaultModelSelection: config.settings?.defaultModelSelection ?? null,
+      providers: slimProviders(config.providers),
+    };
+  }
+
   return {
     config: async () => (workspaceRoot === null ? null : { workspaceRoot, model: null }),
+    origin: () => brain?.session.origin ?? null,
+    async newBrainThread() {
+      if (brain === null) throw new Error("Not paired with T3 Code yet");
+      const link = await linked();
+      const thread = state.thread;
+      if (!thread) throw new Error("No brain thread yet");
+      const { threadId } = await link.request<{ threadId: string }>("orchestration.launchThread", {
+        commandId: uuid(),
+        creationSource: "web",
+        projectId: thread.projectId,
+        title: thread.title,
+        ...(thread.modelSelection ? { modelSelection: thread.modelSelection } : {}),
+        runtimeMode: thread.runtimeMode ?? "full-access",
+        interactionMode: thread.interactionMode ?? "default",
+        workspaceStrategy: { type: "root" },
+      });
+      return threadId;
+    },
+    async configureBrain(modelSelection) {
+      if (brain === null) throw new Error("Not paired with T3 Code yet");
+      const link = await linked();
+      const current = state.thread?.providerInstanceId ?? state.thread?.modelSelection?.instanceId;
+      await link.dispatch({
+        type: current === modelSelection.instanceId ? "thread.model-selection.set" : "provider.switch",
+        threadId: brain.threadId,
+        modelSelection,
+      });
+      if (state.thread) {
+        state.thread = { ...state.thread, modelSelection, providerInstanceId: modelSelection.instanceId };
+      }
+      return readBrainNow();
+    },
+    brain: readBrainNow,
+    async thread(threadId, options): Promise<HarnessThread> {
+      const known = state.titles.get(threadId) ?? null;
+      if (options?.titleOnly && known !== null) return { id: threadId, title: known, rows: [] };
+      const projection = await threadSnapshot(await linked(), threadId);
+      const texts = new Map<string, string>();
+      for (const message of projection?.messages ?? []) {
+        if (typeof message.text === "string") texts.set(message.id, message.text);
+      }
+      const rows = (projection?.visibleTurnItems ?? [])
+        .filter(
+          (row) =>
+            row.visibility !== "synthetic" &&
+            (row.item.type === "user_message" ||
+              (row.item.type === "assistant_message" && row.item.parentItemId == null)),
+        )
+        .map((row) => slim(row.visibility, row.item, texts, () => "").item)
+        .filter((item) => item.text.trim() !== "")
+        .slice(-AGENT_THREAD_ROWS)
+        .map((item) => ({
+          id: item.id,
+          role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
+          text: item.text,
+          at: item.startedAt ?? item.updatedAt,
+          streaming: item.streaming,
+        }));
+      const title = projection?.thread?.title ?? known;
+      if (typeof title === "string") state.titles.set(threadId, title);
+      return { id: threadId, title, rows: options?.titleOnly ? [] : rows };
+    },
+    async sendToThread(threadId, text) {
+      if (text.trim() === "") throw new Error("Nothing to send");
+      const link = await linked();
+      await link.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: uuid(),
+        text: text.trim(),
+        attachments: [],
+        deliveryIntent: "auto",
+        dispatchMode: { type: "start_immediately" },
+      });
+    },
+    upload(file, onProgress) {
+      const xhr = new XMLHttpRequest();
+      const mimeType = file.type || "application/octet-stream";
+      const done = (async () => {
+        if (brain === null) throw new Error("Not paired with T3 Code yet");
+        const link = await linked();
+        const minted = await link.request<{ attachmentId: string; relativeUrl: string }>(
+          "attachments.createUploadUrl",
+          { type: "file", name: file.name || "file", mimeType, sizeBytes: file.size },
+        );
+        await new Promise<void>((resolve, reject) => {
+          xhr.open("POST", new URL(minted.relativeUrl, brain.session.origin), true);
+          xhr.setRequestHeader("content-type", mimeType);
+          xhr.upload.addEventListener("progress", (event) => {
+            if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+          });
+          xhr.addEventListener("load", () =>
+            xhr.status >= 200 && xhr.status < 300
+              ? resolve()
+              : reject(new Error(`T3 refused the upload (${xhr.status})`)),
+          );
+          xhr.addEventListener("error", () => reject(new Error("Upload failed")));
+          xhr.addEventListener("abort", () => reject(new Error("Upload cancelled")));
+          xhr.send(file);
+        }).catch((error: Error) => {
+          void link.request("attachments.delete", { attachmentId: minted.attachmentId }).catch(() => {});
+          throw error;
+        });
+        return { attachmentId: minted.attachmentId };
+      })();
+      return { done, abort: () => xhr.abort() };
+    },
+    async answerSecret({ threadId, turnItemId, answer }) {
+      if (answer.type === "save" && answer.secret.trim() === "") return SECRET_FAILED;
+      try {
+        const link = await linked();
+        await link.request("secrets.answerRequest", {
+          threadId,
+          turnItemId,
+          answer: answer.type === "decline" ? answer : { type: "save", secret: answer.secret.trim() },
+        });
+        return null;
+      } catch (error) {
+        const reason = /"reason":"([a-z_]+)"/.exec(String((error as Error)?.message))?.[1];
+        return (reason && SECRET_FAILURES[reason]) || SECRET_FAILED;
+      }
+    },
     async readFile(relativePath) {
       const link = await linked();
       const file = await link.request<{ contents: string; truncated: boolean; exists?: boolean }>(
@@ -535,12 +945,14 @@ export function browserHarness(): HarnessAdapter {
         document.removeEventListener("visibilitychange", onVisible);
         if (permission) permission.onchange = null;
         tracker.reset();
+        forgetAsks();
         socket?.close();
         socket = null;
       };
     },
     async send(command) {
-      const { threadId, message } = command as {
+      const { threadId, message, commandId: given } = command as {
+        commandId?: string;
         threadId: string;
         message: {
           messageId: string;
@@ -554,8 +966,9 @@ export function browserHarness(): HarnessAdapter {
       // Two devices back at once both ask; one compaction is enough.
       if (message.idleCompaction !== undefined && context()?.compacting) return null;
       const uploads = (message.attachments ?? []).filter((a) => typeof a.dataUrl === "string");
-      // One id for both tries, so T3 runs the turn once even if the first try did reach it.
-      const commandId = uuid();
+      // One id for every try (the page's outbox keeps one per message), so T3 runs the turn once
+      // even if an earlier try did reach it.
+      const commandId = typeof given === "string" && given !== "" ? given : uuid();
       const deliver = async () => {
         const link = await linked();
         const attachments =

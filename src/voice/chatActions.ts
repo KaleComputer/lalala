@@ -32,10 +32,12 @@ export function compactChat(): Promise<boolean> {
   return compact === null ? Promise.resolve(false) : compact();
 }
 
-/** Starts a clean brain thread (the old chat stays in T3). */
+/** Starts a clean brain thread (the old chat stays in T3), through the tab's harness. */
 export async function resetChat(): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  const response = await fetch("/__lalala/t3/reset", { method: "POST" }).catch(() => null);
-  if (response?.ok) return { ok: true };
-  const body = (await response?.json().catch(() => ({}))) as { error?: string } | undefined;
-  return { ok: false, error: body?.error ?? "Couldn't reach lalala" };
+  const harness = globalThis.__lalalaAdapters?.harness;
+  if (!harness?.resetBrain) return { ok: false, error: "Not paired with T3 Code yet" };
+  return harness
+    .resetBrain()
+    .then(() => ({ ok: true }) as const)
+    .catch((cause: unknown) => ({ ok: false, error: cause instanceof Error ? cause.message : String(cause) }) as const);
 }

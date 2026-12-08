@@ -12,6 +12,7 @@ import {
 } from "../../src/voice/v3/virtualList.ts";
 import {
   chatThumbUrl,
+  rememberThumb,
   findLocalFallbackUrl,
   releaseUnsentImageUrl,
   rememberSentImages,
@@ -490,9 +491,10 @@ test("audioFile route: serves audio with byte ranges and blocks non-audio or out
   }
 });
 
-test("imageCache: rewrites local attachment URLs to thumbnails and reuses decoded local blob URLs", () => {
-  assert.equal(chatThumbUrl("/__lalala/t3/attachment/att_123"), "/__lalala/t3/attachment/att_123?w=640");
-  assert.equal(chatThumbUrl("/__lalala/t3/attachment/att_123?w=320"), "/__lalala/t3/attachment/att_123?w=320");
+test("imageCache: a picture's thumbnail once the harness made one, and reuses decoded local blob URLs", () => {
+  assert.equal(chatThumbUrl("blob:http://127.0.0.1/full"), "blob:http://127.0.0.1/full");
+  rememberThumb("blob:http://127.0.0.1/full", "blob:http://127.0.0.1/thumb");
+  assert.equal(chatThumbUrl("blob:http://127.0.0.1/full"), "blob:http://127.0.0.1/thumb");
   assert.equal(chatThumbUrl("data:image/png;base64,abc"), "data:image/png;base64,abc");
   assert.equal(chatThumbUrl("blob:http://127.0.0.1/1"), "blob:http://127.0.0.1/1");
 

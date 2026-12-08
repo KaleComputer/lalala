@@ -19,6 +19,7 @@ import {
   type SettingsPage,
   VoiceSettings,
 } from "./VoiceSettings";
+import { SharedSettings } from "./SettingsPages";
 import { voiceLog } from "./voiceLog";
 import { type T3Link, useT3Link } from "./t3Link";
 
@@ -302,7 +303,11 @@ export function VoiceBar(props: {
       {agentsHost !== null && !previewed ? <AgentsTab tabHost={agentsHost} /> : null}
       {inboxHost !== null && !previewed ? <InboxTab tabHost={inboxHost} /> : null}
       {settingsHost !== null ? (
-        <VoiceSettings tabHost={settingsHost} pages={props.settings} />
+        props.settings ? (
+          <VoiceSettings tabHost={settingsHost} pages={props.settings} />
+        ) : (
+          <SharedSettings tabHost={settingsHost} />
+        )
       ) : null}
       {lead !== null && updateReady
         ? createPortal(

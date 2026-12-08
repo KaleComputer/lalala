@@ -16,6 +16,7 @@ import type { AgentThreadRef, ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
 import { isAudioPath } from "../audioTags";
 import { StreamerText } from "../streamerMode";
+import { readAgentThread } from "../t3Api";
 import type { VoiceFileRef } from "../VoiceInput";
 import { AudioList } from "./AudioPlayer";
 import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
@@ -24,7 +25,6 @@ import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { LinkedText } from "./LinkedText";
 import {
-  chatThumbSrcSet,
   chatThumbUrl,
   findLocalFallbackUrl,
   imageRatio,
@@ -583,7 +583,6 @@ function ChatThumb({
   const [shown, setShown] = useState(() => fallback ?? src);
   // The picture at its own shape, uncropped: 4:3 until it has loaded once here, then its own.
   const [ratio, setRatio] = useState(() => imageRatio(fullSrc));
-  const srcSet = shown === src ? chatThumbSrcSet(fullSrc) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- upgrades local blob preview to remote thumbnail once decoded
   useEffect(() => {
     if (fallback === null || shown === src) return;
@@ -621,8 +620,6 @@ function ChatThumb({
     >
       <img
         src={shown}
-        srcSet={srcSet ?? undefined}
-        sizes={srcSet ? "(min-width: 900px) 760px, 100vw" : undefined}
         alt=""
         loading="lazy"
         decoding="async"
@@ -851,9 +848,8 @@ const threadTitles = new Map<string, Promise<string | null>>();
 const threadTitle = (id: string) => {
   let title = threadTitles.get(id);
   if (title === undefined) {
-    title = fetch(`/__lalala/t3/thread?title&id=${encodeURIComponent(id)}`, { cache: "no-store" })
-      .then((response) => (response.ok ? (response.json() as Promise<{ title?: string | null }>) : null))
-      .then((body) => body?.title ?? null)
+    title = readAgentThread(id, { titleOnly: true })
+      .then((body) => body.title ?? null)
       .catch(() => null);
     threadTitles.set(id, title);
   }
