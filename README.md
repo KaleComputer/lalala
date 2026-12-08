@@ -74,6 +74,11 @@ Two checks keep a push from going wrong:
   temp folder. A typecheck error that only Vercel would see otherwise leaves lalala.talk on an old
   deploy without a word.
 
+The local app stays on what lalala.talk runs: with `git config lalala.syncLocal <launchd label>` (or
+`on`), each time origin/main moves (a push or a fetch, from this clone or any of its worktrees)
+`scripts/sync-local.sh` fast-forwards the clone's main checkout and restarts the server when the
+change needs it (`.githooks/reference-transaction`). For pushes from elsewhere, fetch on a timer.
+
 ## Requirements
 
 - **Node.js 22.12 or later**.

@@ -1,0 +1,14 @@
+#!/bin/sh
+# When origin/main moves (a push or a fetch), a clone that opted in brings its main checkout along
+# (scripts/sync-local.sh), in the background so the push or fetch never waits on it.
+[ "$1" = committed ] || exit 0
+grep -q ' refs/remotes/origin/main$' || exit 0
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+root=$(dirname "$common")
+# A hook may run with GIT_DIR and friends set for the worktree that pushed; the checkout has its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+git -C "$root" config --get lalala.syncLocal >/dev/null || exit 0
+script="$root/scripts/sync-local.sh"
+[ -x "$script" ] || exit 0
+(sleep 1; cd "$root" && "$script") >/dev/null 2>&1 </dev/null &
+exit 0
