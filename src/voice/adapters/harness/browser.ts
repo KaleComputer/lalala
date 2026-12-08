@@ -33,7 +33,7 @@ import {
   slimCompactionItem,
   slimRun,
 } from "./compaction";
-import { rememberImageRatio, rememberThumb } from "../../v3/imageCache";
+import { rememberThumb } from "../../v3/imageCache";
 import { type RowAttachment, agentThreadsOf, slimAttachments, slimProviders } from "./rows";
 import {
   type Project,
@@ -203,12 +203,10 @@ function readLocalInbox(threadId: string): Inbox {
 }
 
 /** A chat picture's thumbnail: as wide as a phone's column, made here; null when it is small already. */
-async function thumbnailOf(blob: Blob, url: string): Promise<Blob | null> {
+async function thumbnailOf(blob: Blob): Promise<Blob | null> {
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
   try {
     const full = await createImageBitmap(blob);
-    // The chat draws a picture at its own size (never wider than the column), not the thumbnail's.
-    rememberImageRatio(url, full.width, full.height, { original: true });
     const scale = THUMB_WIDTH / full.width;
     if (scale >= 1) {
       full.close();
@@ -313,7 +311,7 @@ export function browserHarness(): HarnessAdapter {
     const url = URL.createObjectURL(blob);
     // Its thumbnail first, so the chat draws the small copy from the start.
     const thumb =
-      attachment.type === "image" || attachment.mimeType.startsWith("image/") ? await thumbnailOf(blob, url) : null;
+      attachment.type === "image" || attachment.mimeType.startsWith("image/") ? await thumbnailOf(blob) : null;
     if (thumb !== null) rememberThumb(url, URL.createObjectURL(thumb));
     return url;
   }
