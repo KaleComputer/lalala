@@ -27,6 +27,7 @@ import {
   setDraftProblemSink,
   subscribeDraft,
 } from "./composerDraft";
+import { AttachmentThumb } from "./AttachmentThumb";
 import { Icon } from "./Icon";
 import { rememberSentImages } from "./imageCache";
 import { getReplyTo, setReplyTo, useReplyTo, withReply } from "./stores";
@@ -581,7 +582,7 @@ export const Composer = memo(function Composer(props: {
             {picked.map((item) =>
               item.kind === "image" ? (
                 <div key={item.id} className="v3-att" data-cut="" data-v3-attachment="image">
-                  <img src={item.url} alt="" width={52} height={52} decoding="async" />
+                  <AttachmentThumb file={item.file} url={item.url} />
                   <button
                     type="button"
                     className="v3-att-x"
