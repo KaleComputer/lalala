@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { BridgeState } from "../../t3/bridge";
 import { callStartsWith, useBrainVersion, wantCallOnConnect } from "../adapters/harness/paired";
@@ -35,7 +35,8 @@ import "./v3.css";
 const CanvasTab = lazy(() => import("./CanvasTab"));
 const AgentsTab = lazy(() => import("./AgentsTab"));
 const SettingsSheet = lazy(() => import("./SettingsSheet"));
-const CallRuntime = lazy(() => import("./CallRuntime"));
+/** The call's code, fetched again on each try: a failed lazy import stays failed (9 Dec, the phone). */
+const loadCallRuntime = () => lazy(() => import("./CallRuntime"));
 
 /** Agents waiting on the user (input, an approval or a secret): the Agents tab's only badge. */
 const selectNeedsYou = (state: BridgeState) => {
@@ -65,6 +66,11 @@ export function V3App() {
   const settingsAt = useSettingsOpen();
 
   const [callLoaded, setCallLoaded] = useState(() => readAutoStart() || hasStoredRecordings());
+  const [callTry, setCallTry] = useState(0);
+  // The call's code failed to load and waits for its next try: the chat's sender has the outbox.
+  const [callDown, setCallDown] = useState(false);
+  // Each try of the call is a new import (a failed one stays failed).
+  const CallRuntime = useMemo(loadCallRuntime, [callTry]);
   const [startOnReady, setStartOnReady] = useState(false);
   const [callState, setCallState] = useState<CallRuntimeState>(IDLE_CALL);
   const callActionsRef = useRef<CallActions | null>(null);
@@ -122,12 +128,27 @@ export function V3App() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches the bridge's rows (outside React) for new focus tags and opens the Canvas tab
   useEffect(() => followBrainFocus(), []);
 
-  // If a reload left typed words in the outbox (without recordings), wake the lazy sender to drain them.
+  // Typed words a reload left in the outbox go now, even past held recordings and while the call
+  // loads (it takes the outbox over once it runs). 9 Dec: held recordings loaded the call, and with
+  // the chat's sender skipped, words typed on the phone at 7:58 waited until 18:07.
   useEffect(() => {
-    if (!callLoaded && hasStoredOutbox()) {
-      void ensureSendDriver().then((mod) => mod.drainTypedOutbox());
-    }
-  }, [callLoaded, ensureSendDriver]);
+    if (hasStoredOutbox()) void ensureSendDriver().then((mod) => mod.drainTypedOutbox());
+  }, [ensureSendDriver]);
+
+  // The call failed to load: the chat sends the typed words meanwhile, and the boundary tries again.
+  const onCallCrash = useCallback(() => {
+    setCallDown(true);
+    callActionsRef.current = null;
+    setCallState(IDLE_CALL);
+    void ensureSendDriver().then((mod) => {
+      mod.setCallRuntimeOwnsOutbox(false);
+      return mod.drainTypedOutbox();
+    });
+  }, [ensureSendDriver]);
+  const retryCall = useCallback(() => {
+    setCallDown(false);
+    setCallTry((n) => n + 1);
+  }, []);
 
   const startOrOpenCall = useCallback(() => {
     // Not paired with T3 Code yet: Connection first; the call starts once it is set up.
@@ -198,7 +219,7 @@ export function V3App() {
 
   const onCallStarted = useCallback(() => setStartOnReady(false), []);
   const compacting = callLoaded ? callState.compacting : sendStatus.compacting;
-  const heldMessage = callLoaded ? callState.heldMessage : sendStatus.heldMessage;
+  const heldMessage = callLoaded && !callDown ? callState.heldMessage : sendStatus.heldMessage;
 
   return (
     <div ref={rootRef} className="v3" data-v3="" data-tab={tab}>
@@ -229,7 +250,7 @@ export function V3App() {
         ) : null}
       </main>
       {callLoaded ? (
-        <ErrorBoundary what="The call">
+        <ErrorBoundary what="The call" onError={onCallCrash} onRetry={retryCall}>
         <Suspense fallback={null}>
           <CallRuntime
             startOnReady={startOnReady}

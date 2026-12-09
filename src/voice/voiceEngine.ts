@@ -168,6 +168,12 @@ const HELD_SHOWS_MS = 10_000;
 const RECORDING_RETRY_MS = 3_000;
 // A recording whose transcript failed this often while live words transcribed fine stops holding the line.
 const RECORDING_STUCK_TRIES = 3;
+/**
+ * A recording still waiting for its words holds the words after it only this long, even while speech stays
+ * down: typed words never need speech (9 Dec: two failed recordings held "why does it not recover"
+ * on the phone from 7:58 to 18:07). It stays held and goes once speech is back.
+ */
+const RECORDING_HOLDS_LINE_MS = 60_000;
 // The user's newest words went this long ago and still aren't on the thread: replies stop waiting for them.
 const NEWEST_UNSEEN_MS = 5_000;
 // How often held words check whether the user has finished talking (coalesce.ts).
@@ -576,7 +582,8 @@ export function useVoiceEngine({
     for (const words of heldWords()) {
       if (words.recording === null) return words;
       const stuck =
-        words.recording.tries >= RECORDING_STUCK_TRIES && sttWorkedAtRef.current > words.at;
+        (words.recording.tries >= RECORDING_STUCK_TRIES && sttWorkedAtRef.current > words.at) ||
+        Date.now() - words.at > RECORDING_HOLDS_LINE_MS;
       if (!stuck) return undefined;
     }
     return undefined;
