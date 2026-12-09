@@ -1,6 +1,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { TEMPLATE_IDS as TEMPLATE_ID_LIST } from "../src/voice/templates/registry.ts";
 import { stateDir } from "./stateDir.mjs";
 
 /**
@@ -46,7 +47,8 @@ type Layout = {
 /** A tab, a round, a filter: anything bigger is a card keeping data, which belongs in its own file. */
 const MAX_VALUE = 16 * 1024;
 const MAX_TEMPLATE_CONFIG = 8 * 1024;
-const TEMPLATE_IDS = new Set(["todo", "chat", "image-gen", "video-gen"]);
+// Every built-in template the page can spawn (a missing one never reached other devices).
+const TEMPLATE_IDS: ReadonlySet<string> = new Set(TEMPLATE_ID_LIST);
 const TEMPLATE_CARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 

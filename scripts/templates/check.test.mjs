@@ -218,3 +218,24 @@ test("brain-cards.md and brain-files.md document all built-in template IDs", () 
     assert.match(text, /\[card template="/);
   }
 });
+
+test("canvasLayout keeps every registry template (a Topics card reaches every device)", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lalala-templates-all-"));
+  const prev = process.env.LALALA_CANVAS_FILE;
+  process.env.LALALA_CANVAS_FILE = NodePath.join(dir, "canvas.json");
+  try {
+    const all = Object.fromEntries(
+      TEMPLATE_IDS.map((id, index) => {
+        const instance = createTemplateInstance(id, { now: index });
+        return [instance.id, instance];
+      }),
+    );
+    const saved = saveCanvasCards({}, undefined, undefined, undefined, undefined, undefined, all);
+    assert.deepEqual(Object.keys(saved.templates).sort(), Object.keys(all).sort());
+    assert.equal(readCanvasLayout().templates.topics?.template, "topics");
+  } finally {
+    if (prev === undefined) delete process.env.LALALA_CANVAS_FILE;
+    else process.env.LALALA_CANVAS_FILE = prev;
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
