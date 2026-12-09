@@ -139,8 +139,11 @@ export function CallScreen({
       </span>
 
       <div className="v3-live">
-        <CallRoom engine={engine} />
-        <Said engine={engine} state={state} />
+        {/* The wave alone is centred; the caption hangs below it and grows down, never moving it (Tim, 9 Dec). */}
+        <div className="v3-stage" data-v3-stage="">
+          <CallRoom engine={engine} />
+          <Said engine={engine} state={state} />
+        </div>
       </div>
 
       <div className="v3-ctl">
