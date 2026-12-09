@@ -146,6 +146,9 @@ async function run(server, size) {
     const working = await chrome.page(`(() => { const w = document.querySelector("[data-v3-working]"); return { text: w.textContent.trim(), icon: !!w.querySelector("svg"), aria: w.getAttribute("aria-label") }; })()`);
     check(/^1m 0[5-9]s$/.test(first) && working.text !== first && /^1m \d\ds$/.test(working.text), `working clock ticks from the turn's start (${first} → ${working.text})`);
     check(working.icon && !/[a-z]{3,}/i.test(working.text), `icon and time only, no status words (${working.text})`);
+    // Centred over the composer (Tim, 9 Dec), in the gap above it, clear of its words and buttons.
+    const at = await chrome.page(`(() => { const w = document.querySelector("[data-v3-working]").getBoundingClientRect(); const c = document.querySelector("[data-v3-composer-frame]").getBoundingClientRect(); return { mid: w.left + w.width / 2, box: c.left + c.width / 2, bottom: w.bottom, top: c.top }; })()`);
+    check(Math.abs(at.mid - at.box) < 2 && at.bottom <= at.top, `working clock centred over the composer (${Math.round(at.mid)} vs ${Math.round(at.box)}, ${Math.round(at.bottom)} ≤ ${Math.round(at.top)})`);
     await chrome.screenshot(NodePath.join(SHOTS, `thread-${size.name}.png`));
     await ev(`applyBridgeEvent({ type: "active", value: false, since: null });`);
     await chrome.until(`!document.querySelector("[data-v3-working]")`, "the working clock going");

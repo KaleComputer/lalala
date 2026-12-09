@@ -753,11 +753,13 @@
   flex: none;
   font-size: 14px;
 }
-/* While the brain's turn runs: a spinner and its clock. It lies over the chat in the gap between the
-   last message and the composer (the foot holds it), so its coming and going moves no message. */
-.v3-working {
+/* While the brain's turn runs: a spinner and its clock, centred over the composer. It lies over the chat
+   in the gap between the last message and the composer (the foot holds it), so its coming and going
+   moves no message. */
+.v3-foot .v3-bottom > .v3-working {
   position: absolute;
-  left: 16px;
+  left: 50%;
+  transform: translateX(-50%);
   bottom: calc(100% + 6px);
   pointer-events: none;
   display: flex;
@@ -776,6 +778,10 @@
   to {
     transform: rotate(360deg);
   }
+}
+/* The jump button, a reply being written or waiting pictures take that gap: the clock goes above them. */
+.v3-bottom:has(.v3-jump, .v3-reply, .v3-atts) > .v3-working {
+  bottom: calc(100% + 62px);
 }
 
 /* A reply's quote on the user's plate: the message it answers, dim, before the words. */
@@ -1376,9 +1382,6 @@
   }
   .v3-bottom {
     padding: 6px 0 8px;
-  }
-  .v3-working {
-    left: 0;
   }
 }
 
