@@ -150,6 +150,23 @@ async function run(server, size) {
     const at = await chrome.page(`(() => { const w = document.querySelector("[data-v3-working]").getBoundingClientRect(); const c = document.querySelector("[data-v3-composer-frame]").getBoundingClientRect(); return { mid: w.left + w.width / 2, box: c.left + c.width / 2, bottom: w.bottom, top: c.top }; })()`);
     check(Math.abs(at.mid - at.box) < 2 && at.bottom <= at.top, `working clock centred over the composer (${Math.round(at.mid)} vs ${Math.round(at.box)}, ${Math.round(at.bottom)} ≤ ${Math.round(at.top)})`);
     await chrome.screenshot(NodePath.join(SHOTS, `thread-${size.name}.png`));
+    // The spinner stays put while the clock gains or loses a digit (Tim, 9 Dec: 9s → 10s shifted it).
+    const spinnerAt = async (text) => {
+      const end = Date.now() + 5_000;
+      while (Date.now() < end) {
+        const at = await chrome.page(`(() => { const w = document.querySelector("[data-v3-working]"); if (!w || w.textContent.trim() !== ${JSON.stringify(text)}) return null; const r = w.querySelector("span").getBoundingClientRect(); const o = w.getBoundingClientRect(); return { x: r.left, y: r.top, w: o.width }; })()`); // the svg spins, so its own box wobbles: where the text starts is where the spinner ends
+        if (at) return at;
+        await sleep(50);
+      }
+      throw new Error(`the clock never showed ${text}`);
+    };
+    for (const [from, to, back] of [["9s", "10s", 8_200], ["59s", "1m 00s", 58_200]]) {
+      await ev(`applyBridgeEvent({ type: "active", value: false, since: null });`);
+      await ev(`applyBridgeEvent({ type: "active", value: true, since: Date.now() - ${back} });`);
+      const a = await spinnerAt(from);
+      const b = await spinnerAt(to);
+      check(Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5, `the spinner stays put from ${from} to ${to} (${a.x.toFixed(1)} → ${b.x.toFixed(1)})`);
+    }
     await ev(`applyBridgeEvent({ type: "active", value: false, since: null });`);
     await chrome.until(`!document.querySelector("[data-v3-working]")`, "the working clock going");
     check(true, "the working clock goes when the turn ends");
