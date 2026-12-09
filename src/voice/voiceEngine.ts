@@ -105,6 +105,8 @@ import {
   reportPresent,
   trackSpoken,
 } from "./inbox/store";
+import { ANY_TOPIC_TAG } from "./topics/model";
+import { topicReplyFinished, topicsCall, trackTopicSpoken } from "./topics/store";
 
 // A LALALA_MODEL test run gets its own thread, so it never becomes the user's voice thread.
 const voiceThreadTitle = (config: VoiceConfig | null) =>
@@ -926,6 +928,7 @@ export function useVoiceEngine({
     sessionRef.current = null;
     setMuted(false);
     forgetSpoken();
+    topicsCall("end");
     endVoiceLogSession(why);
   });
 
@@ -1018,6 +1021,7 @@ export function useVoiceEngine({
     });
     startVoiceLogSession({ voice: replyVoice(), thread: voiceThread?.id ?? null });
     inboxCallStarted();
+    topicsCall("start");
     sessionRef.current = session;
     sessionStartedAtRef.current = Date.now();
     setCallLive(true);
@@ -1162,6 +1166,8 @@ export function useVoiceEngine({
       const marked = stripAudioTags(takeCards(item.text).text, item.streaming)
         // The away inbox's `[heard: …]` is never spoken (inbox/store.ts).
         .replace(ANY_HEARD_TAG, " ")
+        // Topic tags (topics/model.ts) are never spoken either.
+        .replace(ANY_TOPIC_TAG, " ")
         .replace(ABOUT_TOPIC_TAG, (_tag, card: string) => {
           const key = `${item.id}#${abouts++}`;
           let quiet = quietTopicsRef.current.get(key);
@@ -1216,6 +1222,7 @@ export function useVoiceEngine({
         if (supersededReply(startedAt, opensTopic(text), newestAt)) {
           finishedRef.current.add(item.id);
           replyFinished(item.id, item.text);
+          topicReplyFinished(item.id, item.text);
           voiceLog("brain", "reply.superseded", {
             text: text.slice(queued, queued + 140),
             spokenBefore: queued,
@@ -1268,10 +1275,12 @@ export function useVoiceEngine({
           part,
         );
         trackSpoken(item.id, spoken);
+        trackTopicSpoken(item.id, spoken);
       }
       if (item.streaming) continue;
       finishedRef.current.add(item.id);
       replyFinished(item.id, item.text);
+      topicReplyFinished(item.id, item.text);
       const withheld = withheldRef.current.get(item.id);
       if (withheld !== undefined) {
         withheldRef.current.delete(item.id);

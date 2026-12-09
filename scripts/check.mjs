@@ -69,6 +69,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("one thing at a time: one listed item per reply, outside results wait for a quiet talk (scripts/one-thing)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/one-thing/check.test.mjs"]);
 
+step("topics: tags, numbers, the Done fold, results attaching themselves, never spoken (scripts/topics)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/topics/check.test.mjs"]);
+
 step("a silent T3 socket is dropped and reconnected, a send into it never waits forever (scripts/dead-socket)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/dead-socket/check.test.mjs"]);
 

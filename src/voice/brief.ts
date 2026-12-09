@@ -4,11 +4,13 @@ import * as DateTime from "effect/DateTime";
 import cardsBrief from "./brain-cards.md?raw";
 import filesBrief from "./brain-files.md?raw";
 import inboxBrief from "./brain-inbox.md?raw";
+import topicsBrief from "./brain-topics.md?raw";
 import brainBrief from "./brain.md?raw";
 import { unansweredTag } from "./coalesce";
 import { heldTag } from "./oneThing";
 import { isFollowing } from "./follow";
 import { inboxTag } from "./inbox/store";
+import { topicsCardOn, topicsTag } from "./topics/store";
 import { delegatesTag, syncedSettings } from "./settingsStore";
 
 /**
@@ -23,10 +25,12 @@ const brief = () => {
   const inbox = syncedSettings().labs.awayInbox
     ? `\n${inboxBrief.replaceAll("{inbox}", inboxReadLine())}`
     : "";
+  // The topics' part only while a Topics card is on some canvas.
+  const topics = topicsCardOn() ? `\n${topicsBrief.replaceAll("{topics}", topicsReadLine())}` : "";
   const own = globalThis.__lalalaUserRules?.trim();
   return own
-    ? `${brainBrief}${host.trimEnd()}\n${inbox}\nThe user's own rules (these win where they differ)\n\n${own}\n`
-    : `${brainBrief}${host}${inbox}`;
+    ? `${brainBrief}${host.trimEnd()}\n${inbox}${topics}\nThe user's own rules (these win where they differ)\n\n${own}\n`
+    : `${brainBrief}${host}${inbox}${topics}`;
 };
 
 /** Where this host's brain reads the whole inbox: the app's route, or the file in its project. */
@@ -34,6 +38,12 @@ const inboxReadLine = () =>
   globalThis.__lalalaAdapters?.harness?.readFile
     ? "`.lalala/inbox.json` in this project"
     : `\`curl -s http://127.0.0.1:${import.meta.env.LALALA_PORT}/__lalala/t3/inbox\``;
+
+/** Where this host's brain reads the whole topics list: the app's route, or the file in its project. */
+const topicsReadLine = () =>
+  globalThis.__lalalaAdapters?.harness?.readFile
+    ? "`.lalala/topics.json` in this project"
+    : `\`curl -s http://127.0.0.1:${import.meta.env.LALALA_PORT}/__lalala/t3/topics\``;
 
 declare global {
   /** The user's own brain rules (src/voice/brain.user.md, gitignored), loaded lazily in the app. */
@@ -103,7 +113,8 @@ export function withBrief(text: string): {
  * `[canvas: Ideas (id c1x) · follow on · delegates: default effort=high fastMode=false]`.
  * Before it, what the brain wrote that he didn't hear, if anything (topicHold's unheardLines):
  * `[unheard: "Kokoro: done. It took ten…" · "Step two: open…"]`. Then their earlier messages the brain
- * hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the docs…"]`.
+ * hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the docs…"]`. With a Topics
+ * card, the topics line (topics/store.ts): `[topics: 3 open · 1 stt "Speech-to-text" working · …]`.
  */
 export function withCanvas(
   text: string,
@@ -120,7 +131,7 @@ export function withCanvas(
     unheard.length === 0
       ? ""
       : `[unheard: ${unheard.map((line) => `"${line.replace(/[[\]]/g, "")}"`).join(" · ")}]\n`;
-  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
+  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${topicsTag()}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
 }
 
 // Every-turn rules ride at the end of each message, so no compaction or model switch can bury them.

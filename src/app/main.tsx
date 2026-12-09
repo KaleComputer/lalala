@@ -27,9 +27,15 @@ globalThis.__lalalaLoadUserRules = () => (userRulesLoaded ??= import("./userRule
 // lalala.talk: this tab, paired with T3 Code itself. Here it pairs with this computer's T3 on its
 // own (./pairThisComputer.ts); Settings → Connection can pair another one. What lalala.talk does
 // through T3's files and terminal stays with this computer's own server here: layout and settings,
-// the brain's card files, the speech service and the away inbox.
-const { readFile: _projectFile, writeFile: _writeProjectFile, run: _terminal, inbox: _inbox, ...harness } =
-  pairedHarness;
+// the brain's card files, the speech service, the away inbox and the topics.
+const {
+  readFile: _projectFile,
+  writeFile: _writeProjectFile,
+  run: _terminal,
+  inbox: _inbox,
+  topics: _topics,
+  ...harness
+} = pairedHarness;
 installAdapters({
   storage: serverStorage,
   harness,

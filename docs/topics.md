@@ -1,6 +1,9 @@
-# Topics (Labs draft)
+# Topics
 
-Status: concept, nothing built. Mockups: [call](topics/topics-call.png),
+Status: the Topics card is built (mockup 2): the store and `[topic …]` tags (`src/voice/topics/`),
+the card (`src/voice/templates/TopicsCard.tsx`), the brain's rules (`src/voice/brain-topics.md`),
+the server's store (`/__lalala/t3/topics`), results attaching themselves and heard marks. The call
+rail and "update on all" are not built. Mockups: [call](topics/topics-call.png),
 [canvas card](topics/topics-card.png), [update on all](topics/topics-update-all.png).
 
 ## The idea
@@ -12,8 +15,9 @@ finished ones drop off. After you end a call and start a new one, the list is st
 you don't have to remember everything yourself. The brain also reads it, so it knows where each
 thing belongs.
 
-It is a Labs switch, **Topics**, off until you turn it on (`labs.topics`, beside `awayInbox` and
-`oneThing` in `settingsStore.ts`).
+There is no switch: placing the card turns it on (`[card template="topics" title="Topics"]`, or
+Canvases › + Template). The brain's topic rules and its `[topics: …]` line go out only while a
+Topics card is on some canvas.
 
 ## What a topic is
 

@@ -66,6 +66,10 @@ export const pairedHarness: HarnessAdapter = {
     if (!current?.inbox) return Promise.reject(new Error(UNPAIRED_TEXT));
     return current.inbox(change);
   },
+  topics(change) {
+    if (!current?.topics) return Promise.reject(new Error(UNPAIRED_TEXT));
+    return current.topics(change);
+  },
   settle() {
     if (!current?.settle) return Promise.reject(new Error(UNPAIRED_TEXT));
     return current.settle();

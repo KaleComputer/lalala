@@ -24,6 +24,7 @@ import {
   parseInbox,
   parseInboxChange,
 } from "../src/voice/inbox/capture.ts";
+import { applyTopicChange, parseTopicChange, parseTopics, syncTopics } from "../src/voice/topics/model.ts";
 import {
   isBrainDelegateThread,
   isShellThreadActive,
@@ -142,6 +143,22 @@ function saveInbox(inbox) {
   NodeFS.writeFileSync(`${file}.tmp`, JSON.stringify(inbox, null, 1));
   NodeFS.renameSync(`${file}.tmp`, file);
 }
+// The topics (src/voice/topics/model.ts), kept here so they fill while no page is open: the brain's
+// `[topic …]` tags from its replies, and results that come in for them through the inbox.
+const topicsFile = () => NodePath.join(stateDir(), "topics.json");
+const readTopicsFile = () => {
+  try {
+    return parseTopics(JSON.parse(NodeFS.readFileSync(topicsFile(), "utf8")));
+  } catch {
+    return parseTopics(null);
+  }
+};
+function saveTopics(topics) {
+  const file = topicsFile();
+  NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+  NodeFS.writeFileSync(`${file}.tmp`, JSON.stringify(topics, null, 1));
+  NodeFS.renameSync(`${file}.tmp`, file);
+}
 const labsOn = (name) => readSettings()?.labs?.[name] === true;
 
 // Without LALALA_THREAD_ID, the brain thread this checkout made (or found) for the paired T3.
@@ -205,6 +222,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
     titles: new Map(),
     environmentId: null,
     inbox: readInbox(),
+    topics: readTopicsFile(),
   };
   const listeners = new Set();
   // Pairing waits on these for the next hello, so it can answer with the outcome.
@@ -290,7 +308,23 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
     saveInbox(next);
     broadcast({ type: "inbox", inbox: inboxView() });
     digest.changed();
+    takeTopics();
   }
+  function setTopics(next) {
+    if (next === state.topics) return;
+    state.topics = next;
+    saveTopics(next);
+    broadcast({ type: "topics", topics: next });
+  }
+  // The brain's finished replies (their tags) and the inbox (results for linked threads, heard marks).
+  const takeTopics = () => {
+    const replies = [];
+    for (const { item } of state.rows.values()) {
+      if (item.type !== "assistant_message" || item.parentItemId !== null || item.streaming) continue;
+      replies.push({ id: item.id, text: item.text, at: item.startedAt ?? item.updatedAt });
+    }
+    setTopics(syncTopics(state.topics, replies, state.inbox));
+  };
   const inboxContext = {
     titleOf: (threadId) => state.titles.get(threadId) ?? null,
     linkOf: (threadId) =>
@@ -312,7 +346,10 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
     state.rows.set(row.item.id, row);
     while (state.rows.size > MAX_ROWS) state.rows.delete(state.rows.keys().next().value);
     broadcast({ type: "row", row });
-    if (touchesInbox(row)) takeInbox();
+    if (touchesInbox(row)) {
+      takeInbox();
+      takeTopics();
+    }
   }
 
   async function connect() {
@@ -370,6 +407,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
               state.connected = true;
               state.error = null;
               takeInbox();
+              takeTopics();
               broadcast(hello());
             } else if (chunk.kind === "event") {
               const { type, payload } = chunk.event;
@@ -856,6 +894,23 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
               const change = parseInboxChange(JSON.parse(raw || "{}"));
               if (change) setInbox(applyInboxChange(state.inbox, change));
               json(res, 200, inboxView());
+            })
+            .catch((error) => json(res, 400, { error: error.message }));
+          return;
+        }
+        // The topics: the brain reads them (`curl -s 127.0.0.1:<port>/__lalala/t3/topics`), the Topics card
+        // shows and changes them (Done, Drop, heard, a call's start and end).
+        if (path === `${PREFIX}/topics` && req.method === "GET") {
+          json(res, 200, state.topics);
+          return;
+        }
+        if (path === `${PREFIX}/topics` && req.method === "POST") {
+          readBody(req)
+            .then((raw) => {
+              const change = parseTopicChange(JSON.parse(raw || "{}"));
+              if (!change) return json(res, 400, { error: "not a topics change" });
+              setTopics(applyTopicChange(state.topics, change));
+              json(res, 200, state.topics);
             })
             .catch((error) => json(res, 400, { error: error.message }));
           return;

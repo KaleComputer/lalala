@@ -17,6 +17,15 @@ import {
   mergeInbox,
   parseInbox,
 } from "../../inbox/capture";
+import { topicsCardOn } from "../../topics/cardOn";
+import {
+  type TopicChange,
+  type TopicReply,
+  type Topics,
+  applyTopicChange,
+  parseTopics,
+  syncTopics,
+} from "../../topics/model";
 import { isLocalOrigin } from "../../pairing";
 import { syncedSettings } from "../../settingsStore";
 import {
@@ -203,6 +212,19 @@ function readLocalInbox(threadId: string): Inbox {
   }
 }
 
+// The topics (topics/model.ts): only lalala.talk's tab keeps them (the app's server keeps its own),
+// here and in the brain's project so the brain reads the same list. Only while a Topics card is on.
+const KEEPS_TOPICS = import.meta.env?.LALALA_HOST === "site";
+const TOPICS_FILE = ".lalala/topics.json";
+const topicsKey = (threadId: string) => `lalala:topics:${threadId}`;
+function readLocalTopics(threadId: string): Topics {
+  try {
+    return parseTopics(JSON.parse(localStorage.getItem(topicsKey(threadId)) ?? "null"));
+  } catch {
+    return parseTopics(null);
+  }
+}
+
 /** A chat picture's thumbnail: as wide as a phone's column, made here; null when it is small already. */
 async function thumbnailOf(blob: Blob, url: string): Promise<Blob | null> {
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
@@ -250,6 +272,7 @@ export function browserHarness(): HarnessAdapter {
     titles: new Map<string, string>(),
     environmentId: null as string | null,
     inbox: parseInbox(null),
+    topics: null as Topics | null,
     // Secret cards waiting in any thread, by turn item id; the waiting card each thread's shell
     // names, by thread id; the brain's running delegates followed for their cards (T3 leaves a
     // subagent's turn items out of the shell stream), by thread id.
@@ -337,6 +360,7 @@ export function browserHarness(): HarnessAdapter {
   // VoiceHost matches the bridge's workspace with its config's; the thread is the whole workspace here.
   const workspaceRoot = brain ? `t3:${brain.threadId}` : null;
   if (brain) state.inbox = readLocalInbox(brain.threadId);
+  if (brain && KEEPS_TOPICS) state.topics = readLocalTopics(brain.threadId);
   const inboxView = () => ({ ...state.inbox, digest: false });
   const emit = (event: unknown) => {
     for (const listener of listeners) listener(event);
@@ -387,6 +411,42 @@ export function browserHarness(): HarnessAdapter {
       // The next change writes it again.
     }
   }
+  let topicsTimer: ReturnType<typeof setTimeout> | undefined;
+  const setTopics = (next: Topics) => {
+    if (next === state.topics || brain === null || state.topics === null) return;
+    state.topics = next;
+    try {
+      localStorage.setItem(topicsKey(brain.threadId), JSON.stringify(next));
+    } catch {
+      // No storage: the project's file still has it.
+    }
+    emit({ type: "topics", topics: next });
+    clearTimeout(topicsTimer);
+    topicsTimer = setTimeout(() => void writeTopics(), INBOX_WRITE_MS);
+  };
+  async function writeTopics() {
+    if (!socket?.open || state.topics === null || !topicsCardOn()) return;
+    try {
+      const link = socket;
+      await link.request("projects.writeFile", {
+        cwd: await rootOf(link),
+        relativePath: TOPICS_FILE,
+        contents: JSON.stringify(state.topics, null, 1),
+      });
+    } catch {
+      // The next change writes it again.
+    }
+  }
+  /** The brain's finished replies' tags and the inbox's results into the topics. */
+  const takeTopics = () => {
+    if (state.topics === null) return;
+    const replies: TopicReply[] = [];
+    for (const { item } of state.rows.values()) {
+      if (item.type !== "assistant_message" || item.parentItemId !== null || item.streaming) continue;
+      replies.push({ id: item.id, text: item.text, at: item.startedAt ?? item.updatedAt });
+    }
+    setTopics(syncTopics(state.topics, replies, state.inbox));
+  };
   const emitAsks = () => emit({ type: "asks", asks: [...state.asks.values()] });
   const forgetAsks = () => {
     for (const stop of state.delegates.values()) stop();
@@ -489,6 +549,7 @@ export function browserHarness(): HarnessAdapter {
     context: context(),
     agents: tracker.view(),
     inbox: inboxView(),
+    ...(state.topics ? { topics: state.topics } : {}),
     asks: [...state.asks.values()],
   });
   // The first capture in this browser and project finds what the thread already holds: that came
@@ -496,6 +557,7 @@ export function browserHarness(): HarnessAdapter {
   const takeInbox = (seed = false) => {
     const next = captureInbox(state.inbox, state.rows.values(), inboxContext);
     setInbox(seed ? applyInboxChange(next, { heard: "all" }) : next);
+    takeTopics();
   };
   // Once per connection: server config for links/shell flags, live shell stream for running
   // delegates and titles, and the project's away-inbox file.
@@ -925,6 +987,11 @@ export function browserHarness(): HarnessAdapter {
     async inbox(change: InboxChange | { readonly call: true }) {
       if ("call" in change) return;
       setInbox(applyInboxChange(state.inbox, change));
+      takeTopics();
+    },
+    async topics(change: TopicChange) {
+      if (state.topics === null) throw new Error("Not paired with T3 Code yet");
+      setTopics(applyTopicChange(state.topics, change));
     },
     async settle() {
       if (brain === null) throw new Error("Not paired with T3 Code yet");

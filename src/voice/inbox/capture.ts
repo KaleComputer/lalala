@@ -70,7 +70,7 @@ type RawItem = {
   readonly summary?: string;
 };
 
-const CONTROL_TAG = /\[(?:new topic|about|focus|tidy|settle|streamer|heard|card|audio)\b[^\]]*\]/gi;
+const CONTROL_TAG = /\[(?:new topic|topic(?=\s)|about|focus|tidy|settle|streamer|heard|card|audio)\b[^\]]*\]/gi;
 const AUDIO_MD_EMBED = /!\[[^\]]*\]\([^)\s]+\.(?:mp3|wav|ogg|opus|m4a|aac|flac|webm|aiff?)(?:[?#][^)\s]*)?\)/gi;
 
 const oneLine = (text: string, max: number) => {

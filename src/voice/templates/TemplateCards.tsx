@@ -39,6 +39,7 @@ import {
   type VideoDuration,
   type VideoMotion,
 } from "./registry";
+import { TopicsTemplateCard } from "./TopicsCard";
 import "./templateCards.css";
 
 const formatClock = (epochMs: number) =>
@@ -889,6 +890,8 @@ function TemplateBody(props: { readonly instance: TemplateInstance }) {
       return <ImageGenTemplateCard instance={props.instance} />;
     case "video-gen":
       return <VideoGenTemplateCard instance={props.instance} />;
+    case "topics":
+      return <TopicsTemplateCard instance={props.instance} />;
   }
 }
 

@@ -1,4 +1,5 @@
 import type { InboxChange } from "../inbox/capture";
+import type { TopicChange } from "../topics/model";
 
 /**
  * What differs between the lalala app and lalala.talk, picked once at startup: everything else
@@ -44,6 +45,8 @@ export type HarnessAdapter = {
   run?(command: string): Promise<void>;
   /** Marks the away inbox (it arrives in the events as `inbox`); `call` says the user is here. */
   inbox?(change: InboxChange | { readonly call: true }): Promise<void>;
+  /** Changes the topics (they arrive in the events as `topics`); only where the tab keeps them. */
+  topics?(change: TopicChange): Promise<void>;
   /** Settles the active T3 brain thread (same as T3 Code's thread.settle). */
   settle?(): Promise<void>;
   /** The paired T3 Code's address, null while unpaired. */

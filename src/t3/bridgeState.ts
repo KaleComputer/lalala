@@ -1,6 +1,7 @@
 import type { AgentRun } from "../voice/agents/model";
 import type { VoiceBrainContext } from "../voice/brainCompaction";
 import type { Inbox } from "../voice/inbox/capture";
+import type { Topics } from "../voice/topics/model";
 import type { OrchestrationV2ProjectedTurnItem } from "./contracts";
 
 export type BridgeShell = {
@@ -40,6 +41,8 @@ export type BridgeState = {
   readonly agents: ReadonlyArray<AgentRun>;
   /** The away inbox (Labs), as the harness keeps it; `digest`: the app can send its digest. */
   readonly inbox: Inbox & { readonly digest?: boolean };
+  /** The topics, when the tab's harness keeps them (lalala.talk; the app's server keeps its own). */
+  readonly topics?: Topics;
 };
 
 export type BridgeEvent = {
@@ -57,6 +60,7 @@ export type BridgeEvent = {
   readonly since?: number | null;
   readonly context?: VoiceBrainContext | null;
   readonly inbox?: BridgeState["inbox"];
+  readonly topics?: Topics;
 };
 
 export const INITIAL_BRIDGE_STATE: BridgeState = {
@@ -84,10 +88,14 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
       asks: event.asks ?? [],
       agents: event.agents ?? [],
       inbox: event.inbox ?? current.inbox,
+      ...((event.topics ?? current.topics) ? { topics: event.topics ?? current.topics } : {}),
     };
   }
   if (event.type === "agents") {
     return { ...current, agents: event.agents ?? [] };
+  }
+  if (event.type === "topics" && event.topics) {
+    return { ...current, topics: event.topics };
   }
   if (event.type === "inbox") {
     return { ...current, inbox: event.inbox ?? current.inbox };

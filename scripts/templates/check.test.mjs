@@ -24,9 +24,9 @@ import {
 } from "../../src/voice/templates/registry.ts";
 import { readCanvasLayout, saveCanvasCards } from "../../vite/canvasLayout.ts";
 
-test("registry exposes todo, chat, image-gen, and video-gen templates with aliases", () => {
-  assert.deepEqual([...TEMPLATE_IDS], ["todo", "chat", "image-gen", "video-gen"]);
-  assert.equal(CARD_TEMPLATES.length, 4);
+test("registry exposes todo, chat, image-gen, video-gen and topics templates with aliases", () => {
+  assert.deepEqual([...TEMPLATE_IDS], ["todo", "chat", "image-gen", "video-gen", "topics"]);
+  assert.equal(CARD_TEMPLATES.length, 5);
   for (const id of TEMPLATE_IDS) {
     assert.equal(isTemplateId(id), true);
     const meta = getTemplate(id);

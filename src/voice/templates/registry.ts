@@ -1,5 +1,5 @@
 /**
- * Built-in card templates (Todo list, Quick Chat, Image Gen, Video Gen): metadata, instance
+ * Built-in card templates (Todo list, Quick Chat, Image Gen, Video Gen, Topics): metadata, instance
  * creation, sanitization, prompt builders, and thin runtime bridges onto the canvas's existing
  * `__lalalaSendTyped`, `__lalalaLog`, and `cards/<id>.data.json` patterns.
  *
@@ -7,7 +7,7 @@
  * parser, layout persistence, and Node unit tests all share one source of truth.
  */
 
-export const TEMPLATE_IDS = ["todo", "chat", "image-gen", "video-gen"] as const;
+export const TEMPLATE_IDS = ["todo", "chat", "image-gen", "video-gen", "topics"] as const;
 export type TemplateId = (typeof TEMPLATE_IDS)[number];
 export type TemplateCategory = "productivity" | "conversation" | "media";
 
@@ -125,6 +125,17 @@ export const CARD_TEMPLATES: readonly TemplateMeta[] = [
     defaultSize: { w: 420, h: 500 },
     aliases: ["video-gen", "videogen", "video", "videos", "clip", "clips"],
     voiceHints: ["open video gen", "spawn a video generator"],
+  },
+  {
+    id: "topics",
+    name: "Topics",
+    shortLabel: "Topics",
+    description: "Everything you and the brain work on, numbered, so nothing is forgotten.",
+    category: "productivity",
+    defaultTitle: "Topics",
+    defaultSize: { w: 560, h: 680 },
+    aliases: ["topics", "topic-list", "topics-list"],
+    voiceHints: ["show the topics", "add the topics card"],
   },
 ];
 

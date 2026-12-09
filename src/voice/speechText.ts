@@ -4,6 +4,8 @@ export function speakableText(text: string): string {
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/\[audio(?:\b[^\]]*|:[^\]]*)\]/gi, " ")
+    // The brain's topic tags (topics/model.ts) are never said.
+    .replace(/\[topic\s[^\]]*\]/gi, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+\.)\s+/gm, "")
     .replace(/[*_~>|]/g, "")
