@@ -80,7 +80,7 @@ test("virtualList keeps rendered slice bounded across 1,000 entries and updates 
 // clock, route and wave. The app's modules load through scripts/v3/resolve.mjs (Vite's resolution).
 await import("./resolve.mjs");
 const { chatEntries, replyCards } = await import("../../src/voice/v3/chatModel.ts");
-const { groupFleets, splitTitle, tallyFleets, runTime, runClock, deskTree, phoneTree } = await import("../../src/voice/v3/fleets.ts");
+const { groupFleets, splitTitle, tallyFleets, runTime, runClock, deskTree, phoneTree, treeRows, allRuns } = await import("../../src/voice/v3/fleets.ts");
 const factories = await import("../../src/voice/v3/factories.ts");
 const { callClock, callState, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
 const { roomNote, presenceState, INFO_MOTION, downloadFill } = await import("../../src/voice/voiceRoomState.ts");
@@ -268,6 +268,50 @@ test("fleets: tabular times, queued and done", () => {
   const byTitle = Object.fromEntries(fleet.runs.map((run) => [run.title, runTime(run, NOW)]));
   assert.deepEqual(byTitle, { One: "02:14", Two: "08:41", Three: "queued" });
   assert.equal(runClock(3_725_000), "1:02:05");
+});
+
+test("fleets: sub-agents nest under the thread that started them, each with its own state", () => {
+  const fleets = groupFleets(
+    [
+      { ...agent("voice", "voice (lalala.talk)", "running", "Waiting on assassin game plan", 300) },
+      { ...agent("plan", "assassin game plan", "running", "Editing plan.md", 120), parentId: "voice", model: "claude-opus-5-5" },
+      { ...agent("art", "Concept art", "waiting", "Waiting for secret: fal key", 60), parentId: "plan" },
+      { ...agent("old", "Read the brief", "completed", null, 900, 600), parentId: "voice" },
+      { ...agent("far", "Remote build", "running", "On a linked machine", 30), parentId: "voice", remote: true },
+      { ...agent("lost", "Orphan worker", "running", null, 10), parentId: "nobody" },
+    ],
+    [],
+  );
+  const voice = allRuns(fleets).find((run) => run.id === "voice");
+  assert.equal(voice.state, "run", "the parent's own state, not its children's");
+  assert.deepEqual(voice.children.map((run) => [run.id, run.state]), [["plan", "run"], ["far", "run"], ["old", "done"]]);
+  assert.deepEqual(voice.children[0].children.map((run) => [run.id, run.state]), [["art", "ask"]]);
+  assert.equal(voice.children[0].model, "claude-opus-5-5");
+  assert.equal(voice.children[1].remote, true);
+  assert.ok(fleets.some((fleet) => fleet.runs[0].id === "lost"), "a sub-agent whose parent isn't listed stands alone");
+  assert.equal(fleets.find((fleet) => fleet.runs[0].id === "voice").state, "ask", "the fleet shows its most pressing run");
+  assert.deepEqual(tallyFleets(fleets), { working: 4, needsYou: 1, queued: 0, done: 1, failed: 0 });
+
+  const rows = treeRows(fleets.find((fleet) => fleet.runs[0].id === "voice").runs, new Set());
+  assert.deepEqual(rows.map((row) => [row.kind === "run" ? row.run.id : "more", row.depth, row.parent]), [
+    ["voice", 0, -1], ["plan", 1, 0], ["art", 2, 1], ["far", 1, 0], ["old", 1, 0],
+  ]);
+  const desk = deskTree([{ runs: rows }], 1380);
+  assert.equal(desk.runs[0][2].x > desk.runs[0][1].x && desk.runs[0][1].x > desk.runs[0][0].x, true, "indented by depth");
+  assert.equal(desk.wires.length, 1 + 4 + 1 + 1, "fleet→top run, one per sub-agent, you→lalala, lalala→fleet");
+  for (const d of desk.wires) assert.match(d, /^M\d+(\.\d+)? \d+(\.\d+)?([HV]\d+(\.\d+)?)+$/);
+});
+
+test("fleets: a parent with many sub-agents folds them to a count, unless unfolded or one is open", () => {
+  const kids = Array.from({ length: 7 }, (_, i) => ({ ...agent(`k${i}`, `Worker ${i}`, "running", null, 100 - i), parentId: "lead" }));
+  const fleets = groupFleets([agent("lead", "Lead", "running", null, 200), ...kids], []);
+  const folded = treeRows(fleets[0].runs, new Set());
+  assert.equal(folded.filter((row) => row.kind === "run").length, 1 + 3);
+  assert.deepEqual(folded.at(-1), { kind: "more", of: "lead", hidden: 4, depth: 1, parent: 0 });
+  const open = treeRows(fleets[0].runs, new Set(["lead"]));
+  assert.equal(open.filter((row) => row.kind === "run").length, 1 + 7);
+  assert.equal(open.at(-1).hidden, 0);
+  assert.equal(treeRows(fleets[0].runs, new Set(), "k6").filter((row) => row.kind === "run").length, 1 + 7, "the open one stays in view");
 });
 
 test("fleets: the trees' wires are right-angled and join every fleet and agent", () => {

@@ -252,6 +252,51 @@
   padding: 8px 0 12px;
 }
 
+/* A sub-agent: indented under the run that started it, an L-shaped wire to it on the phone. */
+.v3-run[data-depth] {
+  position: relative;
+  min-height: 44px;
+  padding-left: calc(var(--depth) * 18px + 4px);
+}
+.v3-run[data-depth]::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--depth) * 18px - 11px);
+  top: 0;
+  width: 8px;
+  height: 50%;
+  border-left: 1px solid var(--v3-line);
+  border-bottom: 1px solid var(--v3-line);
+  pointer-events: none;
+}
+.v3-run[data-depth] p {
+  font-size: 13.5px;
+}
+.v3-run[data-remote] {
+  cursor: default;
+}
+.v3-run-model {
+  margin-right: 6px;
+  padding: 0 4px;
+  outline: 1px solid var(--v3-line-soft);
+  outline-offset: -1px;
+  color: var(--v3-ink-dim);
+}
+.v3-run-more {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 0 0 calc(var(--depth) * 18px + 23px);
+  text-align: left;
+  font: 400 10.5px/1 var(--v3-fm);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--v3-ink-faint);
+  border-bottom: 1px solid color-mix(in srgb, var(--v3-red) 10%, transparent);
+}
+.v3-run-more:hover {
+  color: var(--v3-ink);
+}
+
 /* ── the desktop's tree: three columns in a plate that fills the room ── */
 .v3-tree-desk {
   flex: 1 1 auto;
@@ -284,6 +329,25 @@
 }
 .v3-tree-desk .v3-run:hover {
   background: color-mix(in srgb, var(--v3-ink) 6%, var(--v3-deep));
+}
+.v3-tree-desk .v3-run[data-depth] {
+  padding: 0 14px;
+}
+.v3-tree-desk .v3-run[data-depth]::before {
+  content: none;
+}
+.v3-tree-desk .v3-run[data-depth] p small {
+  margin-top: 3px;
+}
+.v3-tree-desk .v3-run[data-remote] {
+  outline-style: dashed;
+}
+.v3-tree-desk .v3-run-more {
+  min-height: 0;
+  padding: 0 14px;
+  border: 0;
+  outline: 1px dashed var(--v3-line-soft);
+  outline-offset: -1px;
 }
 .v3-tree-ask {
   position: sticky;

@@ -26,6 +26,16 @@ export type AgentRun = {
   readonly link: string | null;
   /** Linked canvas card id (from `[about: <id>]`), when known. */
   readonly card: string | null;
+  /** The thread that started this one (a sub-agent's parent), or null/absent for a first-level thread. */
+  readonly parentId?: string | null;
+  /** The model it runs on ("claude-opus-5-5"), when the shell names one. */
+  readonly model?: string | null;
+  /**
+   * Known only from its parent's pending sub-agent tasks: no shell of its own here yet (a delegate on a
+   * linked machine, or one whose shell hasn't arrived). `remote` when there is no local thread to open.
+   */
+  readonly pending?: true;
+  readonly remote?: boolean;
 };
 
 export type RawPendingBackgroundTask = {
@@ -50,10 +60,15 @@ export type RawDelegateThread = {
   readonly settledAt?: string | null;
   readonly archivedAt?: string | null;
   readonly deletedAt?: string | null;
-  readonly pendingRuntimeRequest?: { readonly id?: string | null; readonly kind?: string | null } | null;
+  readonly pendingRuntimeRequest?: {
+    readonly id?: string | null;
+    readonly kind?: string | null;
+    readonly blocking?: boolean;
+  } | null;
   readonly pendingBackgroundTasks?: ReadonlyArray<RawPendingBackgroundTask> | null;
   readonly latestRunStatus?: string | null;
   readonly runtime?: { readonly status?: string | null } | null;
+  readonly modelSelection?: { readonly model?: unknown } | null;
   readonly parentThreadId?: string | null;
   readonly relationshipToParent?: string | null;
   readonly lineage?: {
@@ -158,6 +173,8 @@ const WAIT_TYPES = new Set([
   "question",
 ]);
 const TRANSIENT_STEPS = new Set(["Thinking…", "Writing reply…", "Retrying…"]);
+/** A step that only says what a thread waits on: dropped once it runs again or ends. */
+const isWaitStep = (step: string) => step.startsWith("Waiting for ") || step.startsWith("Waiting on ");
 
 const clip = (text: string, max = MAX_STEP_CHARS): string => {
   const line = text.replace(/\s+/g, " ").trim();
@@ -424,6 +441,26 @@ export function subagentThreadIdOf(item: RawSubagentTurnItem | null | undefined)
   return null;
 }
 
+/** The thread a sub-agent belongs to, or null for a first-level thread (forks stand alone). */
+export function parentThreadIdOf(thread: RawDelegateThread | null | undefined): string | null {
+  if (!thread) return null;
+  const relationship = thread.lineage?.relationshipToParent ?? thread.relationshipToParent;
+  if (relationship !== "subagent") return null;
+  return firstString(thread.lineage?.parentThreadId, thread.parentThreadId);
+}
+
+const modelOf = (thread: RawDelegateThread): string | null => firstString(thread.modelSelection?.model);
+
+/** What a thread held open by its background work waits on: "Waiting on Fix the login bug". */
+function waitStep(tasks: ReadonlyArray<RawPendingBackgroundTask>): string {
+  const subagents = tasks.filter((task) => task?.kind === "subagent");
+  if (subagents.length > 1) return `Waiting on ${subagents.length} sub-agents`;
+  const only = subagents[0] ?? (tasks.length === 1 ? tasks[0] : null);
+  if (only == null) return `Waiting on ${tasks.length} background jobs`;
+  const what = firstString(only.description) ?? (only.kind === "subagent" ? "a sub-agent" : "a background job");
+  return clip(`Waiting on ${what}`);
+}
+
 /**
  * Projects a T3 shell thread update into its `AgentRun` entry.
  * Preserves existing `startedAt`, `step`, and `card` while updating live/finished status.
@@ -439,8 +476,11 @@ export function projectDelegateShell(
   const active = isShellThreadActive(thread);
   const updatedAt = firstString(thread.updatedAt, prev?.updatedAt) ?? nowIso;
 
+  const family = { parentId: parentThreadIdOf(thread), model: modelOf(thread) ?? prev?.model ?? null };
+
   if (active) {
-    const waitingPrompt = thread.pendingRuntimeRequest != null;
+    // Only a blocking prompt (a secret, an approval, a question) waits on the user.
+    const waitingPrompt = thread.pendingRuntimeRequest != null && thread.pendingRuntimeRequest.blocking !== false;
     const runningNow =
       thread.activeRunId != null ||
       (typeof thread.activityRunStatus === "string" &&
@@ -448,22 +488,19 @@ export function projectDelegateShell(
       (!thread.settledAt &&
         typeof thread.status === "string" &&
         normalizeRunStatus(thread.status) === "running");
-    const waitingBackground = !runningNow && isShellThreadWaiting(thread);
-    const status: AgentStatus = waitingPrompt || waitingBackground ? "waiting" : "running";
+    // Held open by its sub-agents or an awaited background job: still its own run, working, never
+    // "queued" or "needs you" (that mixed a parent up with its children).
+    const tasks = Array.isArray(thread.pendingBackgroundTasks) ? thread.pendingBackgroundTasks : [];
+    const waitingOnWork = !runningNow && !waitingPrompt && tasks.length > 0;
+    const waitingOther = !runningNow && !waitingPrompt && !waitingOnWork && isShellThreadWaiting(thread);
+    const status: AgentStatus = waitingPrompt || waitingOther ? "waiting" : "running";
     const startedAt =
       firstString(thread.activityRunStartedAt) ??
       (prev && isActiveAgent(prev) && prev.status === status
         ? prev.startedAt
         : firstString(thread.latestRunStartedAt, thread.updatedAt, thread.createdAt) ?? nowIso);
-    const bgStep = waitingBackground
-      ? firstString(thread.pendingBackgroundTasks?.[0]?.description)
-      : null;
-    const step =
-      prev && isActiveAgent(prev)
-        ? (prev.step ?? (bgStep ? clip(bgStep) : null))
-        : bgStep
-          ? clip(bgStep)
-          : null;
+    const kept = prev && isActiveAgent(prev) && prev.step && !prev.step.startsWith("Waiting on ") ? prev.step : null;
+    const step = waitingOnWork ? waitStep(tasks) : kept;
     return {
       id: thread.id,
       title,
@@ -474,6 +511,7 @@ export function projectDelegateShell(
       updatedAt,
       link: resolvedLink,
       card: prev?.card ?? null,
+      ...family,
     };
   }
 
@@ -496,7 +534,7 @@ export function projectDelegateShell(
     firstString(thread.latestRunStartedAt, prev?.startedAt, thread.createdAt, thread.updatedAt) ??
     completedAt;
   const step =
-    prev?.step && !TRANSIENT_STEPS.has(prev.step) && !prev.step.startsWith("Waiting for ")
+    prev?.step && !TRANSIENT_STEPS.has(prev.step) && !isWaitStep(prev.step)
       ? prev.step
       : null;
 
@@ -510,6 +548,7 @@ export function projectDelegateShell(
     updatedAt: firstString(thread.updatedAt, completedAt) ?? completedAt,
     link: resolvedLink,
     card: prev?.card ?? null,
+    ...family,
   };
 }
 
@@ -534,6 +573,103 @@ export function projectTopLevelThreadShell(
   return projectDelegateShell(prev, { ...thread, title }, link, nowIso);
 }
 
+/**
+ * Projects any shell thread the Agents tab shows: a titled first-level thread (gone once settled),
+ * or a sub-agent under the thread that started it (kept when done; `listAgents` decides how long).
+ * Null for archived or deleted threads and untitled first-level ones.
+ */
+export function projectShellThread(
+  prev: AgentRun | undefined,
+  thread: RawDelegateThread,
+  link: string | null,
+  nowIso = new Date().toISOString(),
+): AgentRun | null {
+  if (thread.archivedAt != null || thread.deletedAt != null) return null;
+  if (parentThreadIdOf(thread) === null) return projectTopLevelThreadShell(prev, thread, link, nowIso);
+  const title =
+    firstString(
+      hasSpecificThreadTitle(thread.title) ? thread.title : null,
+      hasSpecificThreadTitle(prev?.title) ? prev?.title : null,
+      thread.title,
+    ) ?? "Sub-agent";
+  return projectDelegateShell(prev, { ...thread, title }, link, nowIso);
+}
+
+/**
+ * A parent's pending sub-agent tasks as placeholder children, for delegates with no shell here: one
+ * on a linked machine (no child thread id), or one whose shell hasn't arrived yet. A placeholder its
+ * parent no longer lists is done. Changes `agents` in place; true when something changed.
+ */
+export function projectPendingChildren(
+  agents: Map<string, AgentRun>,
+  parent: RawDelegateThread,
+  linkOf: (threadId: string) => string | null,
+  nowIso = new Date().toISOString(),
+): boolean {
+  const tasks = isShellThreadActive(parent) && Array.isArray(parent.pendingBackgroundTasks) ? parent.pendingBackgroundTasks : [];
+  const seen = new Set<string>();
+  let changed = false;
+  for (const task of tasks) {
+    if (task?.kind !== "subagent") continue;
+    const childId = firstString(task.childThreadId);
+    const taskId = firstString(task.taskId);
+    const id = childId ?? (taskId ? `task:${taskId}` : null);
+    if (id === null) continue;
+    seen.add(id);
+    const existing = agents.get(id);
+    if (existing !== undefined && existing.pending !== true) continue;
+    const next: AgentRun = {
+      id,
+      title: firstString(task.description, existing?.title) ?? "Sub-agent",
+      status: "running",
+      step: childId === null ? "On a linked machine" : null,
+      startedAt: existing?.startedAt ?? nowIso,
+      completedAt: null,
+      updatedAt: existing?.updatedAt ?? nowIso,
+      link: childId === null ? null : linkOf(childId),
+      card: null,
+      parentId: parent.id,
+      model: existing?.model ?? null,
+      pending: true,
+      remote: childId === null,
+    };
+    if (existing === undefined || JSON.stringify(existing) !== JSON.stringify(next)) {
+      agents.set(id, next);
+      changed = true;
+    }
+  }
+  for (const [id, agent] of agents) {
+    if (agent.pending !== true || agent.parentId !== parent.id || seen.has(id) || !isActiveAgent(agent)) continue;
+    agents.set(id, { ...agent, status: "completed", completedAt: nowIso, updatedAt: nowIso, step: null });
+    changed = true;
+  }
+  return changed;
+}
+
+/** How long a finished sub-agent stays in the tree (dimmed) after it ends. */
+export const CHILD_DONE_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * The Agents tab's list: first-level threads as `sortAgents` keeps them, each with its whole family
+ * of sub-agents (outside the cap). A finished sub-agent leaves after `CHILD_DONE_MS` or with its
+ * parent; a running one whose parent left stands alone. Drops what leaves from `agents` too.
+ */
+export function listAgents(agents: Map<string, AgentRun>, now = Date.now(), max = DEFAULT_MAX_AGENTS): AgentRun[] {
+  for (const [id, agent] of agents) {
+    if (!agent.parentId || isActiveAgent(agent)) continue;
+    const ended = timeMs(agent.completedAt ?? agent.updatedAt);
+    if (!agents.has(agent.parentId) || (ended > 0 && now - ended > CHILD_DONE_MS)) agents.delete(id);
+  }
+  const all = sortAgents(agents.values(), Number.MAX_SAFE_INTEGER);
+  const rootOf = (agent: AgentRun) => {
+    let at = agent;
+    for (let hops = 0; at.parentId && agents.has(at.parentId) && hops < 32; hops += 1) at = agents.get(at.parentId)!;
+    return at.id;
+  };
+  const tops = new Set(sortAgents(all.filter((agent) => !agent.parentId || !agents.has(agent.parentId)), max).map((agent) => agent.id));
+  return all.filter((agent) => tops.has(rootOf(agent)));
+}
+
 /** Projects a delegate's `run.created` / `run.updated` event onto its `AgentRun`. */
 export function projectDelegateRun(
   prev: AgentRun,
@@ -552,7 +688,7 @@ export function projectDelegateRun(
     : firstString(run.completedAt, prev.completedAt, run.updatedAt) ?? nowIso;
   const updatedAt = firstString(run.updatedAt, run.completedAt, prev.updatedAt) ?? nowIso;
   const step =
-    !active && prev.step && (TRANSIENT_STEPS.has(prev.step) || prev.step.startsWith("Waiting for "))
+    !active && prev.step && (TRANSIENT_STEPS.has(prev.step) || isWaitStep(prev.step))
       ? null
       : prev.step;
   return {
@@ -629,7 +765,7 @@ export function projectBrainSubagentItem(
 
   const completedAt = firstString(item.completedAt, item.updatedAt, prev?.completedAt) ?? nowIso;
   const step =
-    prev?.step && !TRANSIENT_STEPS.has(prev.step) && !prev.step.startsWith("Waiting for ")
+    prev?.step && !TRANSIENT_STEPS.has(prev.step) && !isWaitStep(prev.step)
       ? prev.step
       : null;
 
@@ -812,7 +948,7 @@ export function projectBrainNotificationAgents(
     }
 
     const step =
-      existing?.step && !TRANSIENT_STEPS.has(existing.step) && !existing.step.startsWith("Waiting for ")
+      existing?.step && !TRANSIENT_STEPS.has(existing.step) && !isWaitStep(existing.step)
         ? existing.step
         : trigger.lead
           ? clip(trigger.lead)
@@ -953,9 +1089,9 @@ export type BrowserDelegateTrackerOptions<P = unknown, T extends RawDelegateThre
 const isThreadLinkable = (threadId: string): boolean => !threadId.startsWith("turn-item:");
 
 /**
- * Live top-level thread tracker for lalala.talk's browser harness: mirrors vite/t3bridge.mjs's
- * shell tracking on a single multiplexed T3Socket, showing all specifically titled first-level
- * threads across projects and excluding nested subagents and background sub-jobs.
+ * Live thread tracker for lalala.talk's browser harness: mirrors vite/t3bridge.mjs's shell tracking
+ * on a single multiplexed T3Socket, showing all specifically titled first-level threads across
+ * projects with their sub-agents (`parentId`) nested under them.
  */
 export function createBrowserDelegateTracker<
   P = unknown,
@@ -971,7 +1107,7 @@ export function createBrowserDelegateTracker<
     linkOf: (threadId) => (isThreadLinkable(threadId) ? options.linkOf(threadId) : null),
   };
 
-  const view = () => sortAgents(agents.values());
+  const view = () => listAgents(agents);
 
   const emitAgents = () => {
     const list = view();
@@ -987,21 +1123,10 @@ export function createBrowserDelegateTracker<
     if (typeof thread.title === "string" && thread.title.trim() !== "") {
       options.onTitle(thread.id, thread.title);
     }
-    if (thread.archivedAt != null || thread.deletedAt != null) {
-      agents.delete(thread.id);
-      return;
-    }
-    if (!isTopLevelThread(thread)) {
-      agents.delete(thread.id);
-      return;
-    }
-    const projected = projectTopLevelThreadShell(
-      agents.get(thread.id),
-      thread,
-      linkContext.linkOf(thread.id),
-    );
+    const projected = projectShellThread(agents.get(thread.id), thread, linkContext.linkOf(thread.id));
     if (projected) agents.set(thread.id, projected);
     else agents.delete(thread.id);
+    projectPendingChildren(agents, thread, linkContext.linkOf);
   };
 
   return {
@@ -1033,7 +1158,10 @@ export function createBrowserDelegateTracker<
           emitAgents();
         } else if (chunk.kind === "thread.removed" && typeof chunk.threadId === "string") {
           options.onShellThread?.(link, { id: chunk.threadId, removed: true });
-          if (agents.delete(chunk.threadId)) emitAgents();
+          const dropped = agents.delete(chunk.threadId);
+          if (projectPendingChildren(agents, { id: chunk.threadId, pendingBackgroundTasks: [] }, linkContext.linkOf) || dropped) {
+            emitAgents();
+          }
         }
       });
       shellSub = sub;

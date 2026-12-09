@@ -28,10 +28,10 @@ import { applyTopicChange, parseTopicChange, parseTopics, syncTopics } from "../
 import {
   isBrainDelegateThread,
   isShellThreadActive,
-  isTopLevelThread,
-  projectTopLevelThreadShell,
+  listAgents,
+  projectPendingChildren,
+  projectShellThread,
   shellThreadFromUpdate,
-  sortAgents,
 } from "../src/voice/agents/model.ts";
 import {
   T3Socket,
@@ -215,7 +215,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
     waiting: new Map(),
     // The brain's running delegates, each followed on its own socket for secret asks, by thread id.
     delegates: new Map(),
-    // Live and recently updated top-level (first-level) T3 threads, by thread id.
+    // Live and recently updated first-level T3 threads and their sub-agents, by thread id.
     agents: new Map(),
     agentsLine: "[]",
     // Every thread's title from the shell, for where an inbox item came from.
@@ -257,7 +257,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
       // This T3's own environment: v3's chat links only agent threads that live in it.
       environmentId: state.environmentId ?? null,
     };
-  const agentsView = () => sortAgents(state.agents.values());
+  const agentsView = () => listAgents(state.agents);
   const broadcastAgents = () => {
     const agents = agentsView();
     const line = JSON.stringify(agents);
@@ -555,23 +555,15 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
 
   function trackTopLevelThread(via, thread, broadcastNow) {
     if (via !== socket) return;
-    if (thread.removed === true || thread.archivedAt != null || thread.deletedAt != null) {
-      state.agents.delete(thread.id);
-    } else if (isTopLevelThread(thread)) {
-      const projected = projectTopLevelThreadShell(
-        state.agents.get(thread.id),
-        thread,
-        inboxContext.linkOf(thread.id),
-      );
-      if (projected) state.agents.set(thread.id, projected);
-      else state.agents.delete(thread.id);
-    } else if (state.agents.has(thread.id)) {
-      state.agents.delete(thread.id);
-    }
+    const projected =
+      thread.removed === true ? null : projectShellThread(state.agents.get(thread.id), thread, inboxContext.linkOf(thread.id));
+    if (projected) state.agents.set(thread.id, projected);
+    else state.agents.delete(thread.id);
+    projectPendingChildren(state.agents, thread, inboxContext.linkOf);
     if (broadcastNow) broadcastAgents();
   }
 
-  // One thread's shell: projects top-level threads into `state.agents`, follows brain subagents
+  // One thread's shell: projects threads and their sub-agents into `state.agents`, follows brain subagents
   // for secret asks, and reads any waiting secret card on this thread.
   async function takeShell(via, thread, { broadcast = true } = {}) {
     if (typeof thread.title === "string") state.titles.set(thread.id, thread.title);

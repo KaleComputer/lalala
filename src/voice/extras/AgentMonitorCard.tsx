@@ -18,6 +18,10 @@ type AgentRunView = {
   readonly updatedAt: string;
   readonly link: string | null;
   readonly card: string | null;
+  readonly parentId?: string | null;
+  readonly model?: string | null;
+  readonly pending?: true;
+  readonly remote?: boolean;
 };
 
 type AgentsBridge = {

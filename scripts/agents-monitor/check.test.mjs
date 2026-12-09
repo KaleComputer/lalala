@@ -19,6 +19,7 @@ import {
   isShellThreadActive,
   isShellThreadWaiting,
   isTopLevelThread,
+  listAgents,
   normalizeRunStatus,
   projectBrainNotificationAgents,
   projectBrainPendingTasks,
@@ -30,6 +31,7 @@ import {
   shellThreadFromUpdate,
   sortAgents,
   subagentThreadIdOf,
+  CHILD_DONE_MS,
 } from "../../src/voice/agents/model.ts";
 
 test("describeTurnItemStep extracts concise labels for tools, waits, reasoning, and ignores bookkeeping", () => {
@@ -428,10 +430,11 @@ test("background-waiting subagents and brain subagent turn items stay active unt
   assert.equal(isShellThreadWaiting(waitingThread), true);
   assert.equal(isShellThreadActive(waitingThread), true);
 
+  // Held open by its own awaited job: working (it waits on work, not on the user).
   let agent = projectDelegateShell(undefined, waitingThread, "https://t3.example/env/demo-worker-1");
-  assert.equal(agent.status, "waiting");
+  assert.equal(agent.status, "running");
   assert.equal(agent.completedAt, null);
-  assert.equal(agent.step, "Sleep for 180 seconds in background");
+  assert.equal(agent.step, "Waiting on Sleep for 180 seconds in background");
   assert.equal(isActiveAgent(agent), true);
 
   // Completed turn run while thread is still waiting on background task must NOT downgrade to completed.
@@ -595,8 +598,16 @@ test("isTopLevelThread and projectTopLevelThreadShell track all titled first-lev
     pendingBackgroundTasks: [{ taskId: "t1", kind: "subagent", description: "Fix lalala" }],
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "mcp:voice" },
   };
+  // Held open by its sub-agent: its own run still works (never "queued" or "needs you").
   let voice = projectTopLevelThreadShell(undefined, voiceWaiting, null);
-  assert.equal(voice?.status, "waiting");
+  assert.equal(voice?.status, "running");
+  assert.equal(voice?.step, "Waiting on Fix lalala");
+  // Only a blocking prompt waits on the user.
+  assert.equal(projectTopLevelThreadShell(undefined, { ...voiceWaiting, pendingRuntimeRequest: { id: "r1", kind: "secret" } }, null)?.status, "waiting");
+  assert.equal(
+    projectTopLevelThreadShell(undefined, { ...voiceWaiting, pendingBackgroundTasks: [], pendingRuntimeRequest: { id: "r2", kind: "question", blocking: false }, activeRunId: "run:x" }, null)?.status,
+    "running",
+  );
 
   voice = projectTopLevelThreadShell(
     voice ?? undefined,
@@ -610,6 +621,7 @@ test("isTopLevelThread and projectTopLevelThreadShell track all titled first-lev
     null,
   );
   assert.equal(voice?.status, "running");
+  assert.equal(voice?.step, null, "running again: the wait step is gone");
   assert.equal(voice?.startedAt, "2026-11-24T14:59:10.000Z");
 
   const settledUpdate = shellThreadFromUpdate("settled", {
@@ -635,7 +647,7 @@ test("isTopLevelThread and projectTopLevelThreadShell track all titled first-lev
   );
 });
 
-test("createBrowserDelegateTracker tracks all active top-level threads across projects and excludes subagents", () => {
+test("createBrowserDelegateTracker tracks all active top-level threads across projects with their sub-agents nested", () => {
   const brainId = "mcp:voice";
   const betaLeadId = "mcp:launch:beta-lead";
   const researchLeadId = "mcp:launch:research-lead";
@@ -684,7 +696,10 @@ test("createBrowserDelegateTracker tracks all active top-level threads across pr
           status: "completed",
           activeRunId: null,
           settledAt: null,
-          pendingBackgroundTasks: [{ taskId: "bg-1", kind: "subagent", description: "Fix lalala" }],
+          pendingBackgroundTasks: [
+            { taskId: "bg-1", kind: "subagent", description: "Fix lalala", childThreadId: subagentId },
+            { taskId: "bg-remote", kind: "subagent", description: "Assassin game plan" },
+          ],
           lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: brainId },
           updatedAt: "2026-11-24T14:59:00.000Z",
         },
@@ -704,6 +719,7 @@ test("createBrowserDelegateTracker tracks all active top-level threads across pr
           title: "Fix lalala active agents panel",
           status: "running",
           activeRunId: "run-sub",
+          modelSelection: { instanceId: "claude", model: "claude-opus-5-5" },
           lineage: { parentThreadId: brainId, relationshipToParent: "subagent", rootThreadId: brainId },
           updatedAt: "2026-11-24T14:59:12.000Z",
         },
@@ -728,15 +744,57 @@ test("createBrowserDelegateTracker tracks all active top-level threads across pr
     },
   });
 
-  // Subagent title is still recorded for inbox, but subagent & generic thread are NOT in the list.
+  // Sub-agents are listed under their parent (a remote one as a placeholder); the generic thread is not.
   assert.equal(titles.get(subagentId), "Fix lalala active agents panel");
+  const byId = new Map(tracker.view().map((t) => [t.id, t]));
   assert.deepEqual(
-    tracker.view().map((t) => [t.id, t.status]),
+    [...byId.values()].map((t) => [t.id, t.status, t.parentId ?? null]).toSorted((a, b) => a[0].localeCompare(b[0])),
     [
-      [betaLeadId, "running"],
-      [brainId, "waiting"],
-    ],
+      [betaLeadId, "running", null],
+      [brainId, "running", null],
+      ["task:bg-remote", "running", brainId],
+      [subagentId, "running", brainId],
+    ].toSorted((a, b) => a[0].localeCompare(b[0])),
   );
+  assert.equal(byId.get(subagentId).model, "claude-opus-5-5");
+  assert.equal(byId.get("task:bg-remote").remote, true);
+  assert.equal(byId.get("task:bg-remote").title, "Assassin game plan");
+  assert.equal(byId.get(brainId).step, "Waiting on 2 sub-agents");
+  assert.equal(tracker.view().filter(isActiveAgent).length, 4);
+
+  // The sub-agent finishes: still listed (done, under its parent); the remote one ends with its task.
+  shellStream.onChunk({
+    kind: "thread.updated",
+    location: "active",
+    thread: {
+      id: subagentId,
+      title: "Fix lalala active agents panel",
+      status: "completed",
+      activeRunId: null,
+      // Just now: a finished sub-agent stays listed for a while (CHILD_DONE_MS), then leaves.
+      latestRunCompletedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      lineage: { parentThreadId: brainId, relationshipToParent: "subagent", rootThreadId: brainId },
+    },
+  });
+  shellStream.onChunk({
+    kind: "thread.updated",
+    location: "active",
+    thread: {
+      id: brainId,
+      title: "voice (neon)",
+      status: "running",
+      activeRunId: "run-brain-2",
+      settledAt: null,
+      pendingBackgroundTasks: [],
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: brainId },
+      updatedAt: "2026-11-24T15:00:31.000Z",
+    },
+  });
+  const after = new Map(tracker.view().map((t) => [t.id, t]));
+  assert.equal(after.get(subagentId)?.status, "completed");
+  assert.equal(after.get("task:bg-remote")?.status, "completed");
+  assert.equal(after.get(brainId)?.status, "running");
   assert.equal(tracker.view().filter(isActiveAgent).length, 2);
 
   // 2) server.getConfig returns environmentId -> refreshLinks backfills clickable links.
@@ -779,6 +837,10 @@ test("createBrowserDelegateTracker tracks all active top-level threads across pr
   assert.equal(tracker.view().some((t) => t.id === betaLeadId), false);
   assert.equal(tracker.view().filter(isActiveAgent).length, 2);
 
+  // A parent removed: its finished sub-agents go with it.
+  shellStream.onChunk({ kind: "thread.removed", threadId: brainId });
+  assert.equal(tracker.view().some((t) => t.id === subagentId || t.id === "task:bg-remote"), false);
+
   // 5) Archived or removed thread drops out completely.
   shellStream.onChunk({
     kind: "thread.updated",
@@ -794,4 +856,30 @@ test("createBrowserDelegateTracker tracks all active top-level threads across pr
   assert.equal(shellStream.stopped, true);
   assert.equal(tracker.view().length, 0);
   assert.ok(emitted.length > 0);
+});
+
+test("listAgents keeps each first-level thread's whole family outside the cap, and lets old finished sub-agents go", () => {
+  const now = Date.parse("2026-12-09T12:00:00.000Z");
+  const at = (ms) => new Date(now - ms).toISOString();
+  const run = (id, status, extra = {}) => ({
+    id, title: id, status, step: null, startedAt: at(600_000), completedAt: status === "completed" ? at(60_000) : null,
+    updatedAt: at(0), link: null, card: null, ...extra,
+  });
+  const map = new Map([
+    ["top", run("top", "running")],
+    ["kid", run("kid", "running", { parentId: "top" })],
+    ["grandkid", run("grandkid", "completed", { parentId: "kid" })],
+    ["old-kid", run("old-kid", "completed", { parentId: "top", completedAt: at(CHILD_DONE_MS + 1) })],
+    ["orphan-done", run("orphan-done", "completed", { parentId: "gone" })],
+    ["orphan-live", run("orphan-live", "running", { parentId: "gone" })],
+    ...Array.from({ length: 3 }, (_, i) => [`done-${i}`, run(`done-${i}`, "completed")]),
+  ]);
+  const list = listAgents(map, now, 3);
+  const ids = list.map((a) => a.id);
+  assert.ok(ids.includes("kid") && ids.includes("grandkid"), "the family rides with its top thread");
+  assert.ok(ids.includes("orphan-live"), "a running sub-agent whose parent left stands alone");
+  assert.equal(ids.includes("orphan-done"), false);
+  assert.equal(ids.includes("old-kid"), false);
+  assert.equal(map.has("old-kid") || map.has("orphan-done"), false, "dropped from the map too");
+  assert.equal(ids.filter((id) => id.startsWith("done-")).length, 1, "the cap counts first-level threads only");
 });

@@ -1,6 +1,7 @@
-// The Agents tab, loaded on its first open: you, lalala, its fleets and their agents as a tree
-// (working cyan, needs you yellow, queued a hollow red square, done dim), then the factories that
-// start a fleet with one tap. Fleets come from the bridge's agent list and the secrets agents ask for.
+// The Agents tab, loaded on its first open: you, lalala, its fleets and their agents as a tree, each
+// agent's sub-agents nested under it (working cyan, needs you yellow, queued a hollow red square, done
+// dim), then the factories that start a fleet with one tap. Fleets come from the bridge's agent list
+// and the secrets agents ask for.
 import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { BridgeState } from "../../t3/bridge";
@@ -15,7 +16,19 @@ import {
   saveFactory,
   writeFactories,
 } from "./factories";
-import { type Fleet, type FleetRun, deskTree, groupFleets, phoneTree, runTime, tallyFleets } from "./fleets";
+import {
+  type Fleet,
+  type FleetRun,
+  type TreeRow,
+  allRuns,
+  deskTree,
+  eachRun,
+  groupFleets,
+  phoneTree,
+  runTime,
+  tallyFleets,
+  treeRows,
+} from "./fleets";
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
 import { SecretAskCard } from "./SecretAskCard";
@@ -79,6 +92,15 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
   const now = useNow(tally.working + tally.needsYou > 0);
   const shown = useShownAgent();
   const [open, setOpen] = useState<string | null>(null);
+  // Parents whose many sub-agents the user unfolded.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleFold = (id: string) =>
+    setUnfolded((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   const lastShown = useRef<string | null>(null);
 
   // Back from an agent's thread: the list where it was, that agent in view.
@@ -94,6 +116,7 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
 
   // A tap on an agent opens its thread; one waiting on a secret opens the secret right here first.
   const pick = (run: FleetRun) => {
+    if (run.remote) return;
     if (run.ask !== null && open !== run.id) {
       setOpen(run.id);
       return;
@@ -103,7 +126,7 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
   };
 
   if (shown !== null) {
-    const run = fleets.flatMap((fleet) => fleet.runs).find((candidate) => candidate.id === shown) ?? null;
+    const run = allRuns(fleets).find((candidate) => candidate.id === shown) ?? null;
     return (
       <section className="v3-agents v3-agents-thread" data-v3-agents="" data-desk={desk ? "" : undefined}>
         <AgentThread id={shown} run={run} now={now} isBrain={shown === brainId} onBack={closeAgent} />
@@ -127,11 +150,11 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
             <p>No agents yet. Ask lalala for something, or start a fleet from a factory below.</p>
           </div>
         ) : desk ? (
-          <DeskTree fleets={fleets} now={now} shown={shown} open={open} onPick={pick} />
+          <DeskTree fleets={fleets} now={now} shown={shown} open={open} onPick={pick} unfolded={unfolded} onFold={toggleFold} />
         ) : (
           <>
             <PhoneTree fleets={fleets} />
-            <Groups fleets={fleets} now={now} shown={shown} open={open} onPick={pick} />
+            <Groups fleets={fleets} now={now} shown={shown} open={open} onPick={pick} unfolded={unfolded} onFold={toggleFold} />
           </>
         )}
         <Factories onSend={onSend} desk={desk} />
@@ -218,23 +241,74 @@ type RunsProps = {
   readonly shown: string | null;
   readonly open: string | null;
   readonly onPick: (run: FleetRun) => void;
+  readonly unfolded: ReadonlySet<string>;
+  readonly onFold: (id: string) => void;
 };
 
 const fleetNote = (fleet: Fleet) => {
-  const done = fleet.runs.filter((run) => run.state === "done").length;
-  if (done === fleet.runs.length) return `${done} done`;
-  return `${fleet.runs.length} ${fleet.runs.length === 1 ? "agent" : "agents"}`;
+  const every = [...eachRun(fleet.runs)];
+  const done = every.filter((run) => run.state === "done").length;
+  if (done === every.length) return `${done} done`;
+  const subs = every.length - fleet.runs.length;
+  const agents = `${fleet.runs.length} ${fleet.runs.length === 1 ? "agent" : "agents"}`;
+  return subs > 0 ? `${agents} · ${subs} sub` : agents;
 };
 
+/** A fleet's rows, as runs and fold toggles. */
+function Rows({
+  rows,
+  now,
+  shown,
+  open,
+  onPick,
+  onFold,
+  boxes,
+}: Omit<RunsProps, "fleets" | "unfolded"> & {
+  readonly rows: ReadonlyArray<TreeRow>;
+  readonly boxes?: ReadonlyArray<{ x: number; y: number; w: number; h: number }>;
+}) {
+  return rows.map((row, index) => {
+    const rect = boxes?.[index];
+    const style = rect === undefined ? undefined : ({ position: "absolute", ...box(rect) } as const);
+    if (row.kind === "more") {
+      return (
+        <button
+          key={`more:${row.of}`}
+          type="button"
+          className="v3-run-more"
+          data-depth={row.depth}
+          style={{ ...style, ["--depth" as string]: row.depth }}
+          data-v3-run-more={row.of}
+          onClick={() => onFold(row.of)}
+        >
+          {row.hidden > 0 ? `+${row.hidden} more sub-agents` : "Show fewer"}
+        </button>
+      );
+    }
+    return (
+      <Run
+        key={row.run.id}
+        run={row.run}
+        depth={row.depth}
+        now={now}
+        shown={shown === row.run.id}
+        open={rect === undefined && open === row.run.id}
+        onPick={onPick}
+        style={style}
+      />
+    );
+  });
+}
+
 /** The phone's fleets: each a group that folds; done fleets start folded. */
-function Groups({ fleets, now, shown, open, onPick }: RunsProps) {
+function Groups({ fleets, now, shown, open, onPick, unfolded, onFold }: RunsProps) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(
     () => new Set(fleets.filter((fleet) => fleet.state === "done").map((fleet) => fleet.id)),
   );
   return (
     <div className="v3-groups">
       {fleets.map((fleet) => {
-        const isFolded = folded.has(fleet.id) && !fleet.runs.some((run) => run.id === shown);
+        const isFolded = folded.has(fleet.id) && ![...eachRun(fleet.runs)].some((run) => run.id === shown);
         return (
           <section key={fleet.id} className="v3-grp" data-v3-fleet="" data-folded={isFolded ? "" : undefined}>
             <button
@@ -256,11 +330,9 @@ function Groups({ fleets, now, shown, open, onPick }: RunsProps) {
               </b>
               <small>{fleetNote(fleet)}</small>
             </button>
-            {isFolded
-              ? null
-              : fleet.runs.map((run) => (
-                  <Run key={run.id} run={run} now={now} shown={shown === run.id} open={open === run.id} onPick={onPick} />
-                ))}
+            {isFolded ? null : (
+              <Rows rows={treeRows(fleet.runs, unfolded, shown)} now={now} shown={shown} open={open} onPick={onPick} onFold={onFold} />
+            )}
           </section>
         );
       })}
@@ -268,8 +340,12 @@ function Groups({ fleets, now, shown, open, onPick }: RunsProps) {
   );
 }
 
+/** "claude-opus-5-5" → "opus-5-5": the family is what tells agents apart at a glance. */
+const shortModel = (model: string) => model.replace(/^claude-/, "");
+
 function Run({
   run,
+  depth = 0,
   now,
   shown,
   open,
@@ -277,6 +353,7 @@ function Run({
   style,
 }: {
   readonly run: FleetRun;
+  readonly depth?: number;
   readonly now: number;
   readonly shown: boolean;
   readonly open: boolean;
@@ -290,16 +367,22 @@ function Run({
         className="v3-run"
         data-st={run.state}
         data-v3-run={run.id}
+        data-depth={depth > 0 ? depth : undefined}
+        data-remote={run.remote ? "" : undefined}
         data-shown={shown ? "" : undefined}
         data-open={open ? "" : undefined}
-        style={style}
-        title="Open its thread"
+        style={depth > 0 ? { ...style, ["--depth" as string]: depth } : style}
+        title={run.remote ? "Runs on a linked machine" : "Open its thread"}
+        aria-disabled={run.remote ? true : undefined}
         onClick={() => onPick(run)}
       >
         <i className="v3-st" data-st={run.state} />
         <p>
           <StreamerText text={run.title} />
-          <small>{run.step ?? (run.state === "done" ? "done" : run.state === "wait" ? "waits" : "working")}</small>
+          <small>
+            {run.model ? <span className="v3-run-model">{shortModel(run.model)}</span> : null}
+            {run.step ?? (run.state === "done" ? "done" : run.state === "wait" ? "waits" : "working")}
+          </small>
         </p>
         <time>{runTime(run, now)}</time>
       </button>
@@ -313,10 +396,14 @@ function Run({
 }
 
 /** The desktop's tree: three columns in a cut-corner plate, the agents as cards on the right. */
-function DeskTree({ fleets, now, shown, open, onPick }: RunsProps) {
+function DeskTree({ fleets, now, shown, open, onPick, unfolded, onFold }: RunsProps) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const layout = deskTree(fleets, width || 1200);
-  const asking = fleets.flatMap((fleet) => fleet.runs).find((run) => run.id === open && run.ask !== null);
+  const rows = useMemo(() => fleets.map((fleet) => treeRows(fleet.runs, unfolded, shown)), [fleets, unfolded, shown]);
+  const layout = deskTree(
+    rows.map((runs) => ({ runs })),
+    width || 1200,
+  );
+  const asking = allRuns(fleets).find((run) => run.id === open && run.ask !== null);
   return (
     <div className="v3-tree v3-tree-desk" data-cut="" data-v3-tree="desk" ref={ref}>
       {width > 0 ? (
@@ -343,19 +430,18 @@ function DeskTree({ fleets, now, shown, open, onPick }: RunsProps) {
               <small>{fleetNote(fleet)}</small>
             </span>
           ))}
-          {fleets.map((fleet, index) =>
-            fleet.runs.map((run, at) => (
-              <Run
-                key={run.id}
-                run={run}
-                now={now}
-                shown={shown === run.id}
-                open={false}
-                onPick={onPick}
-                style={{ position: "absolute", ...box(layout.runs[index]![at]!) }}
-              />
-            )),
-          )}
+          {rows.map((fleetRows, index) => (
+            <Rows
+              key={fleets[index]!.id}
+              rows={fleetRows}
+              boxes={layout.runs[index]}
+              now={now}
+              shown={shown}
+              open={open}
+              onPick={onPick}
+              onFold={onFold}
+            />
+          ))}
         </div>
       ) : null}
       {asking?.ask ? (

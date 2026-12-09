@@ -2,7 +2,8 @@
  * The Agents tab's fleets: the agents the brain started (the bridge's agent list) and the secrets
  * agents ask for, grouped into the jobs they belong to. A fleet is the agents whose thread titles
  * share a job ("Pricing page · builder", "Pricing page · reviewer"); an agent alone is a fleet of one.
- * Pure (no React, no DOM, type imports only), so Node's tests load it as it is.
+ * A sub-agent (a thread another one delegated to) sits under the run that started it, as deep as
+ * they go, each with its own state. Pure (no React, no DOM, type imports only), so Node's tests load it as it is.
  */
 import type { AgentRun } from "../agents/model";
 import type { SecretAsk } from "../../t3/bridgeState";
@@ -22,6 +23,12 @@ export type FleetRun = {
   readonly link: string | null;
   /** The secret it waits for (answered right on the Agents tab and in the chat). */
   readonly ask: SecretAsk | null;
+  /** The model it runs on, when known. */
+  readonly model: string | null;
+  /** Runs on a linked machine: no thread here to open. */
+  readonly remote: boolean;
+  /** The sub-agents it started: the most pressing first, then in the order they started. */
+  readonly children: ReadonlyArray<FleetRun>;
 };
 
 export type Fleet = {
@@ -85,35 +92,85 @@ const keyOf = (job: string) => words(job).toLowerCase();
 
 type Member = { readonly run: FleetRun; readonly job: string | null; readonly part: string; readonly full: string };
 
+const started = (run: FleetRun) => {
+  const at = Date.parse(run.startedAt);
+  return Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER;
+};
+const byPressing = (a: FleetRun, b: FleetRun) => PRIORITY[a.state] - PRIORITY[b.state] || started(a) - started(b);
+
+/** A sub-agent's title without its parent's ("Voice subagent 2" under "Voice" → "Subagent 2"). */
+function childTitle(title: string, parent: string): string {
+  if (parent === "" || !title.toLowerCase().startsWith(parent.toLowerCase())) return title;
+  const rest = title.slice(parent.length).replace(/^[\s·:—–|/-]+/, "");
+  return rest === "" ? title : capital(rest);
+}
+
+/** Every run in `runs` and under them, depth first. */
+export function* eachRun(runs: ReadonlyArray<FleetRun>): Generator<FleetRun> {
+  for (const run of runs) {
+    yield run;
+    yield* eachRun(run.children);
+  }
+}
+
+/** Every run of every fleet, sub-agents included. */
+export const allRuns = (fleets: ReadonlyArray<Fleet>): FleetRun[] => fleets.flatMap((fleet) => [...eachRun(fleet.runs)]);
+
 /**
  * The fleets, the most pressing first (one waiting on the user, then working ones), the newest
- * first among equals; each fleet's agents in the order they started.
+ * first among equals; each fleet's agents in the order they started, each with its sub-agents.
  */
 export function groupFleets(agents: ReadonlyArray<AgentRun>, asks: ReadonlyArray<SecretAsk>): Fleet[] {
   const asked = new Map<string, SecretAsk>();
   for (const ask of asks) if (!asked.has(ask.threadId)) asked.set(ask.threadId, ask);
-  const members: Member[] = [];
+  type Node = { run: FleetRun; parentId: string | null; kids: Node[] };
+  const nodes = new Map<string, Node>();
   for (const agent of agents) {
     const ask = asked.get(agent.id) ?? null;
     asked.delete(agent.id);
-    const state = runState(agent, ask);
-    const { job, part } = splitTitle(agent.title);
-    members.push({
-      job,
-      part,
-      full: agent.title,
+    nodes.set(agent.id, {
+      parentId: agent.parentId ?? null,
+      kids: [],
       run: {
         id: agent.id,
         title: agent.title,
         step: ask !== null ? `needs you: ${ask.label}` : agent.step,
-        state,
+        state: runState(agent, ask),
         startedAt: agent.startedAt,
         completedAt: agent.completedAt,
         link: agent.link,
         ask,
+        model: agent.model ?? null,
+        remote: agent.remote === true,
+        children: [],
       },
     });
   }
+  // A sub-agent hangs under its parent; one whose parent isn't listed (or a loop) stands alone.
+  const roots: Node[] = [];
+  for (const node of nodes.values()) {
+    let parent = node.parentId === null ? undefined : nodes.get(node.parentId);
+    for (let up = parent, hops = 0; up !== undefined && hops < 64; up = up.parentId === null ? undefined : nodes.get(up.parentId), hops += 1) {
+      if (up === node) parent = undefined;
+    }
+    if (parent === undefined) roots.push(node);
+    else parent.kids.push(node);
+  }
+  const build = (node: Node): FleetRun => {
+    const children = node.kids
+      .map((kid) => {
+        const run = build(kid);
+        return { ...run, title: childTitle(run.title, node.run.title) };
+      })
+      .toSorted(byPressing);
+    return children.length === 0 ? node.run : { ...node.run, children };
+  };
+
+  const members: Member[] = roots.map((node) => {
+    const run = build(node);
+    const { job, part } = splitTitle(run.title);
+    return { job, part, full: run.title, run };
+  });
   // A secret from a thread the agent list doesn't have: an agent of its own that needs the user.
   for (const ask of asked.values()) {
     const { job, part } = splitTitle(ask.thread);
@@ -130,6 +187,9 @@ export function groupFleets(agents: ReadonlyArray<AgentRun>, asks: ReadonlyArray
         completedAt: null,
         link: null,
         ask,
+        model: null,
+        remote: false,
+        children: [],
       },
     });
   }
@@ -147,14 +207,10 @@ export function groupFleets(agents: ReadonlyArray<AgentRun>, asks: ReadonlyArray
     fleets.set(key, fleet);
   }
 
-  const started = (run: FleetRun) => {
-    const at = Date.parse(run.startedAt);
-    return Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER;
-  };
   return [...fleets]
     .map(([id, fleet]) => {
       const runs = fleet.runs.toSorted((a, b) => started(a) - started(b));
-      const state = runs.reduce<RunState>((best, run) => (PRIORITY[run.state] < PRIORITY[best] ? run.state : best), "done");
+      const state = [...eachRun(runs)].reduce<RunState>((best, run) => (PRIORITY[run.state] < PRIORITY[best] ? run.state : best), "done");
       return { id, name: fleet.name, runs, state, latest: Math.max(...runs.map(started)) };
     })
     .toSorted((a, b) => PRIORITY[a.state] - PRIORITY[b.state] || b.latest - a.latest)
@@ -164,7 +220,7 @@ export function groupFleets(agents: ReadonlyArray<AgentRun>, asks: ReadonlyArray
 export function tallyFleets(fleets: ReadonlyArray<Fleet>): Tally {
   const tally = { working: 0, needsYou: 0, queued: 0, done: 0, failed: 0 };
   for (const fleet of fleets)
-    for (const run of fleet.runs) {
+    for (const run of eachRun(fleet.runs)) {
       if (run.state === "run") tally.working += 1;
       else if (run.state === "ask") tally.needsYou += 1;
       else if (run.state === "wait") tally.queued += 1;
@@ -194,9 +250,54 @@ export function runTime(run: FleetRun, now: number): string {
   return Number.isFinite(end) && end > start ? runClock(end - start) : "done";
 }
 
+/** A parent with more sub-agents than this shows the first `FOLDED_SHOWN` and a "+n more" row. */
+export const FOLD_AT = 4;
+export const FOLDED_SHOWN = 3;
+
+/**
+ * One row of a fleet's list: a run at its depth (0 for the fleet's own agents), or the toggle that
+ * folds or unfolds a parent's sub-agents. `parent` is the parent run's row index (-1 at the top).
+ */
+export type TreeRow =
+  | { readonly kind: "run"; readonly run: FleetRun; readonly depth: number; readonly parent: number }
+  | {
+      readonly kind: "more";
+      readonly of: string;
+      /** Sub-agents folded away; 0 when they all show (the row then folds them again). */
+      readonly hidden: number;
+      readonly depth: number;
+      readonly parent: number;
+    };
+
+const holds = (run: FleetRun, id: string | null): boolean =>
+  id !== null && (run.id === id || run.children.some((child) => holds(child, id)));
+
+/**
+ * A fleet's rows, sub-agents under their parents. A parent with many sub-agents is folded unless
+ * `unfolded` has it, or one of the folded ones is `keep` (the agent just open).
+ */
+export function treeRows(runs: ReadonlyArray<FleetRun>, unfolded: ReadonlySet<string>, keep: string | null = null): TreeRow[] {
+  const rows: TreeRow[] = [];
+  const walk = (list: ReadonlyArray<FleetRun>, depth: number, parent: number) => {
+    for (const run of list) {
+      const at = rows.length;
+      rows.push({ kind: "run", run, depth, parent });
+      const kids = run.children;
+      if (kids.length === 0) continue;
+      const many = kids.length > FOLD_AT;
+      const folded = many && !unfolded.has(run.id) && !kids.slice(FOLDED_SHOWN).some((kid) => holds(kid, keep));
+      walk(folded ? kids.slice(0, FOLDED_SHOWN) : kids, depth + 1, at);
+      if (many) rows.push({ kind: "more", of: run.id, hidden: folded ? kids.length - FOLDED_SHOWN : 0, depth: depth + 1, parent: at });
+    }
+  };
+  walk(runs, 0, -1);
+  return rows;
+}
+
 /**
  * The tree's layout on a desktop (px): you and lalala on the left, the fleets in the middle, each
- * fleet's agents on the right, joined by right-angled wires. `width` is the plate's inner width.
+ * fleet's agents on the right, joined by right-angled wires; a sub-agent's row is indented under
+ * its parent's and wired to it. `width` is the plate's inner width.
  */
 export type TreeLayout = {
   readonly width: number;
@@ -211,8 +312,17 @@ export type TreeLayout = {
 
 const ROW_H = 60;
 const RUN_H = 50;
+const SUB_H = 42;
+const INDENT = 30;
 const GAP = 26;
 const PAD = 36;
+
+type RowShape = { readonly depth?: number; readonly parent?: number; readonly kind?: string };
+const shapeOf = (row: unknown): { depth: number; parent: number; small: boolean } => {
+  const shape = typeof row === "object" && row !== null ? (row as RowShape) : {};
+  const depth = shape.depth ?? 0;
+  return { depth, parent: shape.parent ?? -1, small: depth > 0 || shape.kind === "more" };
+};
 
 export function deskTree(fleets: ReadonlyArray<{ readonly runs: ReadonlyArray<unknown> }>, width: number): TreeLayout {
   const inner = Math.max(720, width);
@@ -227,18 +337,28 @@ export function deskTree(fleets: ReadonlyArray<{ readonly runs: ReadonlyArray<un
   const runBoxes = [];
   const wires: string[] = [];
   for (const fleet of fleets) {
-    const start = y;
-    const rows = Math.max(1, fleet.runs.length);
-    const boxes = [];
-    for (let i = 0; i < rows; i += 1) {
-      boxes.push({ x: rx, y, w: rw, h: RUN_H });
-      y += ROW_H;
+    const rows = fleet.runs.length === 0 ? [0] : fleet.runs;
+    const boxes: { x: number; y: number; w: number; h: number }[] = [];
+    const tops: number[] = [];
+    for (const row of rows) {
+      const { depth, parent, small } = shapeOf(row);
+      const indent = Math.min(depth, 4) * INDENT;
+      const h = small ? SUB_H : RUN_H;
+      const box = { x: rx + indent, y, w: rw - indent, h };
+      boxes.push(box);
+      if (depth === 0) tops.push(y + h / 2);
+      else {
+        const up = boxes[parent];
+        if (up !== undefined) wires.push(`M${up.x + 14} ${up.y + up.h}V${y + h / 2}H${box.x}`);
+      }
+      y += h + (ROW_H - RUN_H);
     }
     runBoxes.push(boxes);
-    const mid = Math.round((start + y - ROW_H + RUN_H) / 2);
+    const first = tops[0] ?? y;
+    const mid = Math.round((first + (tops.at(-1) ?? first)) / 2);
     fleetBoxes.push({ x: fx, y: mid - 17, w: fw, h: 34 });
     const bend = Math.round((fx + fw + rx) / 2);
-    for (const box of boxes) wires.push(`M${fx + fw} ${mid}H${bend}V${box.y + RUN_H / 2}H${rx}`);
+    for (const top of tops) wires.push(`M${fx + fw} ${mid}H${bend}V${top}H${rx}`);
     y += GAP;
   }
   const height = Math.max(y - GAP + PAD, 160);
