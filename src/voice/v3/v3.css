@@ -9,8 +9,11 @@
 @font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("../presence/fonts/geist-mono-400-latin.woff2") format("woff2"); }
 
 /* ── tokens: Cyberpunk (the default look) ── */
+/* One black for the whole app: the page, the chat, the canvas, the bars, the browser's own bar
+   (index.html's theme-color) and the boot screen are all #000, so no region shows a second shade
+   (Tim, 9 Dec). */
 [data-v3] {
-  --v3-bg: #070606;
+  --v3-bg: #000;
   --v3-red: #ff5e54;
   --v3-cyan: #26f3ec;
   --v3-yellow: #ffe135;
@@ -30,6 +33,7 @@
   --v3-line: color-mix(in srgb, var(--v3-red) 45%, transparent);
   --v3-line-soft: color-mix(in srgb, var(--v3-red) 22%, transparent);
   --v3-nav-ink: color-mix(in srgb, var(--v3-red) 62%, var(--v3-deep));
+  --v3-logo: #fff;
   --v3-fd: "Oxanium", ui-monospace, monospace;
   --v3-fs: "Geist", ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", sans-serif;
   --v3-fm: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -62,6 +66,7 @@
   --v3-line: rgba(122, 88, 56, 0.34);
   --v3-line-soft: rgba(122, 88, 56, 0.18);
   --v3-nav-ink: rgba(74, 52, 38, 0.6);
+  --v3-logo: var(--v3-ink);
   --v3-fd: ui-rounded, "SF Pro Rounded", "Avenir Next", "Nunito", "Segoe UI", system-ui, sans-serif;
   --v3-fs: ui-rounded, "SF Pro Rounded", "Avenir Next", "Nunito", "Segoe UI", system-ui, sans-serif;
   --v3-fm: ui-monospace, "SF Mono", Menlo, monospace;
@@ -94,6 +99,7 @@
   --v3-line: #3f3f46;
   --v3-line-soft: #27272a;
   --v3-nav-ink: #a1a1aa;
+  --v3-logo: #fff;
   --v3-fd: var(--v3-fs);
   --v3-fs: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --v3-fm: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -110,7 +116,7 @@
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--v3-page, #070606);
+  background: var(--v3-page, #000);
   overscroll-behavior: none;
 }
 :root[data-v3-page][data-lala-look="paper"] { --v3-page: #f6eddc; }
@@ -225,13 +231,13 @@
   gap: 10px;
   flex: none;
 }
-/* lalala's mark, top left in the chat and in the call alike. */
+/* lalala's mark, top left in the chat and in the call alike: white (ink on Paper). */
 .v3-brand {
   width: 32px;
   height: 40px;
   display: grid;
   place-items: center;
-  color: var(--v3-red);
+  color: var(--v3-logo);
 }
 .v3-top-r {
   display: flex;
@@ -988,7 +994,8 @@
 }
 
 /* ── over the list's end: held banner and composer. They lie on top of the chat and grow upward over
-   it; the list keeps their height free at its end (--v3-foot-h) and scrolls on under them. ── */
+   it; the list keeps their height free at its end (--v3-foot-h) and scrolls on under them. The band
+   itself has no fill and lets touches through: only the banner and the composer have a background. ── */
 .v3-chat {
   /* The composer's resting height with its margins (row 48px + 6px over + 8px under). */
   --v3-foot-rest: 62px;
@@ -999,7 +1006,13 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: var(--v3-bg);
+  pointer-events: none;
+}
+.v3-foot .v3-bottom {
+  pointer-events: none;
+}
+.v3-foot .v3-bottom > * {
+  pointer-events: auto;
 }
 /* Jump to the end, while the user reads further up: over the composer, at the column's right. */
 .v3-jump {
@@ -1265,7 +1278,8 @@
   text-align: right;
 }
 
-/* ── the tabs: three icons under the composer, the open one on a plate (phone and desktop) ── */
+/* ── the tabs: three icons under the composer, the open one on a plate (phone and desktop). The bar has
+   no fill of its own, only the open tab's plate. ── */
 .v3-nav {
   flex: none;
   display: flex;
@@ -1274,7 +1288,6 @@
   height: calc(52px + env(safe-area-inset-bottom));
   padding: 2px 0 calc(10px + env(safe-area-inset-bottom));
   position: relative;
-  background: var(--v3-bg);
 }
 .v3-nav button {
   width: 64px;
