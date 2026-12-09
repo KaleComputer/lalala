@@ -39,7 +39,7 @@ export default function Cards() {
  * Starts `node server.mjs` from `root` with everything it keeps in a temp folder. No T3 session
  * there, so nothing reaches a real T3 Code or brain thread.
  */
-export async function startServer(root, { cards = CARD } = {}) {
+export async function startServer(root, { cards = CARD, env: extra = {} } = {}) {
   const temp = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lalala-v3-")));
   const cardsDir = NodePath.join(temp, "cards");
   NodeFS.mkdirSync(cardsDir);
@@ -57,6 +57,7 @@ export async function startServer(root, { cards = CARD } = {}) {
     LALALA_LOCAL_PORT: String(port + 1),
     LALALA_THREAD_ID: "",
     LALALA_T3_ORIGIN: "http://127.0.0.1:9",
+    ...extra,
   };
   const server = spawn(process.execPath, ["server.mjs"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
@@ -79,7 +80,8 @@ export async function startServer(root, { cards = CARD } = {}) {
     stop: () => {
       server.kill();
       // Its own speech service, if a check picked "on the computer": ~2 GB that would stay loaded.
-      spawnSync("bash", [NodePath.join(root, "scripts/speech.sh"), "stop"], { env, stdio: "ignore", timeout: 8_000 });
+      // A speech service passed in (the shared one, for a transcript) is someone else's: never stopped.
+      if (!extra.LALALA_LOCAL_PORT) spawnSync("bash", [NodePath.join(root, "scripts/speech.sh"), "stop"], { env, stdio: "ignore", timeout: 8_000 });
       NodeFS.rmSync(temp, { recursive: true, force: true });
     },
   };

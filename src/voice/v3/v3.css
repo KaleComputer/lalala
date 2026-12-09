@@ -1144,10 +1144,6 @@
   grid-area: mic;
   color: var(--v3-ink-dim);
 }
-.v3-mic[data-state="listening"] {
-  color: var(--v3-cyan);
-  background: color-mix(in srgb, var(--v3-cyan) 14%, transparent);
-}
 .v3-mic:is([data-state="starting"], [data-state="hearing"]) {
   color: var(--v3-cyan);
 }
@@ -1289,6 +1285,92 @@
 .v3-composer[data-filled] .v3-problem {
   padding: 0;
   text-align: right;
+}
+
+/* Recording (the mic): the box opens to the card, the words so far (partials) on top, dim until they
+   are final, and the bottom row holds the drop (where the + was), the recording (red dot, time and the
+   mic's own waveform, about three quarters of the row; a tap on it is done), the stop and the send. */
+.v3-composer[data-recording] .v3-composer-box {
+  grid-template-rows: auto 36px;
+  grid-template-areas: "field field field field" "plus rec mic send";
+  row-gap: 4px;
+  padding-top: 8px;
+}
+.v3-composer[data-recording]:not([data-filled]) .v3-field {
+  height: 36px;
+  min-height: 36px;
+  padding: 7px 6px;
+}
+.v3-composer[data-recording] .v3-field {
+  color: var(--v3-ink-dim);
+  caret-color: transparent;
+}
+.v3-composer[data-recording] .v3-field::placeholder {
+  color: var(--v3-ink-faint);
+}
+.v3-mic-cancel {
+  color: var(--v3-ink-dim);
+}
+.v3-mic-cancel:disabled {
+  opacity: 0.4;
+}
+.v3-rec {
+  grid-area: rec;
+  min-width: 0;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  color: var(--v3-cyan);
+  background: color-mix(in srgb, var(--v3-cyan) 7%, transparent);
+  --cut-tl: var(--v3-cut-s);
+  --cut-br: var(--v3-cut-s);
+  --cut-line: transparent;
+}
+.v3-rec-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--v3-red);
+}
+.v3-rec[data-live] .v3-rec-dot {
+  animation: v3-rec-blink 1.2s steps(2, jump-none) infinite;
+}
+@keyframes v3-rec-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+.v3-rec-time {
+  flex: none;
+  min-width: 4ch;
+  font: 500 12px/1 var(--v3-fm);
+  font-variant-numeric: tabular-nums;
+  color: var(--v3-ink-dim);
+}
+.v3-rec-wave {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  display: block;
+}
+/* Listening, the mic is the stop: a red square. */
+.v3-mic[data-state="listening"] {
+  color: var(--v3-red);
+  background: color-mix(in srgb, var(--v3-red) 16%, transparent);
+}
+.v3-stop {
+  display: block;
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+}
+@media (prefers-reduced-motion: reduce) {
+  .v3-rec[data-live] .v3-rec-dot {
+    animation: none;
+  }
 }
 
 /* ── the tabs: three icons under the composer, the open one on a plate (phone and desktop). The bar has

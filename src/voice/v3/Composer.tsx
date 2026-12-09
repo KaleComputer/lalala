@@ -29,6 +29,7 @@ import {
 } from "./composerDraft";
 import { AttachmentThumb } from "./AttachmentThumb";
 import { Icon } from "./Icon";
+import { RecordingWave } from "./RecordingWave";
 import { rememberSentImages } from "./imageCache";
 import { getReplyTo, setReplyTo, useReplyTo, withReply } from "./stores";
 
@@ -90,6 +91,11 @@ export const Composer = memo(function Composer(props: {
   // The mic: words spoken into the field (a tap starts, the next tap ends), never a call.
   const [mic, setMic] = useState<"off" | "starting" | "listening" | "hearing">("off");
   const dictationRef = useRef<import("./dictation").Dictation | null>(null);
+  // The recording's loudness, for its waveform (set while the mic records).
+  const [level, setLevel] = useState<(() => number) | null>(null);
+  const recording = mic === "listening" || mic === "hearing";
+  const recordingRef = useRef(false);
+  recordingRef.current = mic === "listening";
   const formRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -130,7 +136,7 @@ export const Composer = memo(function Composer(props: {
     const btn = sendBtnRef.current;
     if (!btn) return;
     const { uploading: busy, hasReadyAttachment: hasAtt } = attachmentStateRef.current;
-    const ready = !busy && (hasTextRef.current || hasAtt);
+    const ready = (!busy && (hasTextRef.current || hasAtt)) || recordingRef.current;
     if (btn.disabled === ready) btn.disabled = !ready;
     btn.toggleAttribute("data-ready", ready);
   };
@@ -139,7 +145,7 @@ export const Composer = memo(function Composer(props: {
   useLayoutEffect(() => {
     formRef.current?.toggleAttribute("data-grown", grownRef.current || picked.length > 0);
     syncSendButton();
-  }, [picked.length, uploading, hasReadyAttachment, problem]);
+  }, [picked.length, uploading, hasReadyAttachment, problem, mic]);
 
   const measureWidth = (text: string): number => {
     const ctx = getMeasureCtx();
@@ -411,48 +417,99 @@ export const Composer = memo(function Composer(props: {
     };
   }, []);
 
-  /** Spoken words go in at the cursor, like an added picture's name. */
-  const insertWords = (words: string) => {
+  /**
+   * Spoken words go in at the cursor, like an added picture's name: the words around it are kept when
+   * the recording starts, and the words so far (partials) and then the final ones go between them.
+   */
+  const aroundRef = useRef<{ before: string; after: string } | null>(null);
+  const keepAround = () => {
     const field = fieldRef.current;
-    if (!field || words === "") return;
+    if (!field) return;
     const focused = document.activeElement === field;
     const start = focused ? field.selectionStart : field.value.length;
     const end = focused ? field.selectionEnd : field.value.length;
-    const before = field.value.slice(0, start);
-    const space = before === "" || /\s$/.test(before) ? "" : " ";
-    field.setRangeText(`${space}${words}`, start, end, "end");
-    noteDraftText(field.value);
+    aroundRef.current = { before: field.value.slice(0, start), after: field.value.slice(end) };
+  };
+  /** Puts `words` between the kept words (none: back to how the field was); `done` keeps the draft. */
+  const showWords = (words: string, done: boolean) => {
+    const field = fieldRef.current;
+    const around = aroundRef.current;
+    if (!field || !around) return;
+    const space = words === "" || around.before === "" || /\s$/.test(around.before) ? "" : " ";
+    const head = `${around.before}${space}${words}`;
+    field.value = `${head}${around.after}`;
+    field.setSelectionRange(head.length, head.length);
+    if (done) {
+      aroundRef.current = null;
+      noteDraftText(field.value);
+    }
     syncField(field);
-    field.focus({ preventScroll: true });
+    // The newest words stay in view while they grow past the field's height.
+    if (!done) field.scrollTop = field.scrollHeight;
+  };
+  const onPartial = useEffectEvent((words: string) => {
+    if (dictationRef.current !== null) showWords(words, false);
+  });
+  /** Ends the recording and writes its words down; true when there were words. */
+  const finishMic = async (): Promise<boolean> => {
+    const dictation = dictationRef.current;
+    dictationRef.current = null;
+    if (!dictation) {
+      setMic("off");
+      return false;
+    }
+    setMic("hearing");
+    let words = "";
+    try {
+      words = await dictation.stop();
+      if (words === "") setProblem("Heard nothing");
+    } catch {
+      setProblem("Couldn't hear that, try again");
+    }
+    showWords(words, true);
+    setLevel(null);
+    setMic("off");
+    if (words !== "") fieldRef.current?.focus({ preventScroll: true });
+    return words !== "";
+  };
+  const cancelMic = () => {
+    const dictation = dictationRef.current;
+    dictationRef.current = null;
+    dictation?.cancel();
+    showWords("", true);
+    setLevel(null);
+    setMic("off");
   };
   const toggleMic = async () => {
     if (mic === "starting" || mic === "hearing") return;
     setProblem(null);
     if (mic === "listening") {
-      const dictation = dictationRef.current;
-      dictationRef.current = null;
-      if (!dictation) return setMic("off");
-      setMic("hearing");
-      try {
-        const words = await dictation.stop();
-        if (words === "") setProblem("Heard nothing");
-        else insertWords(words);
-      } catch {
-        setProblem("Couldn't hear that, try again");
-      }
-      setMic("off");
+      await finishMic();
       return;
     }
     setMic("starting");
     try {
       const { startDictation } = await import("./dictation");
-      dictationRef.current = await startDictation();
+      const dictation = await startDictation((words) => onPartial(words));
+      keepAround();
+      dictationRef.current = dictation;
+      setLevel(() => dictation.level);
       setMic("listening");
     } catch {
       setProblem("No microphone");
       setMic("off");
     }
   };
+  /** Send while recording: the recording's words first, then the message with them. */
+  const sendSpoken = async () => {
+    if (mic !== "listening") return;
+    setProblem(null);
+    if (await finishMic()) submit();
+  };
+  const keyDuringMic = useEffectEvent((key: "Enter" | "Escape") => {
+    if (key === "Enter") void sendSpoken();
+    else if (mic === "listening") cancelMic();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a recording still open when the chat goes is dropped (frees the mic)
   useEffect(
     () => () => {
@@ -515,6 +572,13 @@ export const Composer = memo(function Composer(props: {
       event.stopPropagation();
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      // Recording: Enter sends the spoken words, Escape drops them.
+      if (recordingRef.current && (event.key === "Enter" || event.key === "Escape")) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape" || !coarse()) keyDuringMic(event.key);
+        return;
+      }
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !composingRef.current && !coarse()) {
         event.preventDefault();
         event.stopPropagation();
@@ -572,6 +636,7 @@ export const Composer = memo(function Composer(props: {
       ref={formRef}
       className="v3-composer"
       data-v3-composer=""
+      data-recording={recording ? "" : undefined}
       role="group"
       aria-label="Message composer"
     >
@@ -637,17 +702,32 @@ export const Composer = memo(function Composer(props: {
           </div>
         ) : null}
         <div ref={boxRef} className="v3-composer-box" data-cut="" data-v3-composer-box="">
-        <button
-          type="button"
-          className="v3-plus"
-          data-cut=""
-          data-v3-plus=""
-          aria-label="Attach pictures or files"
-          title="Attach pictures or files"
-          onClick={() => fileRef.current?.click()}
-        >
-          <Icon name="plus" />
-        </button>
+        {recording ? (
+          <button
+            type="button"
+            className="v3-plus v3-mic-cancel"
+            data-cut=""
+            data-v3-mic-cancel=""
+            aria-label="Drop the recording"
+            title="Drop the recording"
+            disabled={mic === "hearing"}
+            onClick={cancelMic}
+          >
+            <Icon name="x" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="v3-plus"
+            data-cut=""
+            data-v3-plus=""
+            aria-label="Attach pictures or files"
+            title="Attach pictures or files"
+            onClick={() => fileRef.current?.click()}
+          >
+            <Icon name="plus" />
+          </button>
+        )}
         <textarea
           ref={fieldRef}
           className="v3-field"
@@ -655,7 +735,17 @@ export const Composer = memo(function Composer(props: {
           aria-label="Message lalala"
           enterKeyHint="send"
           autoComplete="off"
+          readOnly={recording}
+          placeholder={recording ? "Listening…" : undefined}
         />
+        {recording ? (
+          <RecordingWave
+            level={level}
+            live={mic === "listening"}
+            label={mic === "listening" ? "Done speaking" : "Writing down your words"}
+            onTap={() => void toggleMic()}
+          />
+        ) : null}
         <button
           type="button"
           className="v3-mic"
@@ -668,11 +758,7 @@ export const Composer = memo(function Composer(props: {
           onClick={() => void toggleMic()}
         >
           {mic === "listening" ? (
-            <span className="v3-live-wave" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
+            <i className="v3-stop" aria-hidden="true" />
           ) : (
             <Icon name={mic === "hearing" || mic === "starting" ? "loader-circle" : "mic"} />
           )}
@@ -684,11 +770,11 @@ export const Composer = memo(function Composer(props: {
           data-cut=""
           aria-label="Send"
           title="Send"
-          onClick={submit}
+          onClick={mic === "listening" ? () => void sendSpoken() : submit}
         >
           <Icon name="arrow-up" />
         </button>
-        {problem !== null ? (
+        {problem !== null && !recording ? (
           <p className="v3-problem" role="status">
             {problem}
           </p>
