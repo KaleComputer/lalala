@@ -166,14 +166,18 @@
         })();
         // Dev re-bundles its dependencies under the same ?v=, which the browser keeps as immutable:
         // stale copies mix two Reacts and every boot fails (15 Nov). Fetch them past the cache first.
+        // At most 3 s: on a stalled connection those fetches hang too, and the reload must still come.
         const reload = () =>
-          Promise.all(
-            performance
-              .getEntriesByType("resource")
-              .map((entry) => entry.name)
-              .filter((url) => url.includes("/node_modules/.vite/deps/"))
-              .map((url) => fetch(url, { cache: "reload" }).catch(() => {})),
-          ).finally(() => location.reload());
+          Promise.race([
+            Promise.all(
+              performance
+                .getEntriesByType("resource")
+                .map((entry) => entry.name)
+                .filter((url) => url.includes("/node_modules/.vite/deps/"))
+                .map((url) => fetch(url, { cache: "reload" }).catch(() => {})),
+            ),
+            new Promise((resolve) => setTimeout(resolve, 3000)),
+          ]).finally(() => location.reload());
         const retry = () => {
           try {
             sessionStorage.setItem(TRIES, String(tries + 1));
@@ -212,6 +216,31 @@
           if (every > 0) setTimeout(retry, every);
         };
         window.addEventListener("error", fail, true);
+        // The app's code comes through a dynamic import in src/main.tsx, which fires no "error": a
+        // file of it that failed or never arrived left this screen up for good, no retry, nothing
+        // logged (9 Dec: Tim's phone through the NetBird proxy, twice in a row). main.tsx reports
+        // the import's end here, and a load where no file arrives for 20 s counts as failed.
+        const STALL_MS = 20_000;
+        let lastArrival = Date.now();
+        let imported = false;
+        try {
+          new PerformanceObserver(() => (lastArrival = Date.now())).observe({ type: "resource", buffered: true });
+        } catch {}
+        const failWith = (message, error) => fail(new ErrorEvent("error", { message, error }));
+        const watch = setInterval(() => {
+          if (imported || handedOver || failed) return clearInterval(watch);
+          if (Date.now() - lastArrival < STALL_MS) return;
+          clearInterval(watch);
+          failWith(`the app's code stalled: no file arrived in ${STALL_MS / 1000} s`);
+        }, 2000);
+        window.__lalalaBootImport = {
+          loaded() {
+            imported = true;
+          },
+          failed(error) {
+            failWith(`the app's code didn't load: ${error?.message ?? error}`, error);
+          },
+        };
       })();
     </script>
   </head>
