@@ -10,6 +10,7 @@ import { Chat } from "./Chat";
 import { hasStoredOutbox, hasStoredRecordings, holdTypedWords } from "./chatOutbox";
 import type { ChatSendStatus } from "./chatSend";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { markdownReady } from "./Markdown";
 import { Icon, type IconName } from "./Icon";
 import { callClock } from "./callFormat";
 import { bindIosViewport } from "./iosViewport";
@@ -107,7 +108,8 @@ export function V3App() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks html (outside React), tracks iOS visualViewport, and ends index.html's boot screen once the chat mounts
   useEffect(() => {
     document.documentElement.toggleAttribute("data-v3-page", true);
-    endBootScreen();
+    // Replies are drawn as markdown under the boot screen, never redrawn in view (at most 1.5 s).
+    void Promise.race([markdownReady, new Promise((done) => window.setTimeout(done, 1_500))]).then(endBootScreen);
     const unbindViewport = rootRef.current ? bindIosViewport(rootRef.current) : undefined;
     return () => {
       unbindViewport?.();

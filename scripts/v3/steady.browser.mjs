@@ -190,7 +190,9 @@ async function run(server, size, again = false) {
     // ── the reply streams in, then is done ──
     await phase("reply");
     const at = new Date().toISOString();
-    const words = ["Yes.", "Yes. The chat is anchored at its end", "Yes. The chat is anchored at its end, so typing, sending and the spinner", "Yes. The chat is anchored at its end, so typing, sending and the spinner move nothing on screen. Only a new message lifts it, once."];
+    // Markdown as the brain writes it: a list and bold coming in half-written, drawn finished.
+    const full = "Yes. The chat is anchored at its end, so typing, sending and the spinner move nothing on screen.\n- **Typing:** nothing moves\n- **Sending:** the chat lifts once\n  - only upward\n\nOnly a new message lifts it, once.";
+    const words = ["Yes.", "Yes. The chat is anchored at its end", "Yes. The chat is anchored at its end, so typing, sending and the spinner move nothing on screen.\n- **Typ", full.slice(0, full.indexOf("  - only")), full.slice(0, full.indexOf("\n\nOnly")), full];
     for (let i = 0; i < words.length; i += 1) {
       await bridge(chrome, { type: "row", row: { visibility: "local", item: { id: "a-steady", type: "assistant_message", text: words[i], streaming: i < words.length - 1, parentItemId: null, startedAt: at, updatedAt: new Date().toISOString(), runId: "r-steady" } } });
       await sleep(250);

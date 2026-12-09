@@ -615,3 +615,16 @@ test("chat links: bare, <…> and markdown http(s) links become links; the sente
   ]);
   assert.deepEqual(chatLinks("no links here"), [{ text: "no links here" }]);
 });
+
+test("markdown replies: tags go without breaking a list's indent or a code block's columns; speech reads no symbols", async () => {
+  assert.equal(
+    chatReplyText("[new topic] [about: c1] Beta lead: fix is in.\n- **Every cloud request:** alerts\n  - nested [tidy] item\n\n```\na    b\n```"),
+    "Beta lead: fix is in.\n- **Every cloud request:** alerts\n  - nested item\n\n```\na    b\n```",
+  );
+  assert.equal(chatReplyText("[new topic]\n[about: c1]\n[focus: c1] one [settle] two"), "one two");
+  const { speakableText } = await import("../../src/voice/speechText.ts");
+  assert.equal(
+    speakableText("A worker is building the fix:\n- **Every cloud request:** any rise raises an alert.\n1. `kale` [docs](https://x.y)"),
+    "A worker is building the fix: Every cloud request: any rise raises an alert. kale docs",
+  );
+});

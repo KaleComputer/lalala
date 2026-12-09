@@ -27,6 +27,7 @@ import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
 import { Icon } from "./Icon";
 import { LinkedText } from "./LinkedText";
+import { Markdown } from "./Markdown";
 import {
   chatThumbUrl,
   findLocalFallbackUrl,
@@ -913,12 +914,7 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
       data-agent-link={only !== null ? "" : undefined}
       onClick={openOnly}
     >
-      {entry.text !== "" ? (
-        <p>
-          <LinkedText text={entry.text} />
-          {entry.streaming ? <span className="v3-caret" aria-hidden="true" /> : null}
-        </p>
-      ) : null}
+      {entry.text !== "" ? <Markdown text={entry.text} streaming={entry.streaming} /> : null}
       <AudioList entryId={entry.id} clips={entry.audio} />
       {entry.cards.map((card) => (
         <button

@@ -33,6 +33,10 @@ const AUDIO_MD_EMBED = /!\[[^\]]*\]\([^)\s]+\.(?:mp3|wav|ogg|opus|m4a|aac|flac|w
 /** While a reply streams, a tag still coming in at its end is held back, so half of one never flashes. */
 const OPEN_TAG_MAX = 512;
 
+/** Where a tag or an audio embed was taken out (a character replies never hold). */
+const CUT = "\u0000";
+const CUT_RUN = /[ \t]*\u0000[\u0000 \t]*/g;
+
 export function chatReplyText(text: string, streaming = false): string {
   let shown = text;
   if (streaming) {
@@ -42,9 +46,11 @@ export function chatReplyText(text: string, streaming = false): string {
     }
   }
   return shown
-    .replace(AUDIO_MD_EMBED, " ")
-    .replace(REPLY_TAG, " ")
-    .replace(/[ \t]{2,}/g, " ")
+    .replace(AUDIO_MD_EMBED, CUT)
+    .replace(REPLY_TAG, CUT)
+    // Where tags were: one space between words, nothing at a line's start. The reply's own spacing
+    // stays (a nested list's indent, a code block's columns: the chat draws it as markdown).
+    .replace(CUT_RUN, (_, at: number, all: string) => (at === 0 || all[at - 1] === "\n" ? "" : " "))
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

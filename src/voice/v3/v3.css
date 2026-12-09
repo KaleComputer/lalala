@@ -526,6 +526,166 @@
   }
 }
 
+/* ── a reply's markdown (v3/Markdown.tsx): plain elements in the HUD's look ── */
+.v3-md {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 92%;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.v3-thread-msg .v3-md {
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--v3-ink);
+}
+/* Whole pixels only (24 px lines, 10 px gaps, set sizes): a fractional height makes the chat,
+   anchored at its end, round a pixel down while a reply streams. */
+.v3-md :where(p, ul, ol, li, h1, h2, h3, h4, h5, h6, blockquote, pre, hr, table) {
+  margin: 0;
+}
+.v3-md p {
+  white-space: pre-wrap;
+  font-size: inherit;
+  line-height: inherit;
+}
+/* Words in another face or weight (bold, code, a font still loading) never make their line taller. */
+.v3-md :where(strong, em, del, a, code, sup, sub, span) {
+  line-height: 1;
+}
+.v3-md strong {
+  font-weight: 650;
+  color: var(--v3-ink);
+}
+.v3-md em {
+  font-style: italic;
+}
+.v3-md del {
+  color: var(--v3-ink-dim);
+}
+.v3-md :is(h1, h2, h3, h4, h5, h6) {
+  font: 600 13px/24px var(--v3-fd);
+  letter-spacing: var(--v3-track);
+  text-transform: uppercase;
+  color: var(--v3-red);
+}
+.v3-md :is(h1, h2) {
+  font-size: 15px;
+}
+/* Lists: a small square for each item (the HUD's mark), numbers in mono. */
+.v3-md :is(ul, ol) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+.v3-md li {
+  position: relative;
+  padding-left: 1.25em;
+}
+.v3-md li > :is(ul, ol) {
+  margin-top: 4px;
+}
+.v3-md ul > li::before {
+  content: "";
+  position: absolute;
+  left: 0.2em;
+  top: calc(0.75lh - 3px);
+  width: 6px;
+  height: 6px;
+  background: var(--v3-cyan);
+}
+.v3-md ul ul > li::before {
+  background: none;
+  outline: 1.5px solid color-mix(in srgb, var(--v3-cyan) 70%, transparent);
+  outline-offset: -1.5px;
+}
+.v3-md ol {
+  padding-left: 1.9em;
+  list-style: decimal-leading-zero;
+}
+.v3-md ol > li {
+  padding-left: 0.15em;
+}
+.v3-md ol > li::marker {
+  font-family: var(--v3-fm);
+  font-size: 0.8em;
+  color: var(--v3-cyan);
+  font-variant-numeric: tabular-nums;
+}
+.v3-md li[data-task]::before {
+  content: none;
+}
+.v3-md li > input[type="checkbox"] {
+  position: absolute;
+  left: 0;
+  top: 0.35em;
+  margin: 0;
+  accent-color: var(--v3-cyan);
+}
+.v3-md blockquote {
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in srgb, var(--v3-red) 60%, transparent);
+  color: var(--v3-ink-dim);
+}
+.v3-md hr {
+  height: 0;
+  border: 0;
+  border-top: 1px dashed var(--v3-line);
+}
+.v3-md code {
+  font-family: var(--v3-fm);
+  font-size: 0.86em;
+}
+.v3-md :not(pre) > code {
+  padding: 0.08em 0.36em;
+  background: color-mix(in srgb, var(--v3-cyan) 9%, transparent);
+  color: var(--v3-cyan);
+  overflow-wrap: anywhere;
+}
+.v3-md pre {
+  padding: 10px 12px;
+  background: var(--v3-deep);
+  border-left: 2px solid color-mix(in srgb, var(--v3-cyan) 55%, transparent);
+  overflow-x: auto;
+  white-space: pre;
+  font-size: 13px;
+  line-height: 20px;
+  -webkit-overflow-scrolling: touch;
+}
+.v3-md pre code {
+  font-size: inherit;
+  line-height: inherit;
+  color: var(--v3-ink);
+}
+.v3-md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.v3-md table {
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 20px;
+}
+.v3-md :is(th, td) {
+  padding: 5px 10px;
+  border: 1px solid var(--v3-line-soft);
+  text-align: left;
+  vertical-align: top;
+}
+.v3-md th {
+  font: 600 12px/20px var(--v3-fm);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--v3-red);
+  background: color-mix(in srgb, var(--v3-red) 7%, transparent);
+}
+
 /* Where the user's words came from (Telegram), before the time. */
 .v3-via {
   display: inline-flex;

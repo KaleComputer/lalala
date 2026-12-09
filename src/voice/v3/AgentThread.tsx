@@ -9,6 +9,7 @@ import { formatClock } from "./chatModel";
 import { type FleetRun, runTime } from "./fleets";
 import { Icon } from "./Icon";
 import { LinkedText } from "./LinkedText";
+import { Markdown } from "./Markdown";
 
 type ThreadRow = {
   readonly id: string;
@@ -149,9 +150,13 @@ export function AgentThread({
         {thread !== null && thread.rows.length === 0 ? <p className="v3-thread-note">No messages yet.</p> : null}
         {thread?.rows.map((row) => (
           <div key={row.id} className="v3-thread-msg" data-role={row.role} data-v3-thread-msg={row.role}>
-            <p>
-              <LinkedText text={row.text} />
-            </p>
+            {row.role === "assistant" ? (
+              <Markdown text={row.text} />
+            ) : (
+              <p>
+                <LinkedText text={row.text} />
+              </p>
+            )}
             <span className="v3-meta">{row.at ? formatClock(Date.parse(row.at)) : ""}</span>
           </div>
         ))}
