@@ -1,8 +1,9 @@
 import { Lexer, type Token, type Tokens } from "marked";
-import { createElement, Fragment, memo, type ReactNode } from "react";
+import { createElement, Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import remend from "remend";
 
 import { StreamerText } from "../streamerMode";
+import { Icon } from "./Icon";
 
 /**
  * A reply's markdown as React elements (loaded after the chat's first script, Markdown.tsx). marked
@@ -27,6 +28,60 @@ const ENTITIES: Readonly<Record<string, string>> = {
   "&nbsp;": " ",
 };
 const words = (text: string) => text.replace(ENTITY, (entity) => ENTITIES[entity] ?? entity);
+
+/** Puts words on the clipboard; on a plain-http page (the phone on the LAN, no clipboard API) through a hidden textarea. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Falls through to the textarea.
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px";
+  document.body.append(area);
+  const focused = document.activeElement as HTMLElement | null;
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  focused?.focus?.({ preventScroll: true });
+  return ok;
+}
+
+/** A code block's copy button, top right over the block (never moving it): copy, then a check. */
+function CopyCode({ text }: { readonly text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      className="v3-md-copy"
+      aria-label={copied ? "Copied" : "Copy code"}
+      title={copied ? "Copied" : "Copy code"}
+      data-copied={copied ? "" : undefined}
+      onClick={(event) => {
+        event.stopPropagation();
+        void copyText(text).then((ok) => ok && setCopied(true));
+      }}
+    >
+      <Icon name={copied ? "check" : "copy"} />
+    </button>
+  );
+}
 
 /** The streaming cursor, after the reply's last word. */
 const CARET = <span className="v3-caret" aria-hidden="true" />;
@@ -132,12 +187,15 @@ function block(token: Token, key: number, tail: ReactNode): ReactNode {
       return <blockquote key={key}>{blocks(token.tokens ?? [], tail)}</blockquote>;
     case "code":
       return (
-        <pre key={key}>
-          <code>
-            <StreamerText text={token.text} />
-          </code>
-          {tail}
-        </pre>
+        <div key={key} className="v3-md-code">
+          <pre>
+            <code>
+              <StreamerText text={token.text} />
+            </code>
+            {tail}
+          </pre>
+          <CopyCode text={token.text} />
+        </div>
       );
     case "hr":
       return (

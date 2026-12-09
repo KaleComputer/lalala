@@ -663,6 +663,48 @@
   line-height: inherit;
   color: var(--v3-ink);
 }
+/* A code block and its copy button, top right over the block: the button never takes room, the
+   block's lines just leave a gap for it on the right. */
+.v3-md-code {
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+}
+.v3-md-code > pre {
+  padding-right: 44px;
+}
+.v3-md-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  font-size: 16px;
+  line-height: 1;
+  color: color-mix(in srgb, var(--v3-cyan) 70%, transparent);
+  background: color-mix(in srgb, var(--v3-deep) 85%, transparent);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, var(--v3-cut-s) 100%, 0 calc(100% - var(--v3-cut-s)));
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.v3-md-copy[data-copied] {
+  color: var(--v3-cyan);
+  background: color-mix(in srgb, var(--v3-cyan) 14%, var(--v3-deep));
+}
+.v3-md-copy:active {
+  background: color-mix(in srgb, var(--v3-cyan) 18%, var(--v3-deep));
+}
+@media (hover: hover) {
+  .v3-md-copy:hover {
+    color: var(--v3-cyan);
+    background: color-mix(in srgb, var(--v3-cyan) 12%, var(--v3-deep));
+  }
+}
 .v3-md-table {
   max-width: 100%;
   overflow-x: auto;
