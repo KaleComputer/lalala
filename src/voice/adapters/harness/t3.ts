@@ -39,12 +39,23 @@ export const LOCAL_NETWORK_BLOCKED =
   "Allow local network in Chrome: click the icon left of the address bar, open Site settings, set Local network access to Allow.";
 
 /**
- * Chrome's permission for this page to reach T3 on this computer, or null where none applies (a page
+ * Chrome's permission for this page to reach T3 at `origin`, or null where none applies (a page
  * served from localhost, or a browser without it). Its `onchange` says when the user answers.
+ * Chrome keeps two: this computer (`loopback-network`) and other machines on the network
+ * (`local-network`); asking about the wrong one read "prompt" forever for a T3 paired at its
+ * network address, so the card said to allow local network while the real failure stayed hidden
+ * (9 Dec). `local-network-access` is the older single name.
  */
-export async function localNetworkPermission(): Promise<PermissionStatus | null> {
+export async function localNetworkPermission(origin: string): Promise<PermissionStatus | null> {
   if (LOOPBACK.test(location.hostname)) return null;
-  for (const name of ["loopback-network", "local-network-access"]) {
+  let host = "";
+  try {
+    host = new URL(origin).hostname;
+  } catch {}
+  const names = LOOPBACK.test(host)
+    ? ["loopback-network", "local-network-access"]
+    : ["local-network", "local-network-access"];
+  for (const name of names) {
     try {
       return await navigator.permissions.query({ name } as unknown as PermissionDescriptor);
     } catch {}
@@ -131,7 +142,7 @@ export async function pairWithLink(input: string, via?: string): Promise<Session
     client_label: "lalala.talk",
     client_device_type: "desktop",
   });
-  const permission = isLocalOrigin(origin) ? await localNetworkPermission() : null;
+  const permission = isLocalOrigin(origin) ? await localNetworkPermission(origin) : null;
   let response: Response;
   try {
     response = await localFetch(t3Url(origin, "/oauth/token"), {
@@ -141,7 +152,7 @@ export async function pairWithLink(input: string, via?: string): Promise<Session
       ...(permission?.state === "prompt" ? {} : { signal: AbortSignal.timeout(10_000) }),
     });
   } catch {
-    const local = isLocalOrigin(origin) ? await localNetworkPermission() : null;
+    const local = isLocalOrigin(origin) ? await localNetworkPermission(origin) : null;
     throw new Unreachable(origin, localNetworkProblem(local));
   }
   const result = await response.json().catch(() => ({}));
@@ -158,7 +169,55 @@ export async function pairWithLink(input: string, via?: string): Promise<Session
     expiresAt: Date.now() + Number(result.expires_in) * 1000,
   };
   localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  return session;
+  return await onThisComputer(session);
+}
+
+const LOOPBACK_ASKED_KEY = "lalala.t3.loopbackAsked";
+
+/**
+ * A T3 paired at its network address (`http://192.168.…:3773`, `http://name.local:3773`) that runs on
+ * this computer is reached on loopback instead, and the pairing remembers that. Chrome marks an
+ * https page that opens a plain `ws://` socket to a network address "Not secure" (ran mixed
+ * content); loopback counts as secure, and it keeps working when the computer's network address
+ * changes or T3 stops listening on the network (9 Dec: paired, then "not secure", then gone after
+ * a reload). Proof it is the same T3: its websocket-ticket endpoint takes this pairing's token.
+ * Chrome asks once for "this computer" access; denied (or asked before and never allowed), the
+ * network address stays.
+ */
+export async function onThisComputer(session: Session, onAsk?: () => void): Promise<Session> {
+  let url: URL;
+  try {
+    url = new URL(session.origin);
+  } catch {
+    return session;
+  }
+  if (url.protocol !== "http:" || !PRIVATE.test(url.hostname) || url.pathname.replace(/\/+$/, "") !== "") return session;
+  const loopback = `http://127.0.0.1:${url.port || "80"}`;
+  const permission = await localNetworkPermission(loopback);
+  if (permission?.state === "denied") return session;
+  const prompt = permission?.state === "prompt";
+  if (prompt) {
+    if (localStorage.getItem(LOOPBACK_ASKED_KEY) === session.origin) return session;
+    localStorage.setItem(LOOPBACK_ASKED_KEY, session.origin);
+    onAsk?.();
+  }
+  try {
+    const response = await localFetch(t3Url(loopback, "/api/auth/websocket-ticket/rpc"), {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.accessToken}` },
+      // While Chrome's prompt is up the request waits on the user.
+      ...(prompt ? {} : { signal: AbortSignal.timeout(3_000) }),
+    });
+    if (!response.ok) return session;
+  } catch {
+    return session;
+  }
+  const moved = { ...session, origin: loopback };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(moved));
+  const threadId = readBrainThread(session.origin);
+  if (threadId !== null) saveBrainThread(loopback, threadId);
+  localStorage.removeItem(LOOPBACK_ASKED_KEY);
+  return moved;
 }
 
 type Pending = {
@@ -210,7 +269,7 @@ export class T3Socket {
     } catch {
       const { origin } = this.session;
       throw new Error(
-        (isLocalOrigin(origin) ? localNetworkProblem(await localNetworkPermission()) : null) ??
+        (isLocalOrigin(origin) ? localNetworkProblem(await localNetworkPermission(origin)) : null) ??
           unreachable(origin),
       );
     }

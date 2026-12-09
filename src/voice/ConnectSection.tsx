@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import {
+  ALLOW_LOCAL_NETWORK,
   LALALA_PROJECT,
   type Session,
   T3Socket,
@@ -9,6 +10,7 @@ import {
   launchVoiceThread,
   localNetworkPermission,
   localNetworkProblem,
+  onThisComputer,
   pairWithLink,
   pingServer,
   readBrainThread,
@@ -78,7 +80,8 @@ export function ConnectSection(props: { readonly part: "connection" | "brain" })
   const [target, setTarget] = useState<string | null>(null);
   const socketRef = useRef<T3Socket | null>(null);
 
-  async function open(session: Session): Promise<Connected & Pick> {
+  async function open(paired: Session): Promise<Connected & Pick> {
+    const session = await onThisComputer(paired, () => setWorking(ALLOW_LOCAL_NETWORK));
     const socket = new T3Socket(session);
     await socket.connect();
     socketRef.current = socket;
@@ -160,13 +163,13 @@ export function ConnectSection(props: { readonly part: "connection" | "brain" })
   async function pairAt(input: string, origin: string) {
     setTarget(origin);
     const local = isLocalOrigin(origin);
-    if (local && (await localNetworkPermission())?.state === "prompt")
+    if (local && (await localNetworkPermission(origin))?.state === "prompt")
       setWorking("Chrome is asking to reach your local network: click Allow.");
     try {
       return await pairWithLink(input, origin);
     } catch (cause) {
       // Waiting on Chrome's local network permission: pair as soon as the user allows it.
-      const permission = local ? await localNetworkPermission() : null;
+      const permission = local ? await localNetworkPermission(origin) : null;
       if (permission?.state === "prompt") {
         permission.onchange = () => {
           if (permission.state === "denied") permission.onchange = null;

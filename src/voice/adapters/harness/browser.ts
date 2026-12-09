@@ -45,11 +45,13 @@ import {
 import { rememberImageRatio, rememberThumb } from "../../v3/imageCache";
 import { type RowAttachment, agentThreadsOf, slimAttachments, slimProviders } from "./rows";
 import {
+  ALLOW_LOCAL_NETWORK,
   type Project,
   SOCKET_CLOSED,
   T3Socket,
   localNetworkPermission,
   localNetworkProblem,
+  onThisComputer,
   readBrainThread,
   readSession,
   readShell,
@@ -286,6 +288,7 @@ export function browserHarness(): HarnessAdapter {
   let failures = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let permission: PermissionStatus | null = null;
+  let permissionFor = "";
   const waiters = new Set<() => void>();
   // The brain thread's pictures and files, fetched once from the paired T3 into this tab (a blob
   // URL: the page's cross-origin isolation would block T3's own URL in an <img>).
@@ -646,7 +649,18 @@ export function browserHarness(): HarnessAdapter {
     try {
       // Only a plain-http T3 on this network needs Chrome's local network permission.
       if (isLocalOrigin(brain.session.origin)) {
-        permission ??= await localNetworkPermission();
+        // Paired at this computer's network address: loopback from now on (t3.ts onThisComputer).
+        const moved = await onThisComputer(brain.session, () => fail(ALLOW_LOCAL_NETWORK));
+        if (moved !== brain.session) {
+          brain.session = moved;
+          if (permission) permission.onchange = null;
+          permission = null;
+        }
+        // Chrome's permission for where T3 is: this computer, or another machine on the network.
+        if (permission === null || permissionFor !== brain.session.origin) {
+          permission = await localNetworkPermission(brain.session.origin);
+          permissionFor = brain.session.origin;
+        }
         if (permission) permission.onchange = now;
       }
       const problem = localNetworkProblem(permission);
