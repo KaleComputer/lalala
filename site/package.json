@@ -4,7 +4,7 @@
   "license": "MIT",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "npm run typecheck && cd .. && npm ci --include=dev --no-audit --no-fund && npx vite build --mode site"
+    "build": "cd .. && npm ci --include=dev --no-audit --no-fund && cd site && npm run typecheck && cd .. && npx vite build --mode site"
   },
   "dependencies": {
     "@ui-sdk/core": "^0.1.0-beta.7",
