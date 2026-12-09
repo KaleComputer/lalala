@@ -212,18 +212,27 @@
     transparent 100%
   );
 }
-/* His voice's bloom, shown only with reduced motion (the embers take its place otherwise). */
+/* His voice's glow, brighter the louder he talks (VoiceRoom scales it): a soft gradient, not a round blob
+   (Tim, 9 Dec: "its edges should fade out longer so it doesn't look so round, more like a nice gradient").
+   Wider than the room's resting light, falling off in many small steps, roughly a gaussian. */
 :root[data-v3-page] [data-v3] .v3-room [data-lalala-presence][data-lalala-room="call"] .lalala-voice {
+  inset: -10% -45%;
   background: radial-gradient(
     closest-side,
-    color-mix(in srgb, var(--v3-yellow, #ffe135) 55%, transparent) 0%,
-    color-mix(in srgb, var(--v3-yellow, #ffe135) 24%, transparent) 45%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 46%, transparent) 0%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 43%, transparent) 12%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 36%, transparent) 25%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 27%, transparent) 38%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 19%, transparent) 50%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 12%, transparent) 62%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 6.5%, transparent) 74%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 2.5%, transparent) 86%,
     transparent 100%
   );
 }
 
-/* ── his voice while he talks: embers (hearViz.ts) rising through the room, no line (Tim, 9 Dec). They
-   take the place of the yellow bloom; with reduced motion the bloom stays and no ember is drawn. ── */
+/* ── his voice while he talks: a few embers (hearViz.ts) rising through the glow, no line (Tim, 9 Dec);
+   with reduced motion only the glow. ── */
 .v3-room[data-v3-room="call"] {
   position: relative;
 }
@@ -237,9 +246,4 @@
   height: calc(100% + 240px);
   pointer-events: none;
   z-index: 1;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .v3-room[data-v3-room="call"] .lalala-voice {
-    display: none;
-  }
 }

@@ -2,20 +2,27 @@
 // never. The states must be visually different so you directly see we're in a different status ...
 // sparkles moving from the bottom to the top, fade in and then fade out, like the small embers that fly
 // into the sky from a campfire. But very subtle."). One overlay canvas over the call's room: while he
-// talks, small yellow embers rise from below the room's middle, sway a little, fade in, cool to amber and
-// fade out. How many and how fast follow his microphone's level; quiet, none are born and the last ones
-// drift away. No line, no ring: her reply keeps the only wave.
+// talks, a few small yellow embers rise from below the room's middle, sway a little, fade in, cool to amber
+// and fade out. How many and how fast follow his microphone's level. The moment he stops they all fade
+// within a quarter second (Tim, 9 Dec: "fade away faster so I see I'm not speaking. Also too many dots"),
+// so the room shows he's quiet. No line, no ring: her reply keeps the only wave; the yellow glow under them
+// (VoiceRoom's .lalala-voice) still pulses with his level.
 import type { VoiceBarAnalysis } from "../../voiceRoomState";
 
 type Source = () => { readonly hearing: boolean; readonly analysis: VoiceBarAnalysis | null };
 
 const QUIET_DB = -50;
 const FULL_DB = -24;
-const MAX = 140;
+const MAX = 48;
 const REST_MS = 100;
 /** Embers a second: a few at a murmur, more when he is loud. */
-const RATE_MIN = 3;
-const RATE_MAX = 46;
+const RATE_MIN = 2;
+const RATE_MAX = 15;
+/** He talks while his level is over this; held a moment so a syllable's dip doesn't count as a stop. */
+const TALK_ON = 0.08;
+const TALK_HOLD_MS = 180;
+/** Once he stops, every ember fades out at this rate (1/s): gone in about a quarter second. */
+const QUIET_FADE = 14;
 const SPRITE = 24;
 
 type Ember = {
@@ -66,6 +73,8 @@ export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => v
   let dpr = 1;
   let level = 0;
   let owed = 0;
+  let gate = 0;
+  let talkedAt = -Infinity;
   let last = performance.now();
   let handle = 0;
   let raf = false;
@@ -113,9 +122,14 @@ export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => v
     const input = hearing ? (analysis?.levels.input ?? 0) : 0;
     const db = 20 * Math.log10(input / 3 + 1e-9);
     const to = hearing ? Math.min(1, Math.max(0, (db - QUIET_DB) / (FULL_DB - QUIET_DB))) : 0;
-    level += (to - level) * (1 - Math.exp(-(to > level ? 10 : 3) * dt));
+    level += (to - level) * (1 - Math.exp(-(to > level ? 10 : 6) * dt));
+    if (hearing && to > TALK_ON) talkedAt = now;
+    const talking = hearing && now - talkedAt < TALK_HOLD_MS;
+    // All embers in at once with his voice, all out fast when he stops.
+    gate += ((talking ? 1 : 0) - gate) * (1 - Math.exp(-(talking ? 20 : QUIET_FADE) * dt));
+    if (!talking && gate < 0.02) embers.length = 0;
 
-    if (!reduced && hearing && level > 0.04) {
+    if (!reduced && talking) {
       owed += (RATE_MIN + (RATE_MAX - RATE_MIN) * Math.pow(level, 1.4)) * dt;
       while (owed >= 1 && embers.length < MAX) {
         spawn(level);
@@ -136,7 +150,7 @@ export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => v
       // In over the first fifth, out over the last half; a slight flicker like a real ember.
       const env = Math.min(1, t / 0.2) * Math.min(1, (1 - t) / 0.5);
       const flicker = 0.85 + 0.15 * Math.sin(e.age * 23 + e.phase * 3);
-      const a = Math.max(0, env * flicker * e.peak);
+      const a = Math.max(0, env * flicker * e.peak * gate);
       const s = e.size * (1 - 0.35 * t);
       // It cools as it rises: yellow to amber.
       ctx.globalAlpha = a * (1 - t);

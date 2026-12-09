@@ -250,12 +250,12 @@ async function run(server, size) {
           /radial-gradient\\((?:closest-side|(?:ellipse\\s+)?\\d+%\\s+\\d+%)/.test(voiceBg),
         frame: presence?.querySelector(".fr")?.dataset.state ?? null,
         wash: !!voiceEl,
-        // His voice is embers on their own canvas, never a line: the bloom gives way to them.
-        embers: !!el?.querySelector("canvas[data-v3-hear]") && !!voiceEl && (matchMedia("(prefers-reduced-motion: reduce)").matches || getComputedStyle(voiceEl).display === "none"),
+        // His voice: embers on their own canvas (never a line) over the glow that pulses with him.
+        embers: !!el?.querySelector("canvas[data-v3-hear]") && !!voiceEl && getComputedStyle(voiceEl).display !== "none",
         ascii: /[#!]{3}/.test(el?.textContent ?? ""),
       };
     })()`);
-    check(room.embers, `his voice: the embers canvas, the yellow bloom hidden (${JSON.stringify(room.embers)})`);
+    check(room.embers, `his voice: the embers canvas over the yellow glow (${JSON.stringify(room.embers)})`);
     check(room.presence && room.canvas && room.wash && room.boxless && room.washInside, `centred boxless wave canvas, at most 1280 px wide, at the device bar's height (${room.canvasSize}), contained soft-fade wash (${JSON.stringify(room)})`);
     check(room.frame === "listening", `Presence's frame follows the call (${room.frame})`);
     check(!room.ascii && !(await chrome.page(`!!document.querySelector("[data-v3-wave]")`)), "no ASCII imitation of the wave");
