@@ -14,7 +14,16 @@ import type { VoiceFileRef } from "../VoiceInput";
 import { releaseUnsentImageUrl, retainLocalImageUrl } from "./imageCache";
 
 export type DraftItem =
-  | { readonly id: string; readonly kind: "image"; readonly file: File; readonly url: string }
+  | {
+      readonly id: string;
+      readonly kind: "image";
+      /** What is sent: the dropped picture made small, once `preparing` is over. */
+      readonly file: File;
+      readonly url: string;
+      /** The picture as dropped: the tile draws it at once, before it is made small. */
+      readonly source: File;
+      readonly preparing: boolean;
+    }
   | {
       readonly id: string;
       readonly kind: "file";
@@ -231,10 +240,48 @@ export function setDraftProblemSink(sink: ((message: string) => void) | null) {
   reportProblem = sink ?? (() => {});
 }
 
-export function addDraftImage(file: File) {
+// One picture made small at a time: a few big screenshots dropped together don't all decode at once.
+let preparing: Promise<unknown> = Promise.resolve();
+
+/**
+ * Adds a picture. With `prepare`, its tile shows the picture as dropped at once (Tim, 9 Dec: a
+ * dropped screenshot took up to 2 s to show while it was decoded, resized and re-encoded first),
+ * and the made-small file replaces it when ready; the send waits for that. Resolves false when
+ * `prepare` fails (the picture is gone again), true otherwise.
+ */
+export function addDraftImage(source: File, prepare?: (file: File) => Promise<File | null>): Promise<boolean> {
   const id = randomUUID();
-  setItems([...items, { id, kind: "image", file, url: retainLocalImageUrl(file) }]);
-  persist(id, "image", file);
+  const url = retainLocalImageUrl(source);
+  setItems([...items, { id, kind: "image", file: source, url, source, preparing: prepare !== undefined }]);
+  if (!prepare) {
+    persist(id, "image", source);
+    return Promise.resolve(true);
+  }
+  const gen = generation;
+  const done = preparing.then(() => {
+    const here = () => gen === generation && items.some((item) => item.id === id);
+    if (!here()) return true;
+    return prepare(source)
+      .catch(() => null)
+      .then((file) => {
+        if (!here()) return true;
+        if (file === null) {
+          removeDraftItem(id);
+          return false;
+        }
+        const ready = file === source ? url : retainLocalImageUrl(file);
+        setItems(
+          items.map((item) =>
+            item.id === id && item.kind === "image" ? { ...item, file, url: ready, preparing: false } : item,
+          ),
+        );
+        if (ready !== url) releaseUnsentImageUrl(source, url);
+        persist(id, "image", file);
+        return true;
+      });
+  });
+  preparing = done;
+  return done;
 }
 
 export function addDraftFile(file: File) {
@@ -247,6 +294,7 @@ export function addDraftFile(file: File) {
 export function removeDraftItem(id: string) {
   const item = items.find((other) => other.id === id);
   if (!item) return;
+  // A picture still being made small: its url is the dropped one's (the made-small one never comes).
   if (item.kind === "image") releaseUnsentImageUrl(item.file, item.url);
   aborts.get(id)?.();
   aborts.delete(id);
@@ -285,7 +333,7 @@ export function restoreDraftItems(): Promise<void> {
       bytesById.set(record.id, file);
       order = Math.max(order, record.order);
       if (record.kind === "image") {
-        back.push({ id: record.id, kind: "image", file, url: retainLocalImageUrl(file) });
+        back.push({ id: record.id, kind: "image", file, url: retainLocalImageUrl(file), source: file, preparing: false });
       } else {
         back.push({ id: record.id, kind: "file", name: file.name || "file", progress: 0, ref: null, error: null });
         reupload.push([record.id, file]);

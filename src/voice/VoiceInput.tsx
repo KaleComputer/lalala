@@ -27,7 +27,15 @@ export type VoiceFileUpload = (
 ) => { readonly done: Promise<VoiceFileRef>; readonly abort: () => void };
 
 type Picked =
-  | { readonly id: string; readonly kind: "image"; readonly file: File; readonly url: string }
+  | {
+      readonly id: string;
+      readonly kind: "image";
+      /** What is sent: the picture as dropped until `preparing` is over, then made small. */
+      readonly file: File;
+      /** The dropped picture's own URL: its tile shows at once and keeps it. */
+      readonly url: string;
+      readonly preparing: boolean;
+    }
   | {
       readonly id: string;
       readonly kind: "file";
@@ -122,11 +130,12 @@ export function VoiceInput(props: {
     document.dispatchEvent(new CustomEvent("lalala:panel", { detail: "input" }));
   };
 
-  const add = async (files: ReadonlyArray<File>) => {
+  const add = (files: ReadonlyArray<File>) => {
     if (files.length === 0) return;
     show();
     setProblem(null);
     const next: Picked[] = [];
+    const pictures: Array<{ readonly id: string; readonly file: File }> = [];
     for (const file of files) {
       if (!isImage(file)) {
         if (!props.upload) setProblem("Pictures only here");
@@ -136,22 +145,39 @@ export function VoiceInput(props: {
         else next.push(startUpload(props.upload, file));
         continue;
       }
-      const result = await prepareImageForAttachment(
-        file,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-      ).catch(() => ({ ok: false, reason: "unreadable" }) as const);
-      if (!result.ok) {
-        setProblem(result.reason === "unreadable" ? "Not a readable image" : "Image too large");
-        continue;
-      }
-      const url = URL.createObjectURL(result.file);
+      // The tile shows the picture as dropped at once; it is made small for the send after (Tim,
+      // 9 Dec: waiting for that first held a dropped screenshot back up to 2 s).
+      const url = URL.createObjectURL(file);
       urls.add(url);
-      next.push({ id: randomUUID(), kind: "image", file: result.file, url });
+      const id = randomUUID();
+      next.push({ id, kind: "image", file, url, preparing: true });
+      pictures.push({ id, file });
     }
     setPicked((current) => [...current, ...next]);
     fieldRef.current?.focus();
+    void prepare(pictures);
   };
-  const addDropped = useEffectEvent((files: ReadonlyArray<File>) => void add(files));
+  /** Makes the dropped pictures small, one at a time; one that can't be goes again. */
+  const prepare = async (pictures: ReadonlyArray<{ readonly id: string; readonly file: File }>) => {
+    for (const { id, file } of pictures) {
+      const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES).catch(
+        () => ({ ok: false, reason: "unreadable" }) as const,
+      );
+      if (!result.ok) setProblem(result.reason === "unreadable" ? "Not a readable image" : "Image too large");
+      setPicked((current) =>
+        result.ok
+          ? current.map((item) =>
+              item.id === id && item.kind === "image" ? { ...item, file: result.file, preparing: false } : item,
+            )
+          : current.filter((item) => {
+              if (item.id !== id) return true;
+              free(item);
+              return false;
+            }),
+      );
+    }
+  };
+  const addDropped = useEffectEvent((files: ReadonlyArray<File>) => add(files));
 
   const remove = (id: string) => {
     const gone = picked.find((item) => item.id === id);
@@ -174,9 +200,12 @@ export function VoiceInput(props: {
   const files = picked.filter((item) => item.kind === "file");
   const uploading = files.filter((item) => item.ref === null && item.error === null);
   const failed = files.some((item) => item.error !== null);
+  // A picture still being made small holds the send, as an upload does.
+  const preparing = picked.some((item) => item.kind === "image" && item.preparing);
   const ready =
     !busy &&
     uploading.length === 0 &&
+    !preparing &&
     (text.trim() !== "" || picked.some((item) => item.kind === "image" || item.ref !== null));
 
   const submit = async () => {

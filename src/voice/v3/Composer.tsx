@@ -118,9 +118,11 @@ export const Composer = memo(function Composer(props: {
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
 
-  const files = picked.filter((item) => item.kind === "file");
-  const uploading = files.some((item) => item.ref === null && item.error === null);
-  const hasReadyAttachment = picked.some((item) => item.kind === "image" || item.ref !== null);
+  // A file still uploading or a picture still being made small holds the send.
+  const uploading = picked.some((item) =>
+    item.kind === "image" ? item.preparing : item.ref === null && item.error === null,
+  );
+  const hasReadyAttachment = picked.some((item) => (item.kind === "image" ? !item.preparing : item.ref !== null));
   const attachmentStateRef = useRef({ uploading, hasReadyAttachment });
   attachmentStateRef.current = { uploading, hasReadyAttachment };
 
@@ -341,9 +343,11 @@ export const Composer = memo(function Composer(props: {
   /** Removing a picture or file takes its name out of the words too. */
   const removeItem = (item: DraftItem) => {
     removeDraftItem(item.id);
+    removeName(attachmentName(item.kind, item.kind === "image" ? item.source.name : item.name));
+  };
+  const removeName = (name: string) => {
     const field = fieldRef.current;
     if (!field) return;
-    const name = attachmentName(item.kind, item.kind === "image" ? item.file.name : item.name);
     const at = field.value.indexOf(name);
     if (at < 0) return;
     const after = field.value.slice(at + name.length).startsWith(" ") ? 1 : 0;
@@ -352,7 +356,7 @@ export const Composer = memo(function Composer(props: {
     syncField(field);
   };
 
-  const add = async (incoming: ReadonlyArray<File>) => {
+  const add = (incoming: ReadonlyArray<File>) => {
     if (incoming.length === 0) return;
     setProblem(null);
     for (const file of incoming) {
@@ -366,17 +370,24 @@ export const Composer = memo(function Composer(props: {
         }
         continue;
       }
-      // Made small for the send (HEIC too) by code that loads with the first picture.
-      const { prepareImageForAttachment } = await import("~/lib/imageCompression");
-      const result = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES).catch(
-        () => ({ ok: false, reason: "unreadable" }) as const,
-      );
-      if (!result.ok) {
-        setProblem(result.reason === "unreadable" ? "Not a readable image" : "Image too large");
-        continue;
-      }
-      addDraftImage(result.file);
-      insertName(attachmentName("image", result.file.name || file.name));
+      // Its tile shows the picture as dropped at once; it is made small for the send (HEIC too) in
+      // the background, by code that loads with the first picture (Tim, 9 Dec: waiting for that
+      // first held a dropped screenshot back up to 2 s).
+      let failure: string | null = null;
+      const added = addDraftImage(file, async (source) => {
+        const { prepareImageForAttachment } = await import("~/lib/imageCompression");
+        const result = await prepareImageForAttachment(source, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
+        if (result.ok) return result.file;
+        failure = result.reason === "unreadable" ? "Not a readable image" : "Image too large";
+        return null;
+      });
+      const name = attachmentName("image", file.name);
+      insertName(name);
+      void added.then((ok) => {
+        if (ok) return;
+        setProblem(failure ?? "Not a readable image");
+        removeName(name);
+      });
     }
     fieldRef.current?.focus({ preventScroll: true });
   };
@@ -581,8 +592,14 @@ export const Composer = memo(function Composer(props: {
           <div className="v3-atts" data-v3-attachments="">
             {picked.map((item) =>
               item.kind === "image" ? (
-                <div key={item.id} className="v3-att" data-cut="" data-v3-attachment="image">
-                  <AttachmentThumb file={item.file} url={item.url} />
+                <div
+                  key={item.id}
+                  className="v3-att"
+                  data-cut=""
+                  data-v3-attachment="image"
+                  data-preparing={item.preparing ? "" : undefined}
+                >
+                  <AttachmentThumb file={item.source} url={item.url} />
                   <button
                     type="button"
                     className="v3-att-x"
