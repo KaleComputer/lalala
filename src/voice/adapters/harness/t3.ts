@@ -167,15 +167,33 @@ type Pending = {
   onChunk?: (value: never) => void;
 };
 
+/** How often the socket pings T3 (its RPC server answers every Ping with a Pong). */
+export const PING_EVERY_MS = 10_000;
+/** A ping unanswered this long means the socket is dead even if the browser still calls it open. */
+export const PONG_TIMEOUT_MS = 6_000;
+
 /** One RPC socket. `request` resolves with the Exit's value; `stream` calls back per chunk. */
 export class T3Socket {
   #ws: WebSocket | null = null;
   #nextId = 1;
   #pending = new Map<string, Pending>();
   #ping: ReturnType<typeof setInterval> | undefined;
+  // A phone on mobile data (or NetBird after a network switch, or a tab iOS froze) can keep a socket
+  // "open" that carries nothing: every request on it waited forever, so held words never went and
+  // nothing reconnected (9 Dec). Every message from T3 counts as heard; a ping that goes unanswered
+  // drops the socket, and onClose reconnects.
+  #heardAt = 0;
+  #pingAt = 0;
+  #tickAt = 0;
+  #dropped = false;
+  #heard = new Set<(heard: boolean) => void>();
   onClose = () => {};
 
-  constructor(readonly session: Session) {}
+  readonly session: Session;
+
+  constructor(session: Session) {
+    this.session = session;
+  }
 
   /**
    * Opens the socket. `timeoutMs` bounds each step, so a T3 that never answers fails instead of
@@ -222,30 +240,95 @@ export class T3Socket {
       );
     });
     ws.addEventListener("message", (event) => this.#onMessage(String(event.data)));
-    ws.addEventListener("close", () => {
-      clearInterval(this.#ping);
-      for (const pending of this.#pending.values()) pending.reject(new Error(SOCKET_CLOSED));
-      this.#pending.clear();
-      this.onClose();
+    ws.addEventListener("close", () => this.#drop());
+    this.#heardAt = this.#tickAt = Date.now();
+    this.#ping = setInterval(() => this.#tick(), PING_EVERY_MS);
+  }
+
+  /**
+   * Whether T3 still answers on this socket: a Ping, and any message back within `timeoutMs`.
+   * A socket that stays quiet is dropped (onClose runs, so the harness reconnects).
+   */
+  async alive(timeoutMs = PONG_TIMEOUT_MS): Promise<boolean> {
+    if (!this.open) return false;
+    const since = Date.now();
+    const heard = await new Promise<boolean>((resolve) => {
+      const done = (answered: boolean) => {
+        clearTimeout(timer);
+        this.#heard.delete(done);
+        resolve(answered);
+      };
+      const timer = setTimeout(() => {
+        this.#heard.delete(done);
+        resolve(this.#heardAt > since);
+      }, timeoutMs);
+      this.#heard.add(done);
+      this.#sendPing();
     });
-    this.#ping = setInterval(() => this.#send({ _tag: "Ping" }), 10_000);
+    if (!heard) this.#drop();
+    return heard && this.open;
+  }
+
+  #sendPing() {
+    // The oldest ping still unanswered is the one that counts.
+    if (this.#pingAt <= this.#heardAt) this.#pingAt = Date.now();
+    this.#send({ _tag: "Ping" });
+  }
+
+  #tick() {
+    const now = Date.now();
+    // Back from a frozen tab (iOS stops timers in the background): ask again before judging.
+    const resumed = now - this.#tickAt > PING_EVERY_MS * 2;
+    this.#tickAt = now;
+    if (resumed) {
+      // Whatever went unanswered before the freeze doesn't count: this ping is the one judged.
+      this.#pingAt = now;
+      this.#send({ _tag: "Ping" });
+      return;
+    }
+    if (this.#pingAt > this.#heardAt && now - this.#pingAt >= PONG_TIMEOUT_MS) {
+      this.#drop();
+      return;
+    }
+    this.#sendPing();
+  }
+
+  /** Gone (closed by T3, the network or a silent link): every waiting request fails once, onClose runs once. */
+  #drop() {
+    if (this.#dropped) return;
+    this.#dropped = true;
+    clearInterval(this.#ping);
+    for (const pending of this.#pending.values()) pending.reject(new Error(SOCKET_CLOSED));
+    this.#pending.clear();
+    for (const done of this.#heard) done(false);
+    this.#heard.clear();
+    const onClose = this.onClose;
+    this.onClose = () => {};
+    try {
+      this.#ws?.close();
+    } catch {
+      // Closing a socket that never opened: nothing to do.
+    }
+    onClose();
   }
 
   /** Whether requests can go out now (false from the moment it starts closing). */
   get open() {
-    return this.#ws?.readyState === WebSocket.OPEN;
+    return !this.#dropped && this.#ws?.readyState === WebSocket.OPEN;
   }
 
   close() {
     this.onClose = () => {};
-    this.#ws?.close();
+    this.#drop();
   }
 
   #send(message: unknown) {
-    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify(message));
+    if (this.open) this.#ws!.send(JSON.stringify(message));
   }
 
   #onMessage(raw: string) {
+    this.#heardAt = Date.now();
+    for (const done of this.#heard) done(true);
     let message;
     try {
       message = JSON.parse(raw);

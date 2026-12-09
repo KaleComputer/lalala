@@ -10,8 +10,10 @@ import {
   HELD_TEXT,
   NOT_SENT_TEXT,
   OFFLINE_TEXT,
+  REQUEST_TIMEOUT_MS,
   SIGNED_OUT_TEXT,
   voiceErrorText,
+  withTimeout,
 } from "../voiceErrors";
 import { checkLink, linkIsDown, markLinkDown, onLinkUp } from "../voiceLink";
 import { voiceLog } from "../voiceLog";
@@ -29,6 +31,9 @@ const sendBackoffMs = (tries: number) => Math.min(16_000, 1_000 * 2 ** (tries - 
 const HELD_RETRY_MS = 15_000;
 const HELD_SHOWS_MS = 10_000;
 const COMPACT_SHOWS_MS = 10_000;
+/** A send with pictures uploads them first: it may take longer before it counts as lost. */
+const SEND_WITH_IMAGES_TIMEOUT_MS = 30_000;
+
 
 export type ChatSendStatus = {
   readonly heldMessage: string | null;
@@ -148,11 +153,17 @@ function scheduleRetryLoop() {
  * One turn to the brain through the tab's harness (the paired T3), in the app and on lalala.talk
  * alike. The harness waits for a dropped link itself and fails once it gives up.
  */
-async function dispatchTurn(input: unknown): Promise<{ ok: true } | { ok: false; error: unknown; timedOut?: boolean }> {
+async function dispatchTurn(
+  input: unknown,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<{ ok: true } | { ok: false; error: unknown; timedOut?: boolean }> {
   const harness = globalThis.__lalalaAdapters?.harness;
   if (!harness) return { ok: false, error: new Error("Not paired with T3 Code yet") };
   try {
-    await harness.send(input);
+    // The same command id on every try: T3 runs the turn once even if a timed-out try reached it.
+    if ((await withTimeout(harness.send(input), timeoutMs)) === "timeout") {
+      return { ok: false, error: new Error("send timed out"), timedOut: true };
+    }
     return { ok: true };
   } catch (error) {
     return { ok: false, error };
@@ -245,6 +256,7 @@ async function sendOne(words: HeldWords): Promise<{ sent: true } | { sent: false
       interactionMode: shell.interactionMode ?? "default",
       createdAt,
     },
+    words.images.length > 0 ? SEND_WITH_IMAGES_TIMEOUT_MS : REQUEST_TIMEOUT_MS,
   );
   if (!result.ok) {
     return {
@@ -293,7 +305,8 @@ export async function drainTypedOutbox(): Promise<void> {
       const next = heldWords().find((w) => w.recording === null);
       if (next === undefined) break;
       if (linkIsDown()) break;
-      await compactChatNow("send", false);
+      // A compaction that never answers (a dead link) must not hold the words: the send finds out.
+      await withTimeout(compactChatNow("send", false), REQUEST_TIMEOUT_MS);
       const outcome = await sendOne(next);
       if (outcome.sent) {
         releaseWords(next.id);

@@ -67,6 +67,7 @@ import {
   REQUEST_TIMEOUT_MS,
   UNREACHABLE_TEXT,
   voiceErrorText,
+  withTimeout,
 } from "./voiceErrors";
 import {
   checkLink,
@@ -156,6 +157,8 @@ const sendBackoffMs = (tries: number) => Math.min(16_000, 1_000 * 2 ** (tries - 
 // While anything is held, the outbox and its recordings are tried again this often (a send that stopped on
 // a missing thread or model, a transcript while speech is down), besides when the link comes back.
 const HELD_RETRY_MS = 15_000;
+/** The longest held words wait for a running compaction before they go anyway. */
+const COMPACT_WAIT_MS = 30_000;
 // A send is answered or times out (REQUEST_TIMEOUT_MS) within this: words held longer show on the bar, so a
 // normal send never flashes it. A held recording shows at once, and is first tried again after RECORDING_RETRY_MS.
 const HELD_SHOWS_MS = 10_000;
@@ -675,8 +678,13 @@ export function useVoiceEngine({
         if (linkIsDown()) return;
         const words = await coalesceHead(next);
         if (linkIsDown()) return;
-        if (await compactIfDue("send")) {
-          await new Promise<void>((resolve) => compactWaitersRef.current.push(resolve));
+        // Bounded: on a dead link the compaction never answers and held the words forever (9 Dec);
+        // the send below finds the outage and marks the link down instead.
+        if ((await withTimeout(compactIfDue("send"), REQUEST_TIMEOUT_MS)) === true) {
+          await withTimeout(
+            new Promise<void>((resolve) => compactWaitersRef.current.push(resolve)),
+            COMPACT_WAIT_MS,
+          );
         }
         const outcome = await sendNow(words);
         if (outcome.sent) {

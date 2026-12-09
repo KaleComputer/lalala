@@ -30,6 +30,8 @@ export type HarnessAdapter = {
   events(listener: (event: unknown) => void): () => void;
   /** One orchestration command for the harness. */
   send(command: unknown): Promise<unknown>;
+  /** Whether the harness's link answers right now (a ping round trip); a dead link starts reconnecting. */
+  alive?(): Promise<boolean>;
   /**
    * A text file in the brain thread's project, null when it is not there. Only lalala.talk has
    * it: its prebuilt page can't load card code, so the brain writes cards there as files

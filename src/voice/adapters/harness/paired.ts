@@ -38,6 +38,7 @@ function follow(next: HarnessAdapter | null, startCall = false) {
 
 export const pairedHarness: HarnessAdapter = {
   config: () => current?.config() ?? Promise.resolve(null),
+  alive: () => current?.alive?.() ?? Promise.resolve(true),
   events(listener) {
     subscriptions.set(listener, current ? current.events(listener) : () => {});
     return () => {

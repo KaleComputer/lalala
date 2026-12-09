@@ -18,6 +18,20 @@ export const NOT_SENT_TEXT = "Your words aren't sent yet. Still trying.";
 export const HELD_TEXT = "Holding your words until they're sent.";
 /** How long a plain request to lalala may go unanswered: a phone between networks queues it forever. */
 export const REQUEST_TIMEOUT_MS = 8_000;
+
+/**
+ * `work`, or "timeout" once `ms` passed. A send on a dead link never settles by itself; before this
+ * the drain waited on it forever, so the retry timer and the retry button did nothing (9 Dec).
+ */
+export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T | "timeout"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work,
+    new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
 const UNKNOWN_TEXT = "Something went wrong in the call; the voice log has the details.";
 
 /** Lalala didn't answer, or answered with something unreadable: a restart or a dropped network. */

@@ -60,11 +60,15 @@ async function probe(): Promise<boolean> {
   try {
     const harness = globalThis.__lalalaAdapters?.harness;
     if (harness) {
-      await Promise.race([
-        harness.config(),
-        new Promise((_, reject) => window.setTimeout(reject, REQUEST_TIMEOUT_MS)),
-      ]);
-      return true;
+      // A real round trip on the tab's T3 socket: config() answers from memory, so a dead socket
+      // passed this check and the outbox sent into it forever (9 Dec).
+      let timer = 0;
+      return await Promise.race([
+        harness.alive ? harness.alive() : harness.config().then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = window.setTimeout(() => resolve(false), REQUEST_TIMEOUT_MS);
+        }),
+      ]).finally(() => window.clearTimeout(timer));
     }
     const response = await fetch(PROBE, {
       cache: "no-store",

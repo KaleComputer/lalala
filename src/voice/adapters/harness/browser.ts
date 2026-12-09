@@ -567,8 +567,14 @@ export function browserHarness(): HarnessAdapter {
     clearTimeout(retry);
     void connect();
   };
+  // Back in view or back online: a socket that still looks open is asked whether T3 answers on it
+  // (a dead one drops and reconnects); none at all connects right away.
+  const check = () => {
+    if (socket !== null) void socket.alive();
+    else now();
+  };
   const onVisible = () => {
-    if (document.visibilityState === "visible") now();
+    if (document.visibilityState === "visible") check();
   };
 
   async function connect() {
@@ -775,6 +781,11 @@ export function browserHarness(): HarnessAdapter {
 
   return {
     config: async () => (workspaceRoot === null ? null : { workspaceRoot, model: null }),
+    // The link check (voiceLink): T3 answers a ping on a live socket, after a reconnect if it dropped.
+    async alive() {
+      if (brain === null) return true;
+      return (await linked()).alive();
+    },
     origin: () => brain?.session.origin ?? null,
     async newBrainThread() {
       if (brain === null) throw new Error("Not paired with T3 Code yet");
@@ -935,7 +946,8 @@ export function browserHarness(): HarnessAdapter {
       if (!started) {
         started = true;
         failures = 0;
-        window.addEventListener("online", now);
+        window.addEventListener("online", check);
+        window.addEventListener("pageshow", check);
         document.addEventListener("visibilitychange", onVisible);
         void connect();
       } else listener(hello());
@@ -944,7 +956,8 @@ export function browserHarness(): HarnessAdapter {
         if (listeners.size > 0) return;
         clearTimeout(retry);
         started = false;
-        window.removeEventListener("online", now);
+        window.removeEventListener("online", check);
+        window.removeEventListener("pageshow", check);
         document.removeEventListener("visibilitychange", onVisible);
         if (permission) permission.onchange = null;
         tracker.reset();
