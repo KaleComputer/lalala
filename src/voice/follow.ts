@@ -73,6 +73,16 @@ export function followCommand(text: string): boolean | undefined {
   return undefined;
 }
 
+/**
+ * v3 shows the brain's `[focus: …]` cards itself (v3/brainFocus.ts): it opens the Canvas tab first,
+ * from whatever tab is open. While it does, the call engine leaves focus tags to it.
+ */
+let brainFocusOwned = false;
+export const setBrainFocusOwned = (owned: boolean) => {
+  brainFocusOwned = owned;
+};
+export const isBrainFocusOwned = () => brainFocusOwned;
+
 const FOCUS_TAG = /\[focus:\s*([^\]]*)\]\s*/gi;
 const ABOUT_TAG = /\[about:\s*([^\]]*)\]\s*/gi;
 

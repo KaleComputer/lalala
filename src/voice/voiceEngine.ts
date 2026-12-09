@@ -42,6 +42,7 @@ import {
   followCommand,
   isFollowing,
   isFollowLabEnabled,
+  isBrainFocusOwned,
   setFollowing,
   subscribeFollow,
   takeAboutCards,
@@ -1098,7 +1099,7 @@ export function useVoiceEngine({
       // During an active call, `[focus:]` is handled by the voice loop below; passive follow still
       // covers `[about:]` updates and any `[focus:]` when voice is off.
       const card =
-        sessionRef.current === null
+        sessionRef.current === null && !isBrainFocusOwned()
           ? (focusCards.at(-1) ?? aboutCards.at(-1))
           : aboutCards.at(-1);
       if (card) {
@@ -1209,7 +1210,8 @@ export function useVoiceEngine({
         const card = cards.at(-1);
         // The brain adds a focus tag only when follow is on or the user asked to see a card; a regex
         // over the transcript missed "shout me" and "follow the card", so its tag is trusted.
-        if (card) {
+        // v3 opens its Canvas tab for it first (v3/brainFocus.ts), whatever tab is open.
+        if (card && !isBrainFocusOwned()) {
           voiceLog("brain", "focus", { card });
           globalThis.__lalalaCanvases?.focus?.(card, false);
         }

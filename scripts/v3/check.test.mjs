@@ -628,3 +628,40 @@ test("markdown replies: tags go without breaking a list's indent or a code block
     "A worker is building the fix: Every cloud request: any rise raises an alert. kale docs",
   );
 });
+
+test("brain focus: a new [focus:] opens its card; history, repeats and other tags never do", async () => {
+  const { newFocusSeen, nextFocus } = await import("../../src/voice/v3/brainFocus.ts");
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  const iso = (ms) => new Date(ms).toISOString();
+  const row = (id, text, at = now, extra = {}) => ({
+    visibility: "local",
+    item: { id, type: "assistant_message", text, parentItemId: null, updatedAt: iso(at), ...extra },
+  });
+  const shell = { id: "brain" };
+  const seen = newFocusSeen();
+  assert.equal(nextFocus(seen, { shell: null, rows: [] }, now), null);
+  assert.equal(nextFocus(seen, { shell, rows: [] }, now), null);
+  // The page's first rows are what was already there: never moves.
+  const history = [row("a1", "Old. [focus: old-card]", now - 600_000), row("a2", "Recent. [focus: recent]", now - 5_000)];
+  assert.equal(nextFocus(seen, { shell, rows: history }, now), null);
+  // A new reply with a focus tag (streaming too) opens it, with its #item.
+  const streaming = row("a3", "Here. [focus: open-questions#q7] And", now, { streaming: true });
+  assert.equal(nextFocus(seen, { shell, rows: [...history, streaming] }, now), "open-questions#q7");
+  // The same tag again (the reply growing) does nothing; a second tag in it does.
+  const grown = row("a3", "Here. [focus: open-questions#q7] And more.", now);
+  assert.equal(nextFocus(seen, { shell, rows: [...history, grown] }, now), null);
+  const twice = row("a3", "Here. [focus: open-questions#q7] And [focus: topics]", now);
+  assert.equal(nextFocus(seen, { shell, rows: [...history, twice] }, now), "topics");
+  // About, card tags, a worker's nested reply and the user's words are not focus.
+  const others = [
+    row("a4", "[new topic] [about: bench] done"),
+    row("a5", "[focus: nested]", now, { parentItemId: "x" }),
+    { visibility: "local", item: { id: "u1", type: "user_message", text: "[focus: mine]", parentItemId: null, updatedAt: iso(now) } },
+  ];
+  assert.equal(nextFocus(seen, { shell, rows: [...history, twice, ...others] }, now), null);
+  // History arriving late (a reconnect's older rows) never moves either.
+  assert.equal(nextFocus(seen, { shell, rows: [row("a0", "[focus: ancient]", now - 3_600_000), ...history, twice] }, now), null);
+  // Another brain thread: its rows seed again.
+  assert.equal(nextFocus(seen, { shell: { id: "brain-2" }, rows: [row("b1", "[focus: x]")] }, now), null);
+  assert.equal(nextFocus(seen, { shell: { id: "brain-2" }, rows: [row("b1", "[focus: x]"), row("b2", "[focus: y]")] }, now), "y");
+});

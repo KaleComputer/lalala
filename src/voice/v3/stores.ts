@@ -3,6 +3,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { type BridgeState, bridgeState, subscribeBridge } from "../../t3/bridge";
+import { setBrainFocusOwned } from "../follow";
+import { voiceLog } from "../voiceLog";
+import { watchBrainFocus } from "./brainFocus";
 import type { CallRecord } from "./chatModel";
 
 /**
@@ -147,6 +150,22 @@ export type CallView = "full" | "strip";
 const callView = store<CallView>("full");
 export const useCallView = () => useSyncExternalStore(callView.subscribe, callView.get, callView.get);
 export const setCallView = (next: CallView) => callView.set(next);
+export const currentCallView = callView.get;
+
+/** The brain's `[focus: …]` opens the Canvas tab on its card, from any tab (v3/brainFocus.ts). */
+export function followBrainFocus() {
+  setBrainFocusOwned(true);
+  const stop = watchBrainFocus(subscribeBridge, bridgeState, (card) => {
+    voiceLog("brain", "focus", { card, from: currentTab(), call: callView.get() });
+    // A full-screen call goes to its strip, so the card is what's on screen.
+    callView.set("strip");
+    showCard(card);
+  });
+  return () => {
+    stop();
+    setBrainFocusOwned(false);
+  };
+}
 
 // ── where the Canvas tab's Canvases button and its list go: the top bar, beside Settings ──
 const canvasTabHost = store<HTMLElement | null>(null);

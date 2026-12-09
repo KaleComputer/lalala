@@ -16,6 +16,7 @@ import { callClock } from "./callFormat";
 import { bindIosViewport } from "./iosViewport";
 import { Mark } from "./Mark";
 import {
+  followBrainFocus,
   openTab,
   recordCall,
   setCallView,
@@ -116,6 +117,10 @@ export function V3App() {
       document.documentElement.toggleAttribute("data-v3-page", false);
     };
   }, []);
+
+  // The brain's `[focus: <card>]` opens the Canvas tab on it, whatever tab is open (Tim, 9 Dec).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches the bridge's rows (outside React) for new focus tags and opens the Canvas tab
+  useEffect(() => followBrainFocus(), []);
 
   // If a reload left typed words in the outbox (without recordings), wake the lazy sender to drain them.
   useEffect(() => {
