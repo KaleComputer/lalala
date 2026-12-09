@@ -22,6 +22,9 @@ export function markUpdateReady(): void {
   for (const listener of listeners) listener();
 }
 
+/** True once this page runs older code than the server (a held reload, a missed restart). */
+export const isUpdateReady = (): boolean => ready;
+
 export function useUpdateReady(): boolean {
   return useSyncExternalStore(
     (listener) => {

@@ -19,6 +19,32 @@ if ! mkdir "$lock" 2>/dev/null; then
   rmdir "$lock" 2>/dev/null; mkdir "$lock" 2>/dev/null || exit 0
 fi
 trap 'rmdir "$lock" 2>/dev/null' EXIT
+# A restart ends the call on the page (Tim, 9 Dec: two restarts mid-call, half his words lost and
+# Settings broke). While a call is live the restart waits; the poller applies it within a minute
+# of the call's end.
+pending="$common/sync-local.restart-pending"
+call_live() {
+  [ "$label" != on ] || return 1
+  dir=$(plutil -extract EnvironmentVariables.LALALA_LOG_DIR raw "$HOME/Library/LaunchAgents/$label.plist" 2>/dev/null) || return 1
+  f=$(ls -t "$dir"/sessions-*.jsonl 2>/dev/null | head -1)
+  [ -n "$f" ] || return 1
+  last=$(tail -n 400 "$f" | grep -E '"session":"[^"]+"' | tail -1)
+  [ -n "$last" ] || return 1
+  case "$last" in *'"type":"session.end"'*) return 1 ;; esac
+  at=$(printf '%s' "$last" | sed -E 's/^.*"at":"([0-9T:-]+)[^"]*".*$/\1/')
+  then=$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "$at" +%s 2>/dev/null) || return 1
+  [ $(( $(date +%s) - then )) -lt 120 ]
+}
+restart() {
+  if call_live; then
+    [ -e "$pending" ] || log "restart of $label held: a call is live"
+    : > "$pending"
+    return
+  fi
+  rm -f "$pending"
+  launchctl kickstart -k "gui/$(id -u)/$label" && log "restarted $label"
+}
+[ -e "$pending" ] && command -v launchctl >/dev/null && restart
 [ "$(git -C "$root" symbolic-ref -q --short HEAD)" = main ] || { log "the checkout is not on main, left alone"; exit 0; }
 before=$(git -C "$root" rev-parse HEAD)
 target=$(git -C "$root" rev-parse -q --verify refs/remotes/origin/main) || exit 0
@@ -30,6 +56,6 @@ fi
 log "${before%"${before#???????}"} -> ${target%"${target#???????}"}"
 if git -C "$root" diff --name-only "$before" "$target" | grep -qE '^(server\.mjs|vite/|vite\.config\.mjs|package\.json|pnpm-lock\.yaml|package-lock\.json)'; then
   if [ "$label" != on ] && command -v launchctl >/dev/null; then
-    launchctl kickstart -k "gui/$(id -u)/$label" && log "restarted $label"
+    restart
   fi
 fi
