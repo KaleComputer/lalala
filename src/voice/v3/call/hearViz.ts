@@ -1,0 +1,170 @@
+// The user's own voice in the call: embers (Tim, 9 Dec: "no line / waveform for the listening state,
+// never. The states must be visually different so you directly see we're in a different status ...
+// sparkles moving from the bottom to the top, fade in and then fade out, like the small embers that fly
+// into the sky from a campfire. But very subtle."). One overlay canvas over the call's room: while he
+// talks, small yellow embers rise from below the room's middle, sway a little, fade in, cool to amber and
+// fade out. How many and how fast follow his microphone's level; quiet, none are born and the last ones
+// drift away. No line, no ring: her reply keeps the only wave.
+import type { VoiceBarAnalysis } from "../../voiceRoomState";
+
+type Source = () => { readonly hearing: boolean; readonly analysis: VoiceBarAnalysis | null };
+
+const QUIET_DB = -50;
+const FULL_DB = -24;
+const MAX = 140;
+const REST_MS = 100;
+/** Embers a second: a few at a murmur, more when he is loud. */
+const RATE_MIN = 3;
+const RATE_MAX = 46;
+const SPRITE = 24;
+
+type Ember = {
+  x: number;
+  y: number;
+  vy: number;
+  sway: number;
+  freq: number;
+  phase: number;
+  size: number;
+  life: number;
+  age: number;
+  peak: number;
+};
+
+/** A soft dot, drawn once: a warm core in a yellow halo. */
+function sprite(rgb: string, core: string): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = c.height = SPRITE;
+  const g = c.getContext("2d")!;
+  const r = SPRITE / 2;
+  const grad = g.createRadialGradient(r, r, 0, r, r, r);
+  grad.addColorStop(0, `rgba(${core},1)`);
+  grad.addColorStop(0.18, `rgba(${rgb},0.9)`);
+  grad.addColorStop(0.45, `rgba(${rgb},0.25)`);
+  grad.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, SPRITE, SPRITE);
+  return c;
+}
+
+const rgbOf = (raw: string, fallback: string) => {
+  const hex = /^#([0-9a-f]{6})$/i.exec(raw.trim())?.[1];
+  if (!hex) return fallback;
+  return `${parseInt(hex.slice(0, 2), 16)},${parseInt(hex.slice(2, 4), 16)},${parseInt(hex.slice(4, 6), 16)}`;
+};
+
+/** Starts drawing into `canvas`; returns its stop. */
+export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => void {
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) return () => {};
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const embers: Ember[] = [];
+  let hot = sprite("255,225,53", "255,248,214");
+  let cool = sprite("255,150,60", "255,214,160");
+  let W = 0;
+  let H = 0;
+  let dpr = 1;
+  let level = 0;
+  let owed = 0;
+  let last = performance.now();
+  let handle = 0;
+  let raf = false;
+  let stopped = false;
+
+  const resize = () => {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = canvas.clientWidth;
+    H = canvas.clientHeight;
+    canvas.width = Math.max(1, Math.round(W * dpr));
+    canvas.height = Math.max(1, Math.round(H * dpr));
+    const css = getComputedStyle(canvas);
+    hot = sprite(rgbOf(css.getPropertyValue("--v3-yellow"), "255,225,53"), "255,248,214");
+    cool = sprite(rgbOf(css.getPropertyValue("--v3-ember"), "255,150,60"), "255,214,160");
+  };
+  const ro = new ResizeObserver(resize);
+  ro.observe(canvas);
+  resize();
+
+  const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+
+  function spawn(lv: number) {
+    const spread = Math.min(W * 0.2, 240);
+    embers.push({
+      x: W / 2 + gauss() * spread,
+      y: H - 6 - Math.random() * H * 0.18,
+      vy: -(26 + 46 * lv + Math.random() * 26),
+      sway: 6 + Math.random() * 14,
+      freq: 0.6 + Math.random() * 1.2,
+      phase: Math.random() * Math.PI * 2,
+      size: 5 + Math.random() * 6 + lv * 3,
+      life: 1.8 + Math.random() * 1.6,
+      age: 0,
+      peak: 0.35 + Math.random() * 0.4,
+    });
+  }
+
+  const tick = () => {
+    handle = 0;
+    if (stopped || document.hidden) return;
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const { hearing, analysis } = source();
+    const input = hearing ? (analysis?.levels.input ?? 0) : 0;
+    const db = 20 * Math.log10(input / 3 + 1e-9);
+    const to = hearing ? Math.min(1, Math.max(0, (db - QUIET_DB) / (FULL_DB - QUIET_DB))) : 0;
+    level += (to - level) * (1 - Math.exp(-(to > level ? 10 : 3) * dt));
+
+    if (!reduced && hearing && level > 0.04) {
+      owed += (RATE_MIN + (RATE_MAX - RATE_MIN) * Math.pow(level, 1.4)) * dt;
+      while (owed >= 1 && embers.length < MAX) {
+        spawn(level);
+        owed -= 1;
+      }
+      owed = Math.min(owed, 1);
+    } else owed = 0;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "lighter";
+    for (const e of embers) {
+      e.age += dt;
+      e.vy *= 1 - 0.25 * dt; // the air slows them a little
+      e.y += e.vy * dt;
+      const t = e.age / e.life;
+      const x = e.x + Math.sin(e.age * e.freq * Math.PI * 2 + e.phase) * e.sway * Math.min(1, t * 2);
+      // In over the first fifth, out over the last half; a slight flicker like a real ember.
+      const env = Math.min(1, t / 0.2) * Math.min(1, (1 - t) / 0.5);
+      const flicker = 0.85 + 0.15 * Math.sin(e.age * 23 + e.phase * 3);
+      const a = Math.max(0, env * flicker * e.peak);
+      const s = e.size * (1 - 0.35 * t);
+      // It cools as it rises: yellow to amber.
+      ctx.globalAlpha = a * (1 - t);
+      ctx.drawImage(hot, x - s / 2, e.y - s / 2, s, s);
+      ctx.globalAlpha = a * t;
+      ctx.drawImage(cool, x - s / 2, e.y - s / 2, s, s);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    for (let i = embers.length - 1; i >= 0; i--) {
+      const e = embers[i]!;
+      if (e.age >= e.life || e.y < -SPRITE) embers.splice(i, 1);
+    }
+
+    raf = embers.length > 0 || hearing;
+    if (raf) handle = window.requestAnimationFrame(tick);
+    else handle = window.setTimeout(tick, REST_MS);
+  };
+  const onVisibility = () => {
+    if (!document.hidden && handle === 0) tick();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  tick();
+  return () => {
+    stopped = true;
+    document.removeEventListener("visibilitychange", onVisibility);
+    if (raf) window.cancelAnimationFrame(handle);
+    else window.clearTimeout(handle);
+    ro.disconnect();
+  };
+}

@@ -1,7 +1,7 @@
-// The call, v3: full screen (full-bleed waveform, single-sentence caption, and two controls: End and
+// The call, v3: full screen (a centred waveform, his voice as embers, single-sentence caption, and two controls: End and
 // Mute). No mark, no clock, no Settings and no model readouts in it (Tim, 8 Dec): the top bar over it has Settings and the
 // pill with the call's time. Loaded on the first call with the speech code, never with the chat.
-import { memo, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { onAir, subscribeOnAir, wordSpans } from "../../onAir";
 import { SIGNED_OUT_TEXT } from "../../voiceErrors";
@@ -10,18 +10,31 @@ import { VoiceRoom } from "../../VoiceRoom";
 import { Icon } from "../Icon";
 import { setCallView } from "../stores";
 import { type CallState, callState } from "../callFormat";
+import { startHearViz } from "./hearViz";
 import "./call.css";
 
 export { callClock, callState, routeOf, shortMicName } from "../callFormat";
 export type { CallState } from "../callFormat";
 
 /**
- * The call's voice room (VoiceRoom: full-bleed wave, listening wash, room notes and compacting
+ * The call's voice room (VoiceRoom: the centred wave, listening wash, his embers (hearViz), room notes and compacting
  * defrag), fed directly from the engine. A tap never ends the call (End does): it revives a paused
  * mic, stops a reply, retries held words, or signs in.
  */
 const CallRoom = memo(function CallRoom({ engine }: { readonly engine: VoiceEngine }) {
   const { bar } = engine;
+  const hearRef = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef(engine);
+  engineRef.current = engine;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- his voice's overlay draws outside React, from the engine's audio each frame
+  useEffect(() => {
+    const canvas = hearRef.current;
+    if (canvas === null) return;
+    return startHearViz(canvas, () => ({
+      hearing: engineRef.current.bar.state === "hearing" && !engineRef.current.muted,
+      analysis: engineRef.current.bar.analysis?.() ?? null,
+    }));
+  }, []);
   const press = () => {
     if (bar.message === SIGNED_OUT_TEXT) return bar.onPress();
     if (bar.paused) return engine.revive();
@@ -54,6 +67,7 @@ const CallRoom = memo(function CallRoom({ engine }: { readonly engine: VoiceEngi
         tapToStart={bar.tapToStart}
         held={bar.held}
       />
+      <canvas ref={hearRef} className="v3-hear" data-v3-hear="" aria-hidden="true" />
     </div>
   );
 });

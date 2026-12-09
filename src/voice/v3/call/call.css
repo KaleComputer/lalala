@@ -1,6 +1,6 @@
 /* lalala v3's call: full screen over everything, wine-dark, top lighter than bottom, under static 1 px
-   red scanlines every 3 px; no mark and no clock in the middle (the top bar's pill has the time), full-width
-   flowing waveforms without a bar container, two cut-corner controls (End, Mute). Colours come
+   red scanlines every 3 px; no mark and no clock in the middle (the top bar's pill has the time), a centred
+   flowing waveform (1280 px at most) without a bar container, his voice as rising embers, two cut-corner controls (End, Mute). Colours come
    from the look's tokens (Paper and T3 dress it too). */
 
 [data-v3] {
@@ -190,5 +190,56 @@
   }
   .v3-room[data-v3-room="call"] {
     padding-block: 40px;
+  }
+}
+
+/* ── big screens (Tim, 9 Dec: "limit the width of all our status elements in the call ... so we don't use
+   the whole page width on a big screen"; his pick of three): the wave keeps to a centred 1280 px with long
+   soft ends, the listening light a round bloom at its centre. A phone is narrower: unchanged. ── */
+.v3-room[data-v3-room="call"] {
+  max-width: 1280px;
+  margin-inline: auto;
+}
+.v3-room .fr-wv {
+  mask-image: linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent);
+}
+:root[data-v3-page] [data-v3] .v3-room [data-lalala-presence][data-lalala-room="call"] .bar-wash {
+  inset: -170px max(0px, calc(50% - 360px));
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 20%, transparent) 0%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 9%, transparent) 55%,
+    transparent 100%
+  );
+}
+/* His voice's bloom, shown only with reduced motion (the embers take its place otherwise). */
+:root[data-v3-page] [data-v3] .v3-room [data-lalala-presence][data-lalala-room="call"] .lalala-voice {
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 55%, transparent) 0%,
+    color-mix(in srgb, var(--v3-yellow, #ffe135) 24%, transparent) 45%,
+    transparent 100%
+  );
+}
+
+/* ── his voice while he talks: embers (hearViz.ts) rising through the room, no line (Tim, 9 Dec). They
+   take the place of the yellow bloom; with reduced motion the bloom stays and no ember is drawn. ── */
+.v3-room[data-v3-room="call"] {
+  position: relative;
+}
+.v3-hear {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -240px;
+  bottom: 0;
+  width: 100%;
+  height: calc(100% + 240px);
+  pointer-events: none;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .v3-room[data-v3-room="call"] .lalala-voice {
+    display: none;
   }
 }

@@ -230,7 +230,8 @@ async function run(server, size) {
       const r = canvas?.getBoundingClientRect();
       return {
         presence: !!presence,
-        canvas: !!canvas && Math.abs(r.width - innerWidth) <= 2 && r.height >= 120 && r.height <= 160 && canvas.width > 0,
+        // Centred, 1280 px at most on a big screen (Tim, 9 Dec): edge to edge on a phone.
+        canvas: !!canvas && Math.abs(r.width - Math.min(innerWidth, 1280)) <= 2 && Math.abs(r.left + r.width / 2 - innerWidth / 2) <= 2 && r.height >= 120 && r.height <= 160 && canvas.width > 0,
         canvasSize: r ? Math.round(r.width) + "x" + Math.round(r.height) : null,
         boxless:
           !!body &&
@@ -245,14 +246,17 @@ async function run(server, size) {
           !!liveRect &&
           washRect.top >= liveRect.top - 1 &&
           washRect.bottom <= liveRect.bottom + 1 &&
-          /radial-gradient\\((?:ellipse\\s+)?\\d+%\\s+\\d+%/.test(washBg) &&
-          /radial-gradient\\((?:ellipse\\s+)?\\d+%\\s+\\d+%/.test(voiceBg),
+          /radial-gradient\\((?:closest-side|(?:ellipse\\s+)?\\d+%\\s+\\d+%)/.test(washBg) &&
+          /radial-gradient\\((?:closest-side|(?:ellipse\\s+)?\\d+%\\s+\\d+%)/.test(voiceBg),
         frame: presence?.querySelector(".fr")?.dataset.state ?? null,
         wash: !!voiceEl,
+        // His voice is embers on their own canvas, never a line: the bloom gives way to them.
+        embers: !!el?.querySelector("canvas[data-v3-hear]") && !!voiceEl && (matchMedia("(prefers-reduced-motion: reduce)").matches || getComputedStyle(voiceEl).display === "none"),
         ascii: /[#!]{3}/.test(el?.textContent ?? ""),
       };
     })()`);
-    check(room.presence && room.canvas && room.wash && room.boxless && room.washInside, `full-width boxless wave canvas at the device bar's height (${room.canvasSize}), contained soft-fade wash (${JSON.stringify(room)})`);
+    check(room.embers, `his voice: the embers canvas, the yellow bloom hidden (${JSON.stringify(room.embers)})`);
+    check(room.presence && room.canvas && room.wash && room.boxless && room.washInside, `centred boxless wave canvas, at most 1280 px wide, at the device bar's height (${room.canvasSize}), contained soft-fade wash (${JSON.stringify(room)})`);
     check(room.frame === "listening", `Presence's frame follows the call (${room.frame})`);
     check(!room.ascii && !(await chrome.page(`!!document.querySelector("[data-v3-wave]")`)), "no ASCII imitation of the wave");
 
