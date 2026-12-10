@@ -98,6 +98,31 @@ async function run(server, size) {
     await chrome.page(`${row("far")}.click()`);
     await sleep(300);
     check(!(await chrome.page(`!!document.querySelector("[data-v3-thread]")`)), "a remote one has no thread here to open");
+
+    // The tally's states are filter pills (Tim, 10 Dec): picked ones only; all or none picked shows everything.
+    const pill = (count) => `document.querySelector('[data-v3-tally] [data-v3-count="${count}"]')`;
+    const press = async (count) => {
+      await chrome.page(`${pill(count)}.click()`);
+      await sleep(250);
+    };
+    const shows = (id) => chrome.page(`!!${row(id)}`);
+    const context = (id) => chrome.page(`${row(id)}?.dataset.context === ""`);
+    await press("needs-you");
+    check((await chrome.page(`${pill("needs-you")}.getAttribute("aria-pressed")`)) === "true", "a tapped pill is pressed");
+    check((await shows("art")) && !(await shows("solo")) && !(await shows("lead")) && !(await shows("brief")), "needs you: only the agent that needs you");
+    check((await context("voice")) && (await context("plan")) && !(await context("art")), "its parents stay, dimmed, to show where it sits");
+    await chrome.screenshot(NodePath.join(SHOTS, `tree-${size.name}-filter-ask.png`));
+    await press("done");
+    check((await shows("art")) && (await shows("solo")) && (await shows("brief")) && (await shows("w5")) && !(await shows("w0")), "needs you + done: both, nothing working");
+    await chrome.screenshot(NodePath.join(SHOTS, `tree-${size.name}-filter-ask-done.png`));
+    await press("working");
+    await press("queued");
+    check((await shows("w0")) && (await shows("solo")) && !(await chrome.page(`!!document.querySelector("[data-v3-run][data-context]")`)), "all picked: everything, none dimmed");
+    for (const count of ["working", "needs-you", "queued", "done"]) await press(count);
+    check((await shows("w0")) && (await shows("art")) && (await chrome.page(`!document.querySelector("[data-v3-tally] [aria-pressed='true']")`)), "none picked: everything");
+    await press("queued");
+    check((await chrome.page(`!!document.querySelector("[data-v3-filter-empty]")`)) && !(await shows("voice")), "a pill with nothing in it says so");
+    await press("queued");
   } finally {
     await chrome.close();
   }

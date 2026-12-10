@@ -29,6 +29,8 @@ export type FleetRun = {
   readonly remote: boolean;
   /** The sub-agents it started: the most pressing first, then in the order they started. */
   readonly children: ReadonlyArray<FleetRun>;
+  /** Kept by a filter only because a sub-agent under it matches (shown dim, for where it sits). */
+  readonly context?: true;
 };
 
 export type Fleet = {
@@ -228,6 +230,29 @@ export function tallyFleets(fleets: ReadonlyArray<Fleet>): Tally {
       else tally.done += 1;
     }
   return tally;
+}
+
+/**
+ * The fleets narrowed to the states picked on the tally (Tim, 10 Dec: "only those are visible";
+ * none or all picked shows everything). A run that doesn't match stays, marked `context`, only when a
+ * sub-agent under it does; a fleet with nothing left goes. Each fleet's state is its kept runs'.
+ */
+export function filterFleets(fleets: ReadonlyArray<Fleet>, states: ReadonlySet<RunState>): ReadonlyArray<Fleet> {
+  if (states.size === 0) return fleets;
+  const keep = (runs: ReadonlyArray<FleetRun>): FleetRun[] =>
+    runs.flatMap((run) => {
+      const children = keep(run.children);
+      if (states.has(run.state)) return [{ ...run, children }];
+      return children.length > 0 ? [{ ...run, children, context: true as const }] : [];
+    });
+  return fleets.flatMap((fleet) => {
+    const runs = keep(fleet.runs);
+    if (runs.length === 0) return [];
+    const state = [...eachRun(runs)]
+      .filter((run) => run.context !== true)
+      .reduce<RunState>((best, run) => (PRIORITY[run.state] < PRIORITY[best] ? run.state : best), "done");
+    return [{ ...fleet, runs, state }];
+  });
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");

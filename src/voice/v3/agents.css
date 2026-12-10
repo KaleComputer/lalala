@@ -24,14 +24,49 @@
 .v3-tally {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 14px;
+  column-gap: 8px;
   row-gap: 6px;
   font: 400 10.5px/1 var(--v3-fm);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-.v3-tally b {
-  font-weight: 400;
+/* the tally's states are filter pills: picked ones fill with their colour, the rest dim while any is picked */
+.v3-tally [data-slot="toggle"] {
+  appearance: none;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, opacity 0.12s;
+}
+.v3-tally [data-slot="toggle"]:hover {
+  border-color: color-mix(in srgb, currentColor 60%, transparent);
+}
+.v3-tally [data-slot="toggle"]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.v3-tally [data-slot="toggle"][data-pressed] {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.v3-tally:has([data-pressed]) [data-slot="toggle"]:not([data-pressed]) {
+  opacity: 0.5;
+}
+.v3-tree-none {
+  margin: 0;
+  padding: 22px 16px;
+  font: 400 12px/1.4 var(--v3-fm);
+  color: var(--v3-ink-dim);
+  text-align: center;
+}
+.v3-run[data-context] {
+  opacity: 0.45;
 }
 .st-run { color: var(--v3-cyan); }
 .st-ask { color: var(--v3-yellow); }

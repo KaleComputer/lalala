@@ -80,7 +80,7 @@ test("virtualList keeps rendered slice bounded across 1,000 entries and updates 
 // clock, route and wave. The app's modules load through scripts/v3/resolve.mjs (Vite's resolution).
 await import("./resolve.mjs");
 const { chatEntries, replyCards } = await import("../../src/voice/v3/chatModel.ts");
-const { groupFleets, splitTitle, tallyFleets, runTime, runClock, deskTree, phoneTree, treeRows, allRuns } = await import("../../src/voice/v3/fleets.ts");
+const { groupFleets, splitTitle, tallyFleets, runTime, runClock, deskTree, phoneTree, treeRows, allRuns, filterFleets } = await import("../../src/voice/v3/fleets.ts");
 const factories = await import("../../src/voice/v3/factories.ts");
 const { callClock, callState, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
 const { roomNote, presenceState, INFO_MOTION, downloadFill } = await import("../../src/voice/voiceRoomState.ts");
@@ -336,6 +336,29 @@ test("fleets: sub-agents nest under the thread that started them, each with its 
   assert.equal(desk.runs[0][2].x > desk.runs[0][1].x && desk.runs[0][1].x > desk.runs[0][0].x, true, "indented by depth");
   assert.equal(desk.wires.length, 1 + 4 + 1 + 1, "fleet→top run, one per sub-agent, you→lalala, lalala→fleet");
   for (const d of desk.wires) assert.match(d, /^M\d+(\.\d+)? \d+(\.\d+)?([HV]\d+(\.\d+)?)+$/);
+});
+
+test("fleets: the tally's pills filter: picked states only, parents kept dim for their sub-agents; none or all is everything (Tim, 10 Dec)", () => {
+  const fleets = groupFleets(
+    [
+      agent("voice", "voice (lalala.talk)", "running", null, 300),
+      { ...agent("plan", "assassin game plan", "running", null, 120), parentId: "voice" },
+      { ...agent("art", "Concept art", "waiting", "Waiting for secret: fal key", 60), parentId: "plan" },
+      { ...agent("old", "Read the brief", "completed", null, 900, 600), parentId: "voice" },
+      agent("q", "Queued job", "waiting", "queued", 30),
+      agent("solo", "Fix the login bug", "completed", null, 900, 300),
+    ],
+    [],
+  );
+  assert.equal(filterFleets(fleets, new Set()), fleets, "nothing picked: everything, as it was");
+  assert.deepEqual(filterFleets(fleets, new Set(["run", "ask", "wait", "done"])), fleets, "all picked: everything");
+  const ask = filterFleets(fleets, new Set(["ask"]));
+  assert.deepEqual(allRuns(ask).map((run) => [run.id, run.context === true]), [["voice", true], ["plan", true], ["art", false]]);
+  assert.equal(ask[0].state, "ask");
+  const done = filterFleets(fleets, new Set(["done", "wait"]));
+  assert.deepEqual(allRuns(done).map((run) => run.id).toSorted(), ["old", "q", "solo", "voice"]);
+  assert.equal(done.find((fleet) => fleet.runs[0].id === "voice").state, "done", "a fleet's state from its matching runs only");
+  assert.deepEqual(filterFleets(fleets, new Set(["fail"])), [], "nothing matches: no fleets");
 });
 
 test("fleets: a parent with many sub-agents folds them to a count, unless unfolded or one is open", () => {

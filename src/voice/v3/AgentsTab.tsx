@@ -4,6 +4,8 @@
 // and the secrets agents ask for.
 import { type CSSProperties, type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
+
 import type { BridgeState } from "../../t3/bridge";
 import { StreamerText } from "../streamerMode";
 import { AgentThread } from "./AgentThread";
@@ -19,10 +21,12 @@ import {
 import {
   type Fleet,
   type FleetRun,
+  type RunState,
   type TreeRow,
   allRuns,
   deskTree,
   eachRun,
+  filterFleets,
   groupFleets,
   phoneTree,
   runTime,
@@ -86,8 +90,11 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
   const agents = useFrameBridge(selectAgents);
   const asks = useFrameBridge(selectAsks);
   const brainId = useFrameBridge(selectBrainId);
-  const fleets = useMemo(() => groupFleets(agents, asks), [agents, asks]);
-  const tally = tallyFleets(fleets);
+  const everyFleet = useMemo(() => groupFleets(agents, asks), [agents, asks]);
+  const tally = tallyFleets(everyFleet);
+  // The tally's pills filter the tree: the picked states only; none (or all) picked shows everything.
+  const [picked, setPicked] = useState<RunState[]>([]);
+  const fleets = useMemo(() => filterFleets(everyFleet, new Set(picked)), [everyFleet, picked]);
   const desk = useSyncExternalStore(subscribeDesk, isDesk, () => false);
   const now = useNow(tally.working + tally.needsYou > 0);
   const shown = useShownAgent();
@@ -126,7 +133,7 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
   };
 
   if (shown !== null) {
-    const run = allRuns(fleets).find((candidate) => candidate.id === shown) ?? null;
+    const run = allRuns(everyFleet).find((candidate) => candidate.id === shown) ?? null;
     return (
       <section className="v3-agents v3-agents-thread" data-v3-agents="" data-desk={desk ? "" : undefined}>
         <AgentThread id={shown} run={run} now={now} isBrain={shown === brainId} onBack={closeAgent} />
@@ -137,14 +144,37 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
   return (
     <section className="v3-agents" data-v3-agents="" data-desk={desk ? "" : undefined}>
       <div className="v3-fleet">
-        <div className="v3-tally" data-v3-tally="">
-          <b className="st-run" data-v3-count="working">{tally.working} working</b>
-          <b className="st-ask" data-v3-count="needs-you">{tally.needsYou} needs you</b>
-          <b className="st-wait" data-v3-count="queued">{tally.queued} queued</b>
-          <b className="st-done" data-v3-count="done">{tally.done} done</b>
-          {tally.failed > 0 ? <b className="st-fail">{tally.failed} failed</b> : null}
-        </div>
-        {fleets.length === 0 ? (
+        <ToggleGroup
+          multiple
+          className="v3-tally"
+          data-v3-tally=""
+          aria-label="Agents: show only these states"
+          value={picked}
+          onValueChange={setPicked}
+        >
+          <Toggle value="run" className="st-run" data-v3-count="working">
+            {tally.working} working
+          </Toggle>
+          <Toggle value="ask" className="st-ask" data-v3-count="needs-you">
+            {tally.needsYou} needs you
+          </Toggle>
+          <Toggle value="wait" className="st-wait" data-v3-count="queued">
+            {tally.queued} queued
+          </Toggle>
+          <Toggle value="done" className="st-done" data-v3-count="done">
+            {tally.done} done
+          </Toggle>
+          {tally.failed > 0 || picked.includes("fail") ? (
+            <Toggle value="fail" className="st-fail" data-v3-count="failed">
+              {tally.failed} failed
+            </Toggle>
+          ) : null}
+        </ToggleGroup>
+        {everyFleet.length > 0 && fleets.length === 0 ? (
+          <p className="v3-tree-none" data-v3-filter-empty="">
+            No agents in the picked states.
+          </p>
+        ) : everyFleet.length === 0 ? (
           <div className="v3-tree-empty" data-cut="" data-v3-agents-empty="">
             <Wire />
             <p>No agents yet. Ask lalala for something, or start a fleet from a factory below.</p>
@@ -154,7 +184,7 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
         ) : (
           <>
             <PhoneTree fleets={fleets} />
-            <Groups fleets={fleets} now={now} shown={shown} open={open} onPick={pick} unfolded={unfolded} onFold={toggleFold} />
+            <Groups key={picked.join()} foldDone={picked.length === 0} fleets={fleets} now={now} shown={shown} open={open} onPick={pick} unfolded={unfolded} onFold={toggleFold} />
           </>
         )}
         <Factories onSend={onSend} desk={desk} />
@@ -300,10 +330,11 @@ function Rows({
   });
 }
 
-/** The phone's fleets: each a group that folds; done fleets start folded. */
-function Groups({ fleets, now, shown, open, onPick, unfolded, onFold }: RunsProps) {
+/** The phone's fleets: each a group that folds; done fleets start folded unless a filter is on. */
+function Groups({ fleets, now, shown, open, onPick, unfolded, onFold, foldDone }: RunsProps & { readonly foldDone: boolean }) {
+  // Done fleets start folded, unless the pills picked what to see.
   const [folded, setFolded] = useState<ReadonlySet<string>>(
-    () => new Set(fleets.filter((fleet) => fleet.state === "done").map((fleet) => fleet.id)),
+    () => new Set(foldDone ? fleets.filter((fleet) => fleet.state === "done").map((fleet) => fleet.id) : []),
   );
   return (
     <div className="v3-groups">
@@ -371,6 +402,7 @@ function Run({
         data-remote={run.remote ? "" : undefined}
         data-shown={shown ? "" : undefined}
         data-open={open ? "" : undefined}
+        data-context={run.context ? "" : undefined}
         style={depth > 0 ? { ...style, ["--depth" as string]: depth } : style}
         title={run.remote ? "Runs on a linked machine" : "Open its thread"}
         aria-disabled={run.remote ? true : undefined}

@@ -217,7 +217,7 @@ async function canvas(chrome, size) {
 async function agents(chrome, size, server) {
   await chrome.click("[data-v3-tab='agents']");
   await chrome.until(`!!document.querySelector("[data-v3-agents] [data-v3-tree] .v3-wires path")`, "the Agents tab and its tree");
-  const tally = await chrome.page(`[...document.querySelectorAll("[data-v3-tally] b")].map((b) => [b.textContent.trim().toUpperCase(), getComputedStyle(b).color])`);
+  const tally = await chrome.page(`[...document.querySelectorAll("[data-v3-tally] [data-v3-count]")].map((b) => [b.textContent.trim().toUpperCase(), getComputedStyle(b).color])`);
   check(
     JSON.stringify(tally.map(([t]) => t)) === JSON.stringify(["3 WORKING", "1 NEEDS YOU", "1 QUEUED", "3 DONE"]),
     `tally: ${tally.map(([t]) => t).join(" · ")}`,
