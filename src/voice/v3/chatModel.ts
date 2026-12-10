@@ -366,6 +366,8 @@ export type ChatInput = {
   /** Held words that waited past a normal send (the outbox shows them as held, not sending). */
   readonly heldLong: boolean;
   readonly calls: ReadonlyArray<CallRecord>;
+  /** The thread goes back further than `rows` (an older page can still load). */
+  readonly older?: boolean;
   readonly compacting: boolean;
   /** This T3's environment: replies link only agent threads that live in it. */
   readonly localEnvironmentId?: string | null;
@@ -392,6 +394,7 @@ function tryTailStreamingFastPath(input: ChatInput): ChatEntry[] | null {
     input.held !== prev.held ||
     input.heldLong !== prev.heldLong ||
     input.calls !== prev.calls ||
+    input.older !== prev.older ||
     input.compacting !== prev.compacting ||
     input.localEnvironmentId !== prev.localEnvironmentId ||
     input.lastSeenAt !== prev.lastSeenAt
@@ -435,11 +438,14 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
 
   let sorted = true;
   let prevAt = -Infinity;
+  // Where the rows held here begin: a call before it can't show its words or count its turns.
+  let firstAt = Infinity;
 
   const runAgents = agentsByRun(input.rows, input.localEnvironmentId ?? null);
   for (let i = 0; i < input.rows.length; i += 1) {
     const row = input.rows[i]!;
     const parsed = parseRow(row);
+    if (parsed.at > 0 && parsed.at < firstAt) firstAt = parsed.at;
     if (onThread !== null && parsed.messageId !== null) onThread.add(parsed.messageId);
     let entry = parsed.entry;
     if (entry === null) continue;
@@ -456,6 +462,11 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
   if (hasCalls && userAts !== null) {
     for (let i = 0; i < input.calls.length; i += 1) {
       const call = input.calls[i]!;
+      // Tim, 10 Dec ("when i scroll up in the chat, why do i see this and not the chat history?"):
+      // calls from before the loaded rows showed as bare lines with "0 turns". A call shows once
+      // its rows are here: one that ended before them (an older page, or an earlier brain thread),
+      // or, while older pages remain, one that began before them, waits.
+      if (call.endedAt < firstAt || (input.older === true && call.startedAt < firstAt)) continue;
       let turns = 0;
       for (let j = 0; j < userAts.length; j += 1) {
         const at = userAts[j]!;

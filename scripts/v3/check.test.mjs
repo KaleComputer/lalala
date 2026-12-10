@@ -163,6 +163,42 @@ test("chat: a call is two lines: started before its first message, ended after i
   assert.equal(ended.turns, 2);
 });
 
+test("chat: calls from before the loaded rows wait for their page; none shows bare with 0 turns (Tim, 10 Dec)", () => {
+  const rows = [
+    row("u1", "user_message", "today's words", NOW - 600_000, { messageId: "m1", attachments: [] }),
+    row("a1", "assistant_message", "Sure.", NOW - 590_000),
+  ];
+  const calls = [
+    { id: "old", startedAt: NOW - 90_000_000, endedAt: NOW - 89_000_000 },
+    { id: "edge", startedAt: NOW - 700_000, endedAt: NOW - 500_000 },
+  ];
+  const ids = (entries) => entries.filter((e) => e.kind === "call").map((e) => e.id);
+  // More history to come: neither the old call nor the one reaching past the first row shows yet.
+  assert.deepEqual(ids(chatEntries(input({ rows, calls, older: true }))), []);
+  // The whole thread is here: a call that began just before the first words shows, counted right;
+  // one that ended before the thread began (an earlier brain thread) never does.
+  const whole = chatEntries(input({ rows, calls, older: false }));
+  assert.deepEqual(ids(whole), ["call:edge", "call-end:edge"]);
+  assert.equal(whole.find((e) => e.id === "call-end:edge").turns, 1);
+  // The older page came: the old call shows with its own turns.
+  const older = [
+    row("u0", "user_message", "yesterday in the call", NOW - 89_500_000, { messageId: "m0", attachments: [] }),
+    row("u0b", "user_message", "and more", NOW - 89_400_000, { messageId: "m0b", attachments: [] }),
+  ];
+  const paged = chatEntries(input({ rows: [row("z", "user_message", "first ever", NOW - 95_000_000, { messageId: "mz", attachments: [] }), ...older, ...rows], calls, older: false }));
+  assert.equal(paged.find((e) => e.id === "call-end:old").turns, 2);
+});
+
+test("bridge: an older page goes before the rows held, once, and says whether more is left", async () => {
+  const { reduceBridgeState, INITIAL_BRIDGE_STATE } = await import("../../src/t3/bridgeState.ts");
+  const hello = reduceBridgeState(INITIAL_BRIDGE_STATE, { type: "hello", connected: true, rows: [row("b", "user_message", "b", NOW)], older: true });
+  assert.equal(hello.older, true);
+  const paged = reduceBridgeState(hello, { type: "older", rows: [row("a", "user_message", "a", NOW - 1), row("b", "user_message", "b", NOW)], older: false });
+  assert.deepEqual(paged.rows.map((r) => r.item.id), ["a", "b"]);
+  assert.equal(paged.older, false);
+  assert.equal(reduceBridgeState(paged, { type: "older", rows: [], older: false }), paged);
+});
+
 test("chat: a reply links to the agents its turn started or messaged on this machine; other turns' replies don't", () => {
   const entries = chatEntries(input({
     rows: [

@@ -281,6 +281,10 @@ export function browserHarness(): HarnessAdapter {
     asks: new Map<string, Ask>(),
     waiting: new Map<string, string>(),
     delegates: new Map<string, () => void>(),
+    // The chat's older pages (T3 sends only the newest part of a long thread): where the next one
+    // starts (null: nothing older), and whether one was read (the rows then reach further back
+    // than the snapshot, and are never trimmed, or a gap would open under the next page).
+    history: { cursor: null as string | null, paged: false, loading: null as Promise<boolean> | null },
   };
   let socket: T3Socket | null = null;
   let started = false;
@@ -549,6 +553,7 @@ export function browserHarness(): HarnessAdapter {
     workspaceRoot,
     shell: state.thread && { ...state.thread, active: active(), activeSince: activeSinceOf(state.runs.values()) },
     rows: [...state.rows.values()],
+    older: state.history.cursor !== null,
     context: context(),
     agents: tracker.view(),
     inbox: inboxView(),
@@ -687,6 +692,7 @@ export function browserHarness(): HarnessAdapter {
           { threadId: brain.threadId, acceptBoundedSnapshot: true },
           (chunk) => {
             if (chunk.kind === "snapshot" && chunk.projection) {
+              const { historyCursor, hasMoreHistory } = chunk as { historyCursor?: string | null; hasMoreHistory?: boolean };
               const projection = chunk.projection as {
                 thread: Thread;
                 runs: RawRun[];
@@ -712,11 +718,29 @@ export function browserHarness(): HarnessAdapter {
               for (const message of projection.messages as { id: string; text?: unknown }[]) {
                 keepText(message.id, message.text);
               }
-              state.rows = new Map(
-                projection.visibleTurnItems
-                  .slice(-MAX_ROWS)
-                  .map((row) => [row.item.id, slim(row.visibility, row.item, state.texts, urlOf)]),
+              // A thread T3 can page holds every row from its snapshot on; one it can't is cut to
+              // the newest MAX_ROWS.
+              const cursor = hasMoreHistory === true && historyCursor ? historyCursor : null;
+              const fresh = new Map(
+                (cursor === null ? projection.visibleTurnItems.slice(-MAX_ROWS) : projection.visibleTurnItems).map(
+                  (row) => [row.item.id, slim(row.visibility, row.item, state.texts, urlOf)] as const,
+                ),
               );
+              // A reconnect keeps the older pages already read while the new snapshot still reaches
+              // back to them; otherwise the chat starts again from the snapshot.
+              const first = fresh.keys().next().value;
+              if (state.history.paged && first !== undefined && state.rows.has(first)) {
+                const kept = new Map<string, Row>();
+                for (const [id, row] of state.rows) {
+                  if (id === first) break;
+                  kept.set(id, row);
+                }
+                for (const [id, row] of fresh) kept.set(id, row);
+                state.rows = kept;
+              } else {
+                state.rows = fresh;
+                state.history = { cursor, paged: false, loading: null };
+              }
               for (const row of state.rows.values()) loadAttachments(row);
               state.connected = true;
               state.error = null;
@@ -739,7 +763,9 @@ export function browserHarness(): HarnessAdapter {
                 state.rows.delete(row.item.id);
                 state.rows.set(row.item.id, row);
                 loadAttachments(row);
-                while (state.rows.size > MAX_ROWS) state.rows.delete(state.rows.keys().next().value!);
+                if (!pageable()) {
+                  while (state.rows.size > MAX_ROWS) state.rows.delete(state.rows.keys().next().value!);
+                }
                 emit({ type: "row", row });
                 if (payload.type === "compaction") {
                   state.compactionItems.set(payload.id, slimCompactionItem(payload));
@@ -795,6 +821,58 @@ export function browserHarness(): HarnessAdapter {
     } finally {
       connecting = false;
     }
+  }
+
+  // Trimming the oldest rows would open a gap between the chat and T3's next older page.
+  const pageable = () => state.history.cursor !== null || state.history.paged;
+
+  /** The chat's next older page: T3's history endpoint, from where the rows held now begin. */
+  function olderHistory(): Promise<boolean> {
+    const cursor = state.history.cursor;
+    if (brain === null || cursor === null) return Promise.resolve(false);
+    if (state.history.loading !== null) return state.history.loading;
+    const { session, threadId } = brain;
+    let loading: Promise<boolean> | null = null;
+    loading = (async () => {
+      try {
+        const query = new URLSearchParams({ cursor });
+        const response = await fetch(
+          t3Url(session.origin, `/api/orchestration/threads/${encodeURIComponent(threadId)}/history?${query}`),
+          { headers: { authorization: `Bearer ${session.accessToken}`, "x-t3-orchestration-protocol": "2" } },
+        );
+        if (!response.ok) return false;
+        const page = (await response.json()) as {
+          items?: { visibility: string; item: Item }[];
+          nextCursor?: string | null;
+          hasMoreHistory?: boolean;
+        };
+        // A new snapshot came meanwhile (a reconnect starting over): this page no longer fits.
+        if (state.history.cursor !== cursor) return false;
+        const older: Row[] = [];
+        for (const { visibility, item } of page.items ?? []) {
+          if (state.rows.has(item.id)) continue;
+          older.push(slim(visibility, item, state.texts, urlOf));
+        }
+        const next = new Map<string, Row>();
+        for (const row of older) next.set(row.item.id, row);
+        for (const [id, row] of state.rows) next.set(id, row);
+        state.rows = next;
+        state.history = {
+          cursor: page.hasMoreHistory === true && page.nextCursor ? page.nextCursor : null,
+          paged: true,
+          loading: null,
+        };
+        emit({ type: "older", rows: older, older: state.history.cursor !== null });
+        for (const row of older) loadAttachments(row);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        if (state.history.loading === loading) state.history.loading = null;
+      }
+    })();
+    state.history.loading = loading;
+    return loading;
   }
 
   /** The socket once the thread's snapshot is in, waiting a while for a dropped link to return. */
@@ -863,6 +941,7 @@ export function browserHarness(): HarnessAdapter {
       return (await linked()).alive();
     },
     origin: () => brain?.session.origin ?? null,
+    olderHistory,
     async newBrainThread() {
       if (brain === null) throw new Error("Not paired with T3 Code yet");
       const link = await linked();

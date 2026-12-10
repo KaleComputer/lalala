@@ -35,6 +35,8 @@ export type BridgeState = {
   readonly workspaceRoot: string | null;
   readonly shell: BridgeShell | null;
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  /** The thread goes back further than `rows`: the chat can load an older page (harness `olderHistory`). */
+  readonly older: boolean;
   readonly context: VoiceBrainContext | null;
   readonly asks: ReadonlyArray<SecretAsk>;
   /** Live and recently completed delegate runs of the brain thread. */
@@ -53,6 +55,8 @@ export type BridgeEvent = {
   readonly shell?: BridgeShell | null;
   readonly rows?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly row?: OrchestrationV2ProjectedTurnItem;
+  /** `hello`: there is more before `rows`; `older`: more before the page it brings. */
+  readonly older?: boolean;
   readonly asks?: ReadonlyArray<SecretAsk>;
   readonly agents?: ReadonlyArray<AgentRun>;
   readonly value?: boolean;
@@ -69,6 +73,7 @@ export const INITIAL_BRIDGE_STATE: BridgeState = {
   workspaceRoot: null,
   shell: null,
   rows: [],
+  older: false,
   context: null,
   asks: [],
   agents: [],
@@ -84,12 +89,22 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
       workspaceRoot: event.workspaceRoot ?? null,
       shell: event.shell ?? null,
       rows: event.rows ?? [],
+      older: event.older ?? false,
       context: event.context ?? null,
       asks: event.asks ?? [],
       agents: event.agents ?? [],
       inbox: event.inbox ?? current.inbox,
       ...((event.topics ?? current.topics) ? { topics: event.topics ?? current.topics } : {}),
     };
+  }
+  if (event.type === "older") {
+    // An older page of the thread: before every row here (any it repeats stays where it is).
+    const rows = event.rows ?? [];
+    const older = event.older ?? false;
+    if (rows.length === 0) return older === current.older ? current : { ...current, older };
+    const have = new Set(current.rows.map((row) => row.item.id));
+    const before = rows.filter((row) => !have.has(row.item.id));
+    return { ...current, rows: before.length > 0 ? [...before, ...current.rows] : current.rows, older };
   }
   if (event.type === "agents") {
     return { ...current, agents: event.agents ?? [] };

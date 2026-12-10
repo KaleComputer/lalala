@@ -51,6 +51,7 @@ import {
 const SecretAskCard = lazy(() => import("./SecretAskCard"));
 
 const selectRows = (state: BridgeState) => state.rows;
+const selectOlder = (state: BridgeState) => state.older;
 const selectAgents = (state: BridgeState) => state.agents;
 const selectEnvironment = (state: BridgeState) => state.shell?.environmentId ?? null;
 const selectAsks = (state: BridgeState) => state.asks;
@@ -63,6 +64,10 @@ const LONG_PRESS_MS = 480;
 // Near the bottom (px): new messages keep the list at its end; further up, the user is reading and
 // the list stays where it is however long the chat gets (the jump button takes them to the end).
 const STICK_PX = 48;
+// Within this many screens of the top, the chat loads the thread's next older page.
+const OLDER_SCREENS = 1.5;
+// After a page that did not come, the next try waits this long.
+const OLDER_RETRY_MS = 5_000;
 type VersionedRange = VirtualRange & { readonly version: number };
 const EMPTY_RANGE: VersionedRange = { start: 0, end: 0, topPad: 0, bottomPad: 0, totalHeight: 0, version: -1 };
 
@@ -91,6 +96,7 @@ export const Chat = memo(function Chat({
   readonly onRetryHeld: () => void;
 }) {
   const rows = useFrameBridge(selectRows);
+  const older = useFrameBridge(selectOlder);
   const localEnvironmentId = useFrameBridge(selectEnvironment);
   const asks = useFrameBridge(selectAsks);
   const held = useChatPending();
@@ -104,12 +110,13 @@ export const Chat = memo(function Chat({
         held,
         heldLong,
         calls,
+        older,
         compacting,
         localEnvironmentId,
         lastSeenAt: since,
         now: Date.now(),
       }),
-    [rows, held, heldLong, calls, compacting, localEnvironmentId, since],
+    [rows, held, heldLong, calls, older, compacting, localEnvironmentId, since],
   );
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -128,6 +135,33 @@ export const Chat = memo(function Chat({
   });
   const scrollRafRef = useRef(0);
   const prevEntriesRef = useRef<ReadonlyArray<ChatEntry>>(entries);
+
+  // Tim, 10 Dec ("when i scroll up in the chat, why do i see this and not the chat history?"):
+  // T3 sends only the thread's newest part; near the top the chat asks for the page before it.
+  const olderRef = useRef(older);
+  olderRef.current = older;
+  const olderLoadRef = useRef<{ busy: boolean; failedAt: number }>({ busy: false, failedAt: 0 });
+  const loadOlderIfNearTop = useCallback(() => {
+    const list = listRef.current;
+    const load = olderLoadRef.current;
+    if (!list || !olderRef.current || load.busy || Date.now() - load.failedAt < OLDER_RETRY_MS) return;
+    if (list.scrollTop > list.clientHeight * OLDER_SCREENS) return;
+    const harness = globalThis.__lalalaAdapters?.harness;
+    if (!harness?.olderHistory) return;
+    load.busy = true;
+    void harness
+      .olderHistory()
+      .catch(() => false)
+      .then((ok) => {
+        load.busy = false;
+        // A page that came goes on (if the top is still in reach) from the effect its rows rerun.
+        if (!ok) load.failedAt = Date.now();
+      });
+  }, []);
+  // Rows that came in above what the user is reading (an older page, a call line) keep the
+  // reading in place: the row at the top of the view stays where it was on screen.
+  const pendingTopRef = useRef<number | null>(null);
+  const anchoredForRef = useRef<ReadonlyArray<ChatEntry> | null>(null);
 
   const offsetsVersionRef = useRef(0);
   const [range, setRange] = useState<VersionedRange>(EMPTY_RANGE);
@@ -186,8 +220,33 @@ export const Chat = memo(function Chat({
     if (streamingTailOnly) return;
     const vp = viewportRef.current;
     const gap = vp.width >= 900 ? 26 : 22;
+    const list = listRef.current;
+    const prev = prevEntriesRef.current;
+    let anchor: { readonly id: string; readonly delta: number; readonly top: number } | null = null;
+    if (list && !atBottomRef.current && prev.length > 0 && prev !== entries && anchoredForRef.current !== entries) {
+      const old = offsetsRef.current;
+      const top = pendingTopRef.current ?? list.scrollTop;
+      if (old.length === prev.length + 1) {
+        let lo = 0;
+        let hi = prev.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (old[mid]! <= top) lo = mid;
+          else hi = mid - 1;
+        }
+        anchor = { id: prev[lo]!.id, delta: top - old[lo]!, top };
+      }
+    }
     offsetsRef.current = buildOffsets(entries, heightsRef.current, vp.width, gap, offsetsRef.current);
     offsetsVersionRef.current += 1;
+    if (anchor !== null) {
+      anchoredForRef.current = entries;
+      const at = entries.findIndex((entry) => entry.id === anchor.id);
+      if (at >= 0) {
+        const next = Math.max(0, offsetsRef.current[at]! + anchor.delta);
+        if (Math.abs(next - anchor.top) >= 0.5) pendingTopRef.current = next;
+      }
+    }
   }, [entries, streamingTailOnly]);
 
   const currentVersion = offsetsVersionRef.current;
@@ -202,7 +261,7 @@ export const Chat = memo(function Chat({
               offsetsRef.current,
               atBottomRef.current
                 ? Math.max(0, offsetsRef.current[entries.length]! - viewportRef.current.height)
-                : (listRef.current?.scrollTop ?? 0),
+                : (pendingTopRef.current ?? listRef.current?.scrollTop ?? 0),
               viewportRef.current.height,
               OVERSCAN_PX,
             );
@@ -214,6 +273,11 @@ export const Chat = memo(function Chat({
     const list = listRef.current;
     const msgs = msgsRef.current;
     if (!list || !msgs) return;
+    if (pendingTopRef.current !== null) {
+      const top = pendingTopRef.current;
+      pendingTopRef.current = null;
+      if (!atBottomRef.current) list.scrollTop = top;
+    }
 
     if (streamingTailOnly) {
       // ResizeObserver on msgsRef pins scroll to bottom cleanly whenever text wraps onto a new line.
@@ -279,6 +343,11 @@ export const Chat = memo(function Chat({
       toEndRef.current();
     }
   }, [entries, sliceRange.start, sliceRange.end, streamingTailOnly, remeasured]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an older page that showed nothing new (only tool rows), or a chat shorter than its view, still needs the next page
+  useEffect(() => {
+    loadOlderIfNearTop();
+  }, [entries, older, loadOlderIfNearTop]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a picture that loads at its own shape changes its row's height (DOM load events)
   useEffect(() => {
@@ -380,6 +449,7 @@ export const Chat = memo(function Chat({
       const distFromBottom = list.scrollHeight - list.scrollTop - list.clientHeight;
       atBottomRef.current = distFromBottom < STICK_PX;
       setAway(!atBottomRef.current);
+      loadOlderIfNearTop();
       if (scrollRafRef.current !== 0) return;
       scrollRafRef.current = requestAnimationFrame(() => {
         scrollRafRef.current = 0;

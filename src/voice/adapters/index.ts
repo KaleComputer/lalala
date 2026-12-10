@@ -64,6 +64,11 @@ export type HarnessAdapter = {
   resetBrain?(): Promise<void>;
   /** Sets the brain thread's model and its options; answers as `brain()`. */
   configureBrain?(modelSelection: HarnessModelSelection): Promise<HarnessBrain>;
+  /**
+   * The brain thread's next older page of history (the chat scrolled to its top); it arrives in
+   * the events as `older`. Resolves false when there is nothing older or the page did not come.
+   */
+  olderHistory?(): Promise<boolean>;
   /** An agent thread's latest messages, or only its title. */
   thread?(threadId: string, options?: { readonly titleOnly?: boolean }): Promise<HarnessThread>;
   /** A message into an agent thread. */

@@ -89,6 +89,7 @@ export const pairedHarness: HarnessAdapter = {
     if (!current?.brain) return Promise.reject(new Error(UNPAIRED_TEXT));
     return current.brain();
   },
+  olderHistory: () => current?.olderHistory?.() ?? Promise.resolve(false),
   thread(threadId, options) {
     if (!current?.thread) return Promise.reject(new Error(UNPAIRED_TEXT));
     return current.thread(threadId, options);
