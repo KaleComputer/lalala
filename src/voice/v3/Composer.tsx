@@ -29,6 +29,7 @@ import {
 } from "./composerDraft";
 import { AttachmentThumb } from "./AttachmentThumb";
 import { Icon } from "./Icon";
+import type { LightboxPictures } from "./Lightbox";
 import { RecordingWave } from "./RecordingWave";
 import { rememberSentImages } from "./imageCache";
 import { getReplyTo, setReplyTo, useReplyTo, withReply } from "./stores";
@@ -83,6 +84,8 @@ export const Composer = memo(function Composer(props: {
   /** T3 takes files (the app); without it, pictures only. */
   readonly canUpload: boolean;
   readonly addRef: (add: AddFiles | null) => void;
+  /** A tap on a waiting picture shows it full size (the chat's viewer). */
+  readonly onOpenPictures?: (pictures: LightboxPictures) => void;
 }) {
   const picked = useSyncExternalStore(subscribeDraft, draftItems, draftItems);
   // The message being replied to (the chat's message menu): a quote over the box, sent before the words.
@@ -631,6 +634,23 @@ export const Composer = memo(function Composer(props: {
     };
   }, []);
 
+  const openPicture = (id: string) => {
+    const images = picked.filter((item) => item.kind === "image");
+    const index = images.findIndex((item) => item.id === id);
+    if (index < 0 || !props.onOpenPictures) return;
+    props.onOpenPictures({
+      pictures: images.map((item) => ({
+        id: item.id,
+        type: "image" as const,
+        name: item.file.name || "picture",
+        mimeType: item.file.type || "image/*",
+        sizeBytes: item.file.size,
+        url: item.url,
+      })),
+      index,
+    });
+  };
+
   return (
     <div
       ref={formRef}
@@ -664,7 +684,15 @@ export const Composer = memo(function Composer(props: {
                   data-v3-attachment="image"
                   data-preparing={item.preparing ? "" : undefined}
                 >
-                  <AttachmentThumb file={item.source} url={item.url} />
+                  <button
+                    type="button"
+                    className="v3-att-open"
+                    aria-label="Open the picture"
+                    title="Open the picture"
+                    onClick={() => openPicture(item.id)}
+                  >
+                    <AttachmentThumb file={item.source} url={item.url} />
+                  </button>
                   <button
                     type="button"
                     className="v3-att-x"

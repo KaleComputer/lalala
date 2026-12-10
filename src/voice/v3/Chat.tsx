@@ -37,7 +37,7 @@ import {
   retainLocalImageUrl,
   warmImageUrl,
 } from "./imageCache";
-import Lightbox from "./Lightbox";
+import Lightbox, { type LightboxPictures } from "./Lightbox";
 import { setReplyTo, showAgent, showCard, splitReply, useCalls, useFrameBridge, useSince } from "./stores";
 import {
   buildOffsets,
@@ -166,7 +166,7 @@ export const Chat = memo(function Chat({
   const offsetsVersionRef = useRef(0);
   const [range, setRange] = useState<VersionedRange>(EMPTY_RANGE);
   const rangeRef = useRef<VirtualRange>(EMPTY_RANGE);
-  const [lightbox, setLightbox] = useState<ChatAttachmentRef | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxPictures | null>(null);
   // A picture took its own shape: its row is measured again (and the list kept where it was).
   const [remeasured, setRemeasured] = useState(0);
   const measureAllRef = useRef(false);
@@ -625,10 +625,10 @@ export const Chat = memo(function Chat({
               <Icon name="arrow-down" />
             </button>
           ) : null}
-          <Composer onSend={onSendWords} canUpload addRef={bindAddRef} />
+          <Composer onSend={onSendWords} canUpload addRef={bindAddRef} onOpenPictures={setLightbox} />
         </div>
       </div>
-      {lightbox !== null ? <Lightbox attachment={lightbox} onClose={closeLightbox} /> : null}
+      {lightbox !== null ? <Lightbox pictures={lightbox.pictures} index={lightbox.index} onClose={closeLightbox} /> : null}
       {menu !== null ? <MessageMenu at={menu} onClose={() => setMenu(null)} /> : null}
     </section>
   );
@@ -681,7 +681,7 @@ const Entry = memo(function Entry({
   onOpen,
 }: {
   readonly entry: ChatEntry;
-  readonly onOpen: (attachment: ChatAttachmentRef) => void;
+  readonly onOpen: (pictures: LightboxPictures) => void;
 }) {
   switch (entry.kind) {
     case "user":
@@ -806,7 +806,7 @@ function Attachments({
 }: {
   readonly attachments: ReadonlyArray<ChatAttachmentRef>;
   readonly local: ReadonlyArray<File>;
-  readonly onOpen: (attachment: ChatAttachmentRef) => void;
+  readonly onOpen: (pictures: LightboxPictures) => void;
 }) {
   const localUrls = useMemo(() => local.map((file) => retainLocalImageUrl(file)), [local]);
   const images = attachments.filter((attachment) => attachment.type === "image" || attachment.mimeType.startsWith("image/"));
@@ -814,22 +814,20 @@ function Attachments({
     (attachment) => !images.includes(attachment) && (attachment.mimeType.startsWith("audio/") || isAudioPath(attachment.name)),
   );
   const files = attachments.filter((attachment) => !images.includes(attachment) && !audios.includes(attachment));
-  const pictures = [
-    ...images.map((image) => ({
-      key: image.id,
-      url: chatThumbUrl(image.url),
-      fullUrl: image.url,
-      fallback: findLocalFallbackUrl(image.name, image.sizeBytes),
-      open: () => onOpen(image),
-    })),
-    ...localUrls.map((url) => ({
-      key: url,
-      url,
-      fullUrl: url,
-      fallback: null as string | null,
-      open: () => onOpen({ id: url, type: "image" as const, name: "picture", mimeType: "image/*", sizeBytes: 0, url }),
-    })),
+  const refs: ReadonlyArray<ChatAttachmentRef> = [
+    ...images,
+    ...localUrls.map((url) => ({ id: url, type: "image" as const, name: "picture", mimeType: "image/*", sizeBytes: 0, url })),
   ];
+  const pictures = refs.map((ref, index) => {
+    const isLocal = index >= images.length;
+    return {
+      key: ref.id,
+      url: isLocal ? ref.url : chatThumbUrl(ref.url),
+      fullUrl: ref.url,
+      fallback: isLocal ? null : findLocalFallbackUrl(ref.name, ref.sizeBytes),
+      open: () => onOpen({ pictures: refs, index }),
+    };
+  });
   return (
     <>
       {pictures.length > 0 ? (
@@ -871,7 +869,7 @@ function UserMessage({
   onOpen,
 }: {
   readonly entry: Extract<ChatEntry, { kind: "user" }>;
-  readonly onOpen: (attachment: ChatAttachmentRef) => void;
+  readonly onOpen: (pictures: LightboxPictures) => void;
 }) {
   const pictures = entry.attachments.length > 0 || (entry.localImages?.length ?? 0) > 0;
   const { quote, words } = splitReply(entry.text);

@@ -1218,6 +1218,13 @@
   height: 100%;
   object-fit: cover;
 }
+.v3-att-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  cursor: zoom-in;
+}
 .v3-att-file {
   width: auto;
   max-width: 200px;

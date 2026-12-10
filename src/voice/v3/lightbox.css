@@ -5,20 +5,25 @@
   height: var(--v3-vh, 100dvh);
   z-index: 50;
   display: grid;
+  /* Definite tracks, so the picture's max-height: 100% resolves and it fits the screen. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
     calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
   background: color-mix(in srgb, #000 92%, transparent);
+  touch-action: pinch-zoom;
+  cursor: zoom-out;
 }
 .v3-lightbox img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .v3-lightbox button {
   position: absolute;
-  top: calc(12px + env(safe-area-inset-top));
-  right: calc(12px + env(safe-area-inset-right));
   width: 44px;
   height: 44px;
   display: grid;
@@ -26,7 +31,36 @@
   font-size: 20px;
   color: var(--v3-red);
   background: var(--v3-surface);
+  cursor: pointer;
   --cut-tl: var(--v3-cut-s);
   --cut-br: var(--v3-cut-s);
   --cut-line: var(--v3-line);
+}
+.v3-lightbox .v3-lightbox-close {
+  top: calc(12px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+}
+.v3-lightbox .v3-lightbox-flip {
+  top: 50%;
+  margin-top: -22px;
+  color: var(--v3-ink);
+}
+.v3-lightbox .v3-lightbox-flip[data-side="prev"] {
+  left: calc(12px + env(safe-area-inset-left));
+}
+.v3-lightbox .v3-lightbox-flip[data-side="next"] {
+  right: calc(12px + env(safe-area-inset-right));
+}
+.v3-lightbox .v3-lightbox-flip[data-side="next"] .v3-icon {
+  transform: scaleX(-1);
+}
+.v3-lightbox-count {
+  position: absolute;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  font: 500 12.5px/1 var(--v3-fs);
+  color: var(--v3-ink-dim);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
