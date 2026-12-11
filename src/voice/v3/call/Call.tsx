@@ -26,15 +26,25 @@ const CallRoom = memo(function CallRoom({ engine }: { readonly engine: VoiceEngi
   const hearRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef(engine);
   engineRef.current = engine;
+  const vizRef = useRef<ReturnType<typeof startHearViz> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- his voice's overlay draws outside React, from the engine's audio each frame
   useEffect(() => {
     const canvas = hearRef.current;
     if (canvas === null) return;
-    return startHearViz(canvas, () => ({
+    const viz = startHearViz(canvas, () => ({
       hearing: engineRef.current.bar.state === "hearing" && !engineRef.current.muted,
       analysis: engineRef.current.bar.analysis?.() ?? null,
     }));
+    vizRef.current = viz;
+    return () => {
+      vizRef.current = null;
+      viz.stop();
+    };
   }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the overlay sleeps between turns; a state change wakes it
+  useEffect(() => {
+    vizRef.current?.wake();
+  }, [bar.state, engine.muted]);
   const press = () => {
     if (bar.message === SIGNED_OUT_TEXT) return bar.onPress();
     if (bar.paused) return engine.revive();

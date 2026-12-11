@@ -7,17 +7,19 @@
 // within a quarter second (Tim, 9 Dec: "fade away faster so I see I'm not speaking. Also too many dots"),
 // so the room shows he's quiet. No line, no ring: her reply keeps the only wave; the yellow glow under them
 // (VoiceRoom's .lalala-voice) still pulses with his level.
+// Calmer (Tim, 11 Dec: "this particle stuff is too annoying. It's too intense for the simple feature"):
+// a handful of small, faint, slow embers at most, and no loop at all unless he is being heard: the call
+// wakes it when its state changes, it sleeps again once the last ember is gone.
 import type { VoiceBarAnalysis } from "../../voiceRoomState";
 
 type Source = () => { readonly hearing: boolean; readonly analysis: VoiceBarAnalysis | null };
 
 const QUIET_DB = -50;
 const FULL_DB = -24;
-const MAX = 48;
-const REST_MS = 100;
+const MAX = 10;
 /** Embers a second: a few at a murmur, more when he is loud. */
-const RATE_MIN = 2;
-const RATE_MAX = 15;
+const RATE_MIN = 1;
+const RATE_MAX = 4;
 /** He talks while his level is over this; held a moment so a syllable's dip doesn't count as a stop. */
 const TALK_ON = 0.08;
 const TALK_HOLD_MS = 180;
@@ -61,9 +63,12 @@ const rgbOf = (raw: string, fallback: string) => {
 };
 
 /** Starts drawing into `canvas`; returns its stop. */
-export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => void {
+export function startHearViz(
+  canvas: HTMLCanvasElement,
+  source: Source,
+): { readonly stop: () => void; readonly wake: () => void } {
   const ctx = canvas.getContext("2d");
-  if (ctx === null) return () => {};
+  if (ctx === null) return { stop: () => {}, wake: () => {} };
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const embers: Ember[] = [];
   let hot = sprite("255,225,53", "255,248,214");
@@ -77,7 +82,6 @@ export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => v
   let talkedAt = -Infinity;
   let last = performance.now();
   let handle = 0;
-  let raf = false;
   let stopped = false;
 
   const resize = () => {
@@ -101,14 +105,14 @@ export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => v
     embers.push({
       x: W / 2 + gauss() * spread,
       y: H - 6 - Math.random() * H * 0.18,
-      vy: -(26 + 46 * lv + Math.random() * 26),
-      sway: 6 + Math.random() * 14,
-      freq: 0.6 + Math.random() * 1.2,
+      vy: -(12 + 16 * lv + Math.random() * 10),
+      sway: 3 + Math.random() * 6,
+      freq: 0.3 + Math.random() * 0.5,
       phase: Math.random() * Math.PI * 2,
-      size: 5 + Math.random() * 6 + lv * 3,
-      life: 1.8 + Math.random() * 1.6,
+      size: 4 + Math.random() * 3 + lv * 2,
+      life: 2.4 + Math.random() * 1.6,
       age: 0,
-      peak: 0.35 + Math.random() * 0.4,
+      peak: 0.2 + Math.random() * 0.18,
     });
   }
 
@@ -147,10 +151,9 @@ export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => v
       e.y += e.vy * dt;
       const t = e.age / e.life;
       const x = e.x + Math.sin(e.age * e.freq * Math.PI * 2 + e.phase) * e.sway * Math.min(1, t * 2);
-      // In over the first fifth, out over the last half; a slight flicker like a real ember.
-      const env = Math.min(1, t / 0.2) * Math.min(1, (1 - t) / 0.5);
-      const flicker = 0.85 + 0.15 * Math.sin(e.age * 23 + e.phase * 3);
-      const a = Math.max(0, env * flicker * e.peak * gate);
+      // In over the first quarter, out over the last half; no flicker.
+      const env = Math.min(1, t / 0.25) * Math.min(1, (1 - t) / 0.5);
+      const a = Math.max(0, env * e.peak * gate);
       const s = e.size * (1 - 0.35 * t);
       // It cools as it rises: yellow to amber.
       ctx.globalAlpha = a * (1 - t);
@@ -165,20 +168,24 @@ export function startHearViz(canvas: HTMLCanvasElement, source: Source): () => v
       if (e.age >= e.life || e.y < -SPRITE) embers.splice(i, 1);
     }
 
-    raf = embers.length > 0 || hearing;
-    if (raf) handle = window.requestAnimationFrame(tick);
-    else handle = window.setTimeout(tick, REST_MS);
+    // Asleep (no frame, no timer) unless he is heard or an ember is still fading; wake() starts it again.
+    if (embers.length > 0 || hearing) handle = window.requestAnimationFrame(tick);
   };
-  const onVisibility = () => {
-    if (!document.hidden && handle === 0) tick();
+  const wake = () => {
+    if (stopped || handle !== 0 || document.hidden) return;
+    last = performance.now();
+    tick();
   };
-  document.addEventListener("visibilitychange", onVisibility);
-  tick();
-  return () => {
-    stopped = true;
-    document.removeEventListener("visibilitychange", onVisibility);
-    if (raf) window.cancelAnimationFrame(handle);
-    else window.clearTimeout(handle);
-    ro.disconnect();
+  document.addEventListener("visibilitychange", wake);
+  wake();
+  return {
+    stop: () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", wake);
+      if (handle !== 0) window.cancelAnimationFrame(handle);
+      handle = 0;
+      ro.disconnect();
+    },
+    wake,
   };
 }
