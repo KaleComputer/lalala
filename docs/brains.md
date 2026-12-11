@@ -42,7 +42,7 @@ A brain is four things with a name and a colour:
 type Brain = {
   readonly id: string;        // "default", or a short random id
   readonly name: string;      // "Work", "Home"; the user's word
-  readonly colour: string;    // tints the bar and the chip
+  readonly colour: string;    // the brain button and its square in the list
   readonly origin: string;    // the paired T3 Code's address
   readonly projectId: string; // its memory
   readonly threadId: string;  // its voice thread
@@ -56,7 +56,7 @@ different computers.
 ## The default brain
 
 Pairing for the first time makes the **default brain**, named "Brain" until the user renames it.
-Someone with one brain never sees a list, a chip or the plural: lalala looks exactly like today.
+Someone with one brain never sees the brain button, a list or the plural: lalala looks exactly like today.
 The default brain keeps today's storage keys as they are, so nothing moves and nothing is lost.
 
 ## A dedicated brain
@@ -67,9 +67,10 @@ thread in it. It opens on an empty canvas.
 
 ## Switching
 
-- **The chip.** With two or more brains, the bar shows a chip with the brain's colour dot and name.
-  Tapping it lists the brains; tapping one switches. The bar and the call carry the brain's colour,
-  so it is always clear who is listening.
+- **The brain button.** With two or more brains, the top bar shows an icon-only button next to
+  lalala's mark: the brain icon in the brain's colour, cut corners like the Canvases button. Tapping
+  it drops a list in the Canvases list's look: each brain with its colour square, the open one lit,
+  then New, Rename and Forget. Tapping a brain switches. The button's colour shows who is listening.
 - **Never by voice.** "Switch to work" would put spoken words through the wrong brain first;
   switching is a tap only.
 - **The call ends on a switch.** A call belongs to one brain. The other brain's away inbox keeps
