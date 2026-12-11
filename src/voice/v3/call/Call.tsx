@@ -166,7 +166,8 @@ export function CallScreen({
           title="End the call"
           onClick={engine.endCall}
         >
-          <Icon name="phone-off" />
+          {/* The hang-up handset, like iPhone and ChatGPT: a phone laid on its side, never crossed out (Tim, 11 Dec). */}
+          <Icon name="phone" />
         </button>
         <button
           type="button"
@@ -179,7 +180,8 @@ export function CallScreen({
           title={engine.muted ? "Unmute" : "Mute"}
           onClick={() => engine.bar.onMute?.()}
         >
-          <Icon name="mic-off" />
+          {/* A plain mic while he is heard; crossed out only when he is muted (Tim, 11 Dec). */}
+          <Icon name={engine.muted ? "mic-off" : "mic"} />
         </button>
       </div>
 

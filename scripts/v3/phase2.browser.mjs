@@ -205,12 +205,18 @@ async function run(server, size) {
         allArias: all.every((b) => (b?.getAttribute("aria-label") ?? "").length > 0 && (b?.getAttribute("title") ?? "").length > 0),
         cut: ["[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => /polygon/.test(s(sel).clipPath)),
         icons: ["[data-v3-call-end]", "[data-v3-call-mute]"].every((sel) => !!document.querySelector(sel + " svg")),
+        // lucide's crossed-out icons draw their slash as one path: m2 2 20 20 (mic-off), M22 2 2 22 (phone-off).
+        endSlash: !!document.querySelector('[data-v3-call-end] svg :is(path[d="m2 2 20 20"], path[d="M22 2 2 22"])'),
+        endTurn: s("[data-v3-call-end] svg").transform,
+        muteSlash: !!document.querySelector('[data-v3-call-mute] svg path[d="m2 2 20 20"]'),
       };
     })()`);
     check(controls.settingsInCall === 0 && controls.settingsOnTop === 1, `Settings: only the top bar's, none in the call's controls (${JSON.stringify(controls)})`);
     check(controls.end === "rgb(255, 94, 84)", "End: solid signal red");
     check(controls.muteIcon === "rgb(255, 94, 84)" && controls.muteBg !== "rgb(255, 94, 84)", "Mute: red outline, not filled");
     check(controls.cut && controls.icons && controls.ctlText === "" && controls.allArias, "controls are cut-corner, icon-only with aria-label & title");
+    check(!controls.endSlash && controls.endTurn !== "none", `End: the hang-up handset on its side, never crossed out (${controls.endTurn})`);
+    check(!controls.muteSlash, "Mute while live: a plain mic, not crossed out");
 
     // ── the wave ──
     const room = await chrome.page(`(() => {
@@ -367,11 +373,14 @@ async function run(server, size) {
     // ── mute ──
     await chrome.click("[data-v3-call-mute]");
     await waitState("MUTED", 5_000).catch(() => {});
-    const muted = await chrome.page(`(() => { const b = document.querySelector("[data-v3-call-mute]"); const s = getComputedStyle(b); return { pressed: b.getAttribute("aria-pressed"), on: b.hasAttribute("data-on"), bg: s.backgroundColor, state: document.querySelector("[data-v3-incall]").dataset.state, aria: b.getAttribute("aria-label") ?? "", text: b.textContent.trim() }; })()`);
-    check(muted.pressed === "true" && muted.on && muted.state === "MUTED" && muted.aria === "Unmute" && muted.text === "", `Mute mutes, clearly marked (${JSON.stringify(muted)})`);
+    const muted = await chrome.page(`(() => { const b = document.querySelector("[data-v3-call-mute]"); const s = getComputedStyle(b); return { slash: !!b.querySelector('svg path[d="m2 2 20 20"]'), pressed: b.getAttribute("aria-pressed"), on: b.hasAttribute("data-on"), bg: s.backgroundColor, state: document.querySelector("[data-v3-incall]").dataset.state, aria: b.getAttribute("aria-label") ?? "", text: b.textContent.trim() }; })()`);
+    check(muted.pressed === "true" && muted.on && muted.state === "MUTED" && muted.aria === "Unmute" && muted.text === "" && muted.slash, `Mute mutes, crossed-out mic, clearly marked (${JSON.stringify(muted)})`);
     await chrome.click("[data-v3-call-mute]");
     await waitState(["LISTENING", "HEARING"], 8_000);
-    check(true, "Mute again unmutes");
+    check(
+      !(await chrome.page(`!!document.querySelector('[data-v3-call-mute] svg path[d="m2 2 20 20"]')`)),
+      "Mute again unmutes, the mic plain again",
+    );
 
     // ── minimize: NO bottom call strip; compact live top-right indicator returns to call ──
     await chrome.click("[data-v3-top] [data-v3-call]");

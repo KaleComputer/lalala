@@ -139,6 +139,8 @@
 }
 .v3-ctl .v3-end .v3-icon {
   stroke-width: 2.2;
+  /* lucide's handset turned on its side: the hang-up shape every phone app uses. */
+  transform: rotate(135deg);
 }
 .v3-ctl .v3-mute[data-on] {
   background: color-mix(in srgb, var(--v3-red) 22%, var(--v3-surface));
