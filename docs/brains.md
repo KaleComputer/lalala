@@ -67,15 +67,14 @@ thread in it. It opens on an empty canvas.
 
 ## Switching
 
-- **One brain button, in the chat.** With two or more brains, the composer gets one more icon-only
-  button, left of the +: the brain icon in the brain's colour, on the composer's cut corners like
-  the + and the mic. It sits where you type, so you see who gets your words before you send them.
-  Tapping it opens a list upward, in the Canvases list's look: each brain with its colour square,
-  the open one lit, then New, Rename and Forget. Tapping a brain switches. Nothing is added to the
-  top bar.
-- **The call shows it too.** In a call the composer is out of sight, so the top bar's live call pill
-  carries the same brain icon in the brain's colour, before the phone and the time. It is not a
-  second switch: tapping the pill still goes back to the chat.
+- **One brain button, top right.** With two or more brains, the top bar gets one more icon-only
+  button, directly left of Settings: the brain icon in the brain's colour, with the same cut
+  corners and size as Settings. Tapping it drops a list in the Canvases list's look: each brain
+  with its colour square, the open one lit, then New, Rename and Forget. Tapping a brain switches.
+  The composer stays as it is.
+- **The call shows it too.** In a call the brain button hides, as the Canvases button does
+  (switching would end the call), and the top bar's live call pill carries the brain icon in the
+  brain's colour, before the phone and the time. Tapping the pill still goes back to the chat.
 - **Never by voice.** "Switch to work" would put spoken words through the wrong brain first;
   switching is a tap only.
 - **The call ends on a switch.** A call belongs to one brain. The other brain's away inbox keeps
