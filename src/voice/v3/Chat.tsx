@@ -190,6 +190,26 @@ export const Chat = memo(function Chat({
     if (pressRef.current !== null) window.clearTimeout(pressRef.current.timer);
     pressRef.current = null;
   };
+  // Tim, 11 Dec ("If I'm clicking to bottom, then I want to jump to the bottom and not wait until
+  // stuff is loaded"): one tap puts the newest message on screen at once, however far up the reading
+  // is. No smooth scroll: crawling through a long history mounted row after row, came back by the top
+  // (and asked for older pages) and fell short of an end that kept moving as rows were measured.
+  const jumpToEnd = () => {
+    const list = listRef.current;
+    if (!list) return;
+    atBottomRef.current = true;
+    pendingTopRef.current = null;
+    setAway(false);
+    const offsets = offsetsRef.current;
+    const n = offsets.length - 1;
+    if (n > 0) {
+      const vh = list.clientHeight || viewportRef.current.height;
+      const next = computeRange(offsets, Math.max(0, offsets[n]! - vh), vh, OVERSCAN_PX);
+      rangeRef.current = next;
+      setRange({ ...next, version: offsetsVersionRef.current });
+    }
+    list.scrollTop = list.scrollHeight;
+  };
   const [dropping, setDropping] = useState(false);
   const addRef = useRef<AddFiles | null>(null);
 
@@ -614,13 +634,7 @@ export const Chat = memo(function Chat({
               data-v3-jump=""
               aria-label="Jump to the latest"
               title="Jump to the latest"
-              onClick={() => {
-                const list = listRef.current;
-                if (!list) return;
-                atBottomRef.current = true;
-                setAway(false);
-                list.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
-              }}
+              onClick={jumpToEnd}
             >
               <Icon name="arrow-down" />
             </button>
