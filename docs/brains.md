@@ -42,7 +42,7 @@ A brain is four things with a name and a colour:
 type Brain = {
   readonly id: string;        // "default", or a short random id
   readonly name: string;      // "Work", "Home"; the user's word
-  readonly colour: string;    // the brain button and its square in the list
+  readonly colour: string;    // the brain button, the call pill's icon, its square in the list
   readonly origin: string;    // the paired T3 Code's address
   readonly projectId: string; // its memory
   readonly threadId: string;  // its voice thread
@@ -61,16 +61,21 @@ The default brain keeps today's storage keys as they are, so nothing moves and n
 
 ## A dedicated brain
 
-Settings → Brains → **New brain**: a name, then the same pairing steps as Connection (this T3 Code
+**New** in the brain list (or Settings → Brains): a name, then the same pairing steps as Connection (this T3 Code
 or another one), then a project (a new one is offered first, named after the brain) and a voice
 thread in it. It opens on an empty canvas.
 
 ## Switching
 
-- **The brain button.** With two or more brains, the top bar shows an icon-only button next to
-  lalala's mark: the brain icon in the brain's colour, cut corners like the Canvases button. Tapping
-  it drops a list in the Canvases list's look: each brain with its colour square, the open one lit,
-  then New, Rename and Forget. Tapping a brain switches. The button's colour shows who is listening.
+- **One brain button, in the chat.** With two or more brains, the composer gets one more icon-only
+  button, left of the +: the brain icon in the brain's colour, on the composer's cut corners like
+  the + and the mic. It sits where you type, so you see who gets your words before you send them.
+  Tapping it opens a list upward, in the Canvases list's look: each brain with its colour square,
+  the open one lit, then New, Rename and Forget. Tapping a brain switches. Nothing is added to the
+  top bar.
+- **The call shows it too.** In a call the composer is out of sight, so the top bar's live call pill
+  carries the same brain icon in the brain's colour, before the phone and the time. It is not a
+  second switch: tapping the pill still goes back to the chat.
 - **Never by voice.** "Switch to work" would put spoken words through the wrong brain first;
   switching is a tap only.
 - **The call ends on a switch.** A call belongs to one brain. The other brain's away inbox keeps
