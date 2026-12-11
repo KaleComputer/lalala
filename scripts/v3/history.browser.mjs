@@ -2,7 +2,8 @@
 // i scroll up in the chat, why do i see this and not the chat history?"). A call from before the rows
 // held shows only once its page is in, with its real turn count, never as a bare "0 turns" line; the
 // reading stays put while the page comes in above it. Reading further up, the jump button and the
-// working clock lie on a band in the page's colour, never right on the words ("wtf is this? fix it").
+// working clock sit side by side with no band behind them: the chat shows through (Tim, 11 Dec: "remove
+// the full width black bar behind the bottom arrow button").
 // Starts its own lalala (temp state, its own port) and a headless, muted Chrome; the brain thread is a
 // fixture (scripts/v3/fixture.mjs). Run: node scripts/v3/history.browser.mjs
 import * as NodePath from "node:path";
@@ -102,30 +103,28 @@ async function run(server, size) {
     check((await chrome.page(`globalThis.__older`)) === 1, `no more pages asked for once the thread's start is in (${await chrome.page("JSON.stringify(globalThis.__olderLog)")})`);
     await chrome.screenshot(`${SHOTS}/history-${size.name}-top.png`);
 
-    // Reading in the middle: the jump button and the working clock on their band, apart.
+    // Reading in the middle: the jump button and the working clock, apart, with nothing behind them.
     await chrome.page(`(() => { const l = document.querySelector("[data-v3-list]"); l.scrollTop = l.scrollHeight / 2; })()`);
     await chrome.until(`!!document.querySelector("[data-v3-jump]")`, "the jump button");
     await ev(`applyBridgeEvent({ type: "active", value: true, since: Date.now() - 2_000 });`);
     await chrome.until(`!!document.querySelector("[data-v3-working]")`, "the working clock");
     await sleep(300);
-    const band = await chrome.page(`(() => {
+    const jump = await chrome.page(`(() => {
       const bottom = document.querySelector(".v3-bottom");
       const style = getComputedStyle(bottom, "::before");
-      const b = bottom.getBoundingClientRect();
       const j = document.querySelector("[data-v3-jump]").getBoundingClientRect();
       const w = document.querySelector("[data-v3-working]").getBoundingClientRect();
-      const h = parseFloat(style.height);
-      const top = b.top + 6 - h;
-      // Nothing of the chat shows between the band and the composer.
-      const frame = document.querySelector("[data-v3-composer-frame]")?.getBoundingClientRect();
-      const sealed = frame ? b.top + 6 >= frame.top - 0.5 : false;
       const apart = w.right <= j.left || w.left >= j.right || w.bottom <= j.top || w.top >= j.bottom;
-      return { sealed, content: style.content, h, inBand: j.top >= top + 12 && w.top >= top + 12 && j.bottom <= b.top && w.bottom <= b.top, apart, bg: style.backgroundImage };
+      // What lies just left of the button, at its middle: the chat, not a bar.
+      const x = Math.max(2, j.left - 60), y = j.top + j.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      const chat = !!hit && !!hit.closest("[data-v3-list]");
+      return { content: style.content, apart, chat, hit: hit ? hit.className || hit.tagName : null, bg: getComputedStyle(document.querySelector("[data-v3-jump]")).backgroundColor };
     })()`);
-    check(band.content !== "none" && band.h >= 60, `a band lies under the jump button (${band.content}, ${band.h}px)`);
-    check(band.inBand, "the button and the clock sit on the band's solid part");
-    check(band.sealed, "the band reaches down to the composer: no line of the chat shows between");
-    check(band.apart, "the clock and the button sit side by side, never on each other");
+    check(jump.content === "none", `no band lies behind the jump button (${jump.content})`);
+    check(jump.chat, `the chat shows through beside the button (${jump.hit})`);
+    check(jump.bg !== "rgba(0, 0, 0, 0)", `the button itself stays solid (${jump.bg})`);
+    check(jump.apart, "the clock and the button sit side by side, never on each other");
     await chrome.screenshot(`${SHOTS}/history-${size.name}-jump.png`);
     await ev(`applyBridgeEvent({ type: "active", value: false, since: null });`);
   } finally {

@@ -791,19 +791,9 @@
   bottom: calc(100% + 62px);
 }
 /* Reading further up, the jump button shows. Tim, 10 Dec ("wtf is this? fix it"): the button and the
-   clock lay right on his words. A band in the page's colour now lies under them, so the chat ends at a
-   soft edge above them instead of showing through, and the clock and the button sit side by side in it. */
-.v3-bottom:has(> .v3-jump)::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  /* Down to the composer's top edge (the bottom's own 6px padding), so no line shows between. */
-  bottom: calc(100% - 6px);
-  height: 70px;
-  background: linear-gradient(to bottom, transparent, var(--v3-bg) 18px);
-  pointer-events: none;
-}
+   clock lay right on his words, so they sit side by side above them. Tim, 11 Dec ("remove the full width
+   black bar behind the bottom arrow button"): no band behind them, the chat shows through; only the
+   button itself is solid. */
 .v3-bottom:has(> .v3-jump) > .v3-working {
   bottom: calc(100% + 23px);
 }
@@ -811,10 +801,7 @@
 .v3-bottom:has(> .v3-working) > .v3-jump {
   left: calc(50% + 52px);
 }
-/* With a reply or pictures in the gap, the button and clock go above them, and the band with them. */
-.v3-bottom:has(> .v3-jump):has(.v3-reply, .v3-atts)::before {
-  height: 118px;
-}
+/* With a reply or pictures in the gap, the button and clock go above them. */
 .v3-bottom:has(.v3-reply, .v3-atts) > .v3-jump {
   bottom: calc(100% + 58px);
 }
