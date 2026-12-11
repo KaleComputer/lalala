@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import type { HarnessAdapter } from "..";
 import { onVoiceSettingsClosed } from "../../settingsOpen";
+import { settingsShared, syncedSettings, updateSynced } from "../../settingsStore";
 import { browserBrain, browserHarness } from "./browser";
 import { type Session, forgetSession, readSession, saveBrainThread } from "./t3";
 
@@ -126,8 +127,22 @@ export function followBrainThread(session: Session, threadId: string) {
   const startCall = callOnConnect || callLive();
   callOnConnect = false;
   saveBrainThread(session.origin, threadId);
+  // Every device's tab follows the same brain: the pick goes into the shared settings.
+  if (syncedSettings().brainThread !== threadId) updateSynced({ brainThread: threadId });
   follow(browserHarness(), startCall);
   return startCall;
+}
+
+/**
+ * Follows the brain thread picked last on any device (the shared settings), when this tab is on
+ * another one: a page load is enough after Reset chat or a new thread anywhere. Only where the
+ * settings are shared (the app); lalala.talk keeps each browser's own pick.
+ */
+export function followSharedBrain(): void {
+  const shared = settingsShared() ? syncedSettings().brainThread : null;
+  const session = readSession();
+  if (!shared || !session || browserBrain()?.threadId === shared) return;
+  followBrainThread(session, shared);
 }
 
 /** Whether this brain version's call starts as soon as it mounts. */

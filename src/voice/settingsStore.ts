@@ -24,6 +24,8 @@ export type SyncedSettings = {
   readonly labs: Labs;
   /** Whether the local canvas's first-run Starter Selector has been dismissed. */
   readonly onboardingDismissed: boolean;
+  /** The brain thread the user last picked on any device (Reset chat, Settings); every tab follows it. */
+  readonly brainThread: string | null;
   readonly at: number;
 };
 
@@ -64,6 +66,7 @@ const DEFAULTS: SyncedSettings = {
   modelVoices: {},
   labs: DEFAULT_LABS,
   onboardingDismissed: false,
+  brainThread: null,
   at: 0,
 };
 
@@ -122,6 +125,7 @@ export function parseSynced(
       oneThing: isRecord(value.labs) && value.labs.oneThing === true,
     },
     onboardingDismissed: value.onboardingDismissed === true,
+    brainThread: typeof value.brainThread === "string" && value.brainThread !== "" ? value.brainThread : null,
     at: typeof value.at === "number" ? value.at : 0,
   };
 }
@@ -171,14 +175,23 @@ export function updateSynced(patch: Partial<Omit<SyncedSettings, "at">>) {
 
 /** Takes the other devices' newer settings, if the dev server keeps them. */
 export function pullSynced(): void {
-  void storage()
-    ?.read("settings")
-    .then((saved: unknown) => {
-      const parsed = parseSynced(saved);
-      if (parsed && parsed.at > current().at) adopt(parsed);
-    })
-    .catch(() => undefined);
+  void pullSyncedNow();
 }
+
+/** pullSynced, resolving once the other devices' settings are in (or there are none to take). */
+export async function pullSyncedNow(): Promise<void> {
+  const shared = storage();
+  if (!shared) return;
+  try {
+    const parsed = parseSynced(await shared.read("settings"));
+    if (parsed && parsed.at > current().at) adopt(parsed);
+  } catch {
+    // Unreachable: this device's own copy stands.
+  }
+}
+
+/** Whether the settings are one copy for every device (the app), not this browser's alone (lalala.talk). */
+export const settingsShared = () => storage() !== null;
 
 export function micDeviceId(): string | null {
   try {
