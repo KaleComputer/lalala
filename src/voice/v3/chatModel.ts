@@ -79,8 +79,12 @@ const epoch = (iso: string | null | undefined) => {
   const value = iso ? Date.parse(iso) : Number.NaN;
   return Number.isFinite(value) ? value : 0;
 };
-/** The brain's "..." (its silence) and replies left empty by their tags show nothing (Tim: no row, no time). */
-const SILENT = /^[\s.…]*$/;
+/**
+ * The brain's "..." (its silence) and replies left empty by their tags show nothing (Tim: no row, no time),
+ * also while still streaming, in quotes, or behind the invisible topic mark (U+2063/U+2064) the voice adds
+ * (Tim, 14 Dec: "get rid of these dots").
+ */
+const SILENT = /^[\s.…"'“”‘’`\u2063\u2064\u200b\u200c\u200d\u2060\ufeff]*$/;
 /** A message the Telegram bridge brought in: `[telegram] words`. */
 const TELEGRAM = /^\[telegram\]\s*/i;
 
@@ -306,7 +310,7 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
       const cards = item.streaming ? EMPTY_CARDS : replyCards(item.text);
       const audio = item.streaming ? EMPTY_AUDIO : replyAudio(item.text);
       if (
-        (!SILENT.test(text) || cards.length > 0 || audio.length > 0 || item.streaming) &&
+        (!SILENT.test(text) || cards.length > 0 || audio.length > 0) &&
         (text !== "" || cards.length > 0 || audio.length > 0)
       ) {
         entry = { kind: "assistant", id: item.id, at, text, streaming: item.streaming, cards, audio, agents: EMPTY_AGENTS };

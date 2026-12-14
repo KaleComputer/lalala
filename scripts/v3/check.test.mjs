@@ -237,10 +237,15 @@ test("chat: the whole voice thread as T3 shows it: Telegram in, what the brain s
       row("c2", "command_execution", "", NOW - 57_000, { sent: null }),
       row("a1", "assistant_message", "...", NOW - 56_000),
       row("a2", "assistant_message", "..", NOW - 55_000, { streaming: true }),
+      row("a3", "assistant_message", "\u2063...", NOW - 54_000),
+      row("a4", "assistant_message", '"..."', NOW - 53_000),
+      row("a5", "assistant_message", "\u2063[new topic] …", NOW - 52_000),
+      row("a6", "assistant_message", "\u2063Done.", NOW - 51_000),
     ],
   }));
   const shown = entries.filter((e) => e.kind !== "day");
-  assert.deepEqual(shown.map((e) => [e.kind, e.id]), [["user", "u1"], ["sent", "c1"], ["assistant", "a2"]]);
+  // Tim, 14 Dec: "get rid of these dots": no dot bubble, streaming, quoted or topic-marked.
+  assert.deepEqual(shown.map((e) => [e.kind, e.id]), [["user", "u1"], ["sent", "c1"], ["assistant", "a6"]]);
   assert.equal(shown[0].text, "are the builds green?");
   assert.equal(shown[0].via, "telegram");
   assert.equal(shown[1].text, "Yes, all green.");
