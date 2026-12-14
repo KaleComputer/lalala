@@ -143,3 +143,53 @@ test("lab on: the user asking for updates lets one held topic follow the answer"
   hold.answered();
   assert.deepEqual(hold.next(false, 4_000 + TOPIC_GAP_MS).map(({ part }) => part), ["b"]);
 });
+
+// Tim, 14 Dec: a held "Astra lead: … Hugging Face" update played 23 minutes and many replies later.
+const update = (part, at, text = part, topic = undefined) => ({
+  text,
+  topic,
+  switching: true,
+  part,
+  at,
+});
+
+test("a held update never plays once a newer brain reply is heard; it goes back for [unheard]", () => {
+  const hold = new TopicHold();
+  hold.hold(update("astra", 100, "Astra lead: the fake kid runs on Hugging Face.", "astra lead"), true, 0);
+  hold.hold(update("later", 300), true, 0);
+  assert.equal(hold.count, 2);
+  // The brain's answer to Tim started at 200: the update from 100 is older, the one from 300 not.
+  assert.deepEqual(hold.supersede(200, undefined), [["Astra lead: the fake kid runs on Hugging Face."]]);
+  assert.equal(hold.count, 1);
+  assert.deepEqual(hold.next(false, 10_000).map(({ part }) => part), ["later"]);
+  // A part of a reply older than the newest heard one is never held again either.
+  assert.equal(hold.outdated(update("astra-rest", 150)), true);
+  assert.equal(hold.outdated(update("newer", 400)), false);
+});
+
+test("a newer update on the same topic replaces the held one, other topics stay", () => {
+  const hold = new TopicHold();
+  hold.hold(update("a1", 100, "Astra lead: on Hugging Face.", "astra lead"), true, 0);
+  hold.hold(update("k", 150, "Kora runner: needs a key.", "kora runner"), true, 0);
+  assert.deepEqual(hold.supersede(200, "astra lead", true), [["Astra lead: on Hugging Face."]]);
+  hold.hold(update("a2", 200, "Astra lead: moving to AWS.", "astra lead"), true, 0);
+  assert.equal(hold.count, 2);
+  assert.deepEqual(hold.next(false, 10_000).map(({ part }) => part), ["k"]);
+});
+
+test("asking for what's waiting keeps held updates past the answer", () => {
+  const hold = new TopicHold();
+  hold.hold(update("a", 100), true, 0);
+  hold.awaitAnswer(1_000, false, true);
+  assert.deepEqual(hold.supersede(200, undefined), []);
+  hold.answered();
+  assert.deepEqual(hold.next(false, 1_000 + TOPIC_GAP_MS).map(({ part }) => part), ["a"]);
+});
+
+test("updates without a reply time (older bridges) keep the old behaviour", () => {
+  const hold = new TopicHold();
+  hold.hold(sentence("a"), true, 0);
+  assert.deepEqual(hold.supersede(200, undefined), []);
+  assert.equal(hold.outdated(sentence("b")), false);
+  assert.equal(hold.count, 1);
+});

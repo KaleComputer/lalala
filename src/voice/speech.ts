@@ -1037,7 +1037,7 @@ export class VoiceSession {
    * the `[new topic]` part it belongs to, held while Tim's own turn is open (topicHold). Returns
    * the text as the player will say it ("" when nothing will).
    */
-  speak(text: string, opensReply = false, switching = false, part?: string): string {
+  speak(text: string, opensReply = false, switching = false, part?: string, at?: number): string {
     const spoken = speakableText(text);
     if (spoken === "") return "";
     // Replies bringing in something from outside open with a label ("Kokoro: ...", a thread title): brain.md.
@@ -1047,7 +1047,15 @@ export class VoiceSession {
     const now = performance.now();
     if (part !== undefined) {
       if (this.cutParts.has(part)) return "";
-      const sentence = { text: spoken, topic, switching, part };
+      const sentence = { text: spoken, topic, switching, part, at };
+      // An update from before a reply he has since heard never plays: his next words list it.
+      if (this.topics.outdated(sentence)) {
+        this.cutParts.add(part);
+        this.unheard.push([spoken]);
+        voiceLog("voice", "topic.outdated", { text: spoken });
+        return "";
+      }
+      if (opensReply && at !== undefined) this.dropStale(at, topic, true);
       const wasHeld = this.topics.count;
       if (this.topics.hold(sentence, this.topicBusy(now), now)) {
         if (this.topics.count > wasHeld)
@@ -1056,6 +1064,8 @@ export class VoiceSession {
       }
       this.onAir = [...this.onAir.slice(-40), sentence];
     }
+    // A newer reply is heard: held updates from before it (or on its topic) never play (topicHold).
+    if (opensReply && at !== undefined) this.dropStale(at, topic);
     // Never over Tim: a reply that arrives while he talks (or his words are still being written
     // down) waits until his turn is over (2 Nov: a reply woken by another thread talked over him).
     if (this.timHasTheFloor() || this.waiting.length > 0) {
@@ -1118,6 +1128,18 @@ export class VoiceSession {
     this.unheard.push([...texts]);
   }
 
+  /** Held updates a newer brain reply replaced go to his next message's `[unheard: …]`, never aloud. */
+  private dropStale(at: number, topic: string | undefined, held = false): void {
+    const stale = this.topics.supersede(at, topic, held);
+    if (stale.length === 0) return;
+    for (const sentences of stale) this.unheard.push(sentences);
+    voiceLog("voice", "topic.superseded", {
+      text: stale[0]?.[0],
+      parts: stale.length,
+      held: this.topics.count,
+    });
+  }
+
   /** Tim has the floor, or a reply is still waiting, playing or echoing: no held topic starts. */
   private topicBusy(now: number): boolean {
     const player = this.player;
@@ -1133,6 +1155,8 @@ export class VoiceSession {
     const topic = this.topics.next(this.topicBusy(now), now);
     if (topic.length === 0) return;
     voiceLog("voice", "topic.released", { text: topic[0]?.text, held: this.topics.count });
+    const first = topic[0];
+    if (first?.at !== undefined) this.dropStale(first.at, first.topic);
     if (this.inSpeech) this.dropNoiseTurn("a topic is ready");
     this.sounds?.silence();
     this.onAir = [...this.onAir.slice(-40), ...topic];

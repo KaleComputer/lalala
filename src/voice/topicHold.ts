@@ -15,6 +15,8 @@ export type TopicSentence = {
   readonly switching: boolean;
   /** Which `[new topic]` part of which reply it belongs to; its sentences stay together. */
   readonly part: string;
+  /** When the brain started the reply it is from (thread time), to tell older replies from newer. */
+  readonly at?: number;
 };
 
 export class TopicHold {
@@ -27,6 +29,8 @@ export class TopicHold {
   private quietMs = TOPIC_GAP_MS;
   /** The user asked for what's waiting: held topics follow the answer after the short gap. */
   private asked = false;
+  /** Start of the newest brain reply that was not held (an answer, or a topic that played). */
+  private newestAt = Number.NEGATIVE_INFINITY;
 
   /** How long the talk must be quiet before a held topic plays. */
   setQuiet(ms: number): void {
@@ -52,6 +56,42 @@ export class TopicHold {
   /** The brain's answer to their words is complete (it may still be playing). */
   answered(): void {
     this.awaitingSince = null;
+  }
+
+  /**
+   * A newer brain reply exists (Tim, 14 Dec: "before you send me an update, check again if we already
+   * talked about it"; a held "Astra lead: …" played 23 minutes and many replies later). A held part
+   * from an older reply never plays once a reply started after it is heard, unless the user asked for
+   * what's waiting; nor does one on the same topic ("Astra lead") from before a newer reply, held or
+   * not. They are handed back (each one's sentences) for the next message's `[unheard: …]`: the
+   * brain has the full text and decides what still matters. `held` is a newer reply that waits too.
+   */
+  supersede(at: number, topic: string | undefined, held = false): string[][] {
+    if (!held) this.newestAt = Math.max(this.newestAt, at);
+    const labels = new Map<string, string | undefined>();
+    for (const sentence of this.held)
+      if (!labels.has(sentence.part)) labels.set(sentence.part, sentence.topic);
+    const stale = (sentence: TopicSentence): boolean => {
+      if (sentence.at === undefined || sentence.at >= at) return false;
+      if (topic !== undefined && labels.get(sentence.part) === topic) return true;
+      return !held && !this.asked;
+    };
+    const dropped = this.held.filter(stale);
+    if (dropped.length === 0) return [];
+    this.held = this.held.filter((sentence) => !stale(sentence));
+    return [...new Set(dropped.map(({ part }) => part))].map((part) =>
+      dropped.filter((sentence) => sentence.part === part).map(({ text }) => text),
+    );
+  }
+
+  /** A topic from a reply older than the newest heard one: it is never held or played. */
+  outdated(sentence: TopicSentence): boolean {
+    return (
+      sentence.at !== undefined &&
+      sentence.part !== this.playing &&
+      !this.asked &&
+      sentence.at < this.newestAt
+    );
   }
 
   /** How many topics are held. */
@@ -101,6 +141,7 @@ export class TopicHold {
     this.awaitingSince = null;
     this.playing = null;
     this.asked = false;
+    this.newestAt = Number.NEGATIVE_INFINITY;
   }
 }
 

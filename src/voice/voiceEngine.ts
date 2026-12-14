@@ -1282,6 +1282,7 @@ export function useVoiceEngine({
           opensReply,
           switching && !quiet,
           part,
+          startedAt,
         );
         trackSpoken(item.id, spoken);
         trackTopicSpoken(item.id, spoken);
