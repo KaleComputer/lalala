@@ -1,12 +1,14 @@
 import type { HotPayload, Update } from "vite";
 
-import { handleHmrFullReload } from "./liveUpdate";
+import { type DevVersion, handleHmrFullReload, missedWhileAway } from "./liveUpdate";
 import { markUpdateReady } from "./phoneUpdate";
 import { voiceLog } from "./voiceLog";
 
 // A locked phone drops the dev server's HMR socket, and Vite's client then reloads the page as soon
 // as the server answers again: every unlock outside a call reloaded the canvas. This reconnects in
-// place instead and never lets that reload run. Code changed while away shows the update chip.
+// place instead and never lets that reload run. Code changed while away shows the update chip and
+// reloads once the call is off and nothing is typed (a page left open for days kept old code: Tim's
+// chat still drew the brain's silent "..." hours after the fix, 14 Dec).
 
 // The parts of Vite's HMR client a reconnect drives (vite/dist/client/client.mjs, Vite 8).
 interface HmrClient {
@@ -22,8 +24,6 @@ export interface HmrReconnectGuard {
   readonly clearErrorOverlays: () => void;
 }
 
-// The dev server's count of source changes (vite/devVersion.mjs); null where it has none.
-type DevVersion = { boot: string; seq: number } | null;
 let seen: DevVersion = null;
 const devVersion = async (): Promise<DevVersion> => {
   try {
@@ -154,11 +154,12 @@ async function reconnect(client: HmrClient, socketUrl: string, guard?: HmrReconn
     const before = seen;
     seen = await devVersion();
     // A connect that failed leaves Vite's transport marked connected, so no hot update arrives again.
-    const missed =
-      !connected ||
-      (before !== null && (seen === null || seen.boot !== before.boot || seen.seq !== before.seq));
+    const missed = missedWhileAway(connected, before, seen);
     voiceLog("system", "hmr.reconnected", { connected, missed });
-    if (missed) markUpdateReady();
+    if (missed) {
+      if (guard) guard.hold("missed while away");
+      else markUpdateReady();
+    }
   } finally {
     reconnecting = false;
   }

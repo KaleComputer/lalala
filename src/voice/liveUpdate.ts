@@ -28,6 +28,18 @@ export function reloadsPage(path: string | undefined, pathname: string): boolean
   );
 }
 
+/** The dev server's boot id and its count of source changes (vite/devVersion.mjs); null where it has none. */
+export type DevVersion = { readonly boot: string; readonly seq: number } | null;
+
+/**
+ * Whether a page that just reconnected its HMR socket runs older code than the server: the socket
+ * failed to open (a restarted server has a new socket token, so a page from before it can never
+ * hot-update again), the server restarted, or source changed while it was away.
+ */
+export function missedWhileAway(connected: boolean, before: DevVersion, now: DevVersion): boolean {
+  return !connected || (before !== null && (now === null || now.boot !== before.boot || now.seq !== before.seq));
+}
+
 export interface HmrUpdateItem {
   readonly path: string;
 }

@@ -9,6 +9,7 @@ import {
   appliesLive,
   handleHmrFullReload,
   installHmrCallGuard,
+  missedWhileAway,
   reloadsPage,
 } from "../../src/voice/liveUpdate.ts";
 
@@ -301,4 +302,58 @@ test("reconnected HMR full-reload never reloads during an active call even witho
     true,
   );
   assert.deepEqual(reloads, ["reloaded"]);
+});
+
+test("a page that missed code while away knows it: failed socket, restarted server, changed source", () => {
+  const before = { boot: "1-a", seq: 4 };
+  assert.equal(missedWhileAway(true, before, { boot: "1-a", seq: 4 }), false);
+  assert.equal(missedWhileAway(true, null, null), false);
+  // A restarted server has a new socket token: the old page's socket never opens again.
+  assert.equal(missedWhileAway(false, before, { boot: "2-b", seq: 0 }), true);
+  assert.equal(missedWhileAway(true, before, { boot: "2-b", seq: 0 }), true);
+  assert.equal(missedWhileAway(true, before, { boot: "1-a", seq: 5 }), true);
+  assert.equal(missedWhileAway(true, before, null), true);
+});
+
+test("a missed update on reconnect reloads once the call is off and nothing is typed, never during a call", () => {
+  // Tim's Mac tab stayed on 11 Dec code until 14 Dec: the reconnect only lit the chip.
+  let active = true;
+  let typing = false;
+  const held = [];
+  const reloads = [];
+  const clock = makeFakeClock();
+  const { hot } = makeFakeHot();
+  let reconnectGuard;
+
+  installHmrCallGuard({
+    hot,
+    callActive: () => active,
+    voiceIdle: () => !active && !typing,
+    cardsUrl: () => CARDS,
+    pathname: () => "/",
+    onHold: (what) => held.push(what),
+    onReload: (why) => reloads.push(why),
+    clearErrorOverlays: () => {},
+    keepAcrossDisconnects: (guard) => {
+      reconnectGuard = guard;
+      return true;
+    },
+    setIntervalFn: clock.setIntervalFn,
+    clearIntervalFn: clock.clearIntervalFn,
+  });
+
+  // hmrReconnect calls this when missedWhileAway is true.
+  reconnectGuard.hold("missed while away");
+  assert.deepEqual(held, ["missed while away"]);
+  clock.tick();
+  assert.deepEqual(reloads, []);
+
+  active = false;
+  typing = true;
+  clock.tick();
+  assert.deepEqual(reloads, []);
+
+  typing = false;
+  clock.tick();
+  return Promise.resolve().then(() => assert.deepEqual(reloads, ["held dev update, voice off"]));
 });
