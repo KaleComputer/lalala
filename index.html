@@ -264,7 +264,17 @@
           if (boot.isConnected && !boot.classList.contains("is-done")) startBootLogo(boot, pre);
         });
       };
-      const timer = window.setTimeout(start, 180);
+      // Its import() and worker wait for `load` too (src/main.tsx says why), or 3 s at most.
+      let timer = 0;
+      const arm = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(start, 180);
+      };
+      if (document.readyState === "complete") arm();
+      else {
+        window.addEventListener("load", arm, { once: true });
+        timer = window.setTimeout(start, 3_000);
+      }
       window.addEventListener(
         "error",
         () => {

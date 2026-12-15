@@ -123,4 +123,44 @@ if (typeof window !== "undefined") {
     ua: navigator.userAgent.slice(0, 160),
     touch: window.matchMedia("(pointer: coarse)").matches,
   });
+  watchLoadEvent();
+}
+
+/**
+ * The browser's own `load`: until it fires the tab's loading bar stays up (src/main.tsx). Logged
+ * when it does (`ms` since the navigation began), and, if it hasn't after 15 s, with what is still
+ * in flight, so a tab stuck "loading" says what holds it.
+ */
+function watchLoadEvent(): void {
+  // `load`'s own time (0 while it is still running), from the navigation's start.
+  const since = () =>
+    Math.round(
+      (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.loadEventStart ||
+        performance.now(),
+    );
+  if (document.readyState === "complete") return voiceLog("system", "page.loaded", { ms: since() });
+  const stuck = window.setTimeout(() => {
+    const unfinished = (selector: string, done: (el: Element) => boolean) =>
+      [...document.querySelectorAll(selector)]
+        .filter((el) => !done(el))
+        .slice(0, 5)
+        .map((el) => (el.getAttribute("src") ?? el.getAttribute("href") ?? "").slice(0, 120));
+    voiceLog("system", "page.load.stuck", {
+      readyState: document.readyState,
+      visible: document.visibilityState,
+      images: unfinished("img[src]", (el) => (el as HTMLImageElement).complete),
+      frames: document.querySelectorAll("iframe").length,
+      links: unfinished("link[rel=stylesheet]", (el) => (el as HTMLLinkElement).sheet !== null),
+      videos: unfinished("video[src]", (el) => (el as HTMLVideoElement).readyState > 0),
+      resources: performance.getEntriesByType("resource").length,
+    });
+  }, 15_000);
+  window.addEventListener(
+    "load",
+    () => {
+      window.clearTimeout(stuck);
+      voiceLog("system", "page.loaded", { ms: since() });
+    },
+    { once: true },
+  );
 }
