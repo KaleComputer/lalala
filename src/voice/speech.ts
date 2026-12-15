@@ -4,8 +4,21 @@
  * (presence/closetalk.js); a reply stops only when the gate hears him and the transcript has his words.
  */
 import { type BargeHold, createBargeHold, voiceOverHold } from "./bargeIn";
-import { openDuplexTurn, type DuplexTurnHandle } from "./browserSpeech/browser";
+import {
+  openDuplexTurn,
+  openSmartTurn,
+  type DuplexTurnHandle,
+  type SmartTurnHandle,
+} from "./browserSpeech/browser";
 import { type DuplexInference, safeEvaluateDuplexPolicy } from "./duplexTurn";
+import { asciiPunctuation, endpointWait } from "./endpointWait";
+import {
+  addVerdict,
+  checkDue,
+  hostRunsTurnDetector,
+  safeTurnDetectorWait,
+  type TurnVerdicts,
+} from "./turnDetector";
 import { SpeechPlayer } from "./player";
 import { type CloseTalkMode, createCloseTalk } from "./presence/closetalk";
 import { RealtimeStt, STT_SAMPLE_RATE, SttFailed } from "./realtimeStt";
@@ -114,22 +127,8 @@ const MAX_SEGMENT_MS = 6_000;
 // Under this much speech a lone word is a noise the recogniser named ("you", "the"), unless his voice
 // was heard in it (4 Dec: "Keep." said in a reply's echo tail was dropped as noise).
 const MIN_LONE_WORD_MS = 500;
-/**
- * How long after the gate closes (its own HOLD_MS of quiet, ~0.7 s, already past) Tim's turn ends, by
- * the recogniser's own punctuation (a model signal, no word lists: Tim, 13 Nov): a sentence it ended
- * ends soon; words it left open, or trailing off ("…", ","), wait for his long pauses.
- */
-// A turn ends only after real silence, however long Tim talks (2 Nov: "never end my turn while I'm
-// still speaking"): the gate's ~0.7 s hold, then this long with the mic near the room's floor and no
-// new words.
-const END_AFTER_SENTENCE_MS = 1_100;
-const END_OPEN_MS = 2_300;
-// With the voice detector, quiet is its silence: it starts ~0.15 s after his last word, where the gate
-// closes 0.7 s after it. Tim's pauses inside a turn (16 Nov, 201 of them, gate close to reopen, the
-// gate's 0.7 s hold on top): 0.44 s median, 0.79 s at the 75th percentile, 1.58 s at the 90th, 2.22 s
-// at the 95th. An open sentence waits past his 95th (~2.8 s of detector quiet); a finished one ends
-// sooner (16 Nov: 1.8 s ended him mid-sentence, "…now that we have").
-const VAD_END = { sentence: 1_500, open: 2_600 } as const;
+// The local turn detector hears the turn's last 8 s (smart-turn v3's window), in 20 ms frames.
+const TURN_FRAMES_KEPT = 400;
 // Quiet means within this many dB of the room's floor: his soft trailing words are not.
 const QUIET_OVER_FLOOR_DB = 8;
 // Loud is Tim only with a voice in it (Presence's harmonic comb, voiceComb.ts) this recently: steps,
@@ -195,16 +194,6 @@ class LalalaCapture extends AudioWorkletProcessor {
 registerProcessor("lalala-capture", LalalaCapture);
 `;
 
-// Scribe sometimes writes full-width punctuation ("is，um..." / "is。").
-function asciiPunctuation(text: string): string {
-  return text
-    .replace(/[，、]/g, ", ")
-    .replace(/。/g, ". ")
-    .replace(/？/g, "? ")
-    .replace(/！/g, "! ")
-    .replace(/\s+/g, " ");
-}
-
 /** The name of the microphone the call has open (Settings shows it), or null before the first call. */
 let activeMicLabel: string | null = null;
 export const micLabel = () => activeMicLabel;
@@ -218,21 +207,7 @@ function setActiveMicLabel(label: string | null) {
   document.dispatchEvent(new Event("lalala:mic-label"));
 }
 
-/** How long to wait after the gate closed before Tim's turn ends, from his words so far. */
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length;
-
-function endpointWait(
-  partial: string,
-  vad: boolean,
-): { readonly ms: number; readonly rule: string } {
-  const text = asciiPunctuation(partial).trim();
-  const end = vad ? VAD_END : { sentence: END_AFTER_SENTENCE_MS, open: END_OPEN_MS };
-  if (text === "") return { ms: end.open, rule: "no-words-yet" };
-  // The recogniser's marks: "…" or "," is a voice trailing off; ".", "!" or "?" a sentence it ended.
-  if (/(?:\.\.\.|…|,)["')\]]*$/.test(text)) return { ms: end.open, rule: "trailing" };
-  if (/[.!?]["')\]]*$/.test(text)) return { ms: end.sentence, rule: "sentence" };
-  return { ms: end.open, rule: "open" };
-}
 
 /** Words in `heard` that are neither ours coming back nor a backchannel: Tim interrupting. */
 function interruptingWords(heard: string, spoken: ReadonlyArray<string>): ReadonlyArray<string> {
@@ -391,8 +366,27 @@ export class VoiceSession {
   private duplexFilled = 0;
   private duplexSettingsUnsub: (() => void) | null = null;
   private duplexSuppressLogAt = 0;
+  /**
+   * The local turn detector (turnDetector.ts): on a capable Mac, smart-turn says when Tim's turn
+   * sounds finished; anywhere else, or failing, the fixed wait (endpointWait) decides as before.
+   */
+  private smartTurn: SmartTurnHandle | null = null;
+  private smartTurnFailed = false;
+  private turnFrames: Int16Array[] = [];
+  private quietSpell = 0;
+  /** Checks sent in this quiet spell, and whether one is still being answered. */
+  private turnAsked = 0;
+  private turnAsking = false;
+  private turnVerdicts: TurnVerdicts | null = null;
 
-  constructor(private readonly events: VoiceSessionEvents) {
+  /**
+   * `options.turnDetector`: true or false forces the local turn detector on or off for this session
+   * (the before/after check, scripts/turn-detector); left out, the computer decides (turnDetector.ts).
+   */
+  constructor(
+    private readonly events: VoiceSessionEvents,
+    private readonly options: { readonly turnDetector?: boolean } = {},
+  ) {
     this.stt.onPartial = (text) => this.onPartial(text);
   }
 
@@ -911,6 +905,7 @@ export class VoiceSession {
       }
     });
     this.syncDuplexPolicy();
+    void this.syncTurnDetector(this.callGeneration);
     this.updatePhase();
     this.sounds.connected();
     this.checkMic();
@@ -962,6 +957,56 @@ export class VoiceSession {
     }
   }
 
+  /** Opens the local turn detector when this page runs on a capable Mac (or a check forces it). */
+  private async syncTurnDetector(generation: number): Promise<void> {
+    if (this.smartTurn !== null || this.smartTurnFailed) return;
+    let on = this.options.turnDetector;
+    let host: unknown = null;
+    if (on === undefined) {
+      // A desktop Mac page only: an iPhone or iPad behind a tunnel to the Mac is not that Mac.
+      const desktopMac = navigator.platform === "MacIntel" && navigator.maxTouchPoints === 0;
+      host = desktopMac
+        ? await fetch("/__lalala/host", { signal: AbortSignal.timeout(2_000) })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        : null;
+      on = hostRunsTurnDetector(host);
+    }
+    if (generation !== this.callGeneration || this.stream === null) return;
+    voiceLog("voice", "turn-detector.gate", { on, forced: this.options.turnDetector !== undefined, host });
+    if (!on) return;
+    try {
+      this.smartTurn = openSmartTurn(
+        (verdict) => {
+          if (verdict.spell === this.quietSpell) this.turnAsking = false;
+          this.turnVerdicts = addVerdict(this.turnVerdicts, verdict, this.quietSpell);
+        },
+        (reason) => this.failOpenTurnDetector(reason),
+      );
+    } catch (error) {
+      this.failOpenTurnDetector(String(error));
+    }
+  }
+
+  /** Model failing to load or run: the fixed wait again, for the rest of this call. */
+  private failOpenTurnDetector(reason: string): void {
+    if (this.smartTurnFailed) return;
+    this.smartTurnFailed = true;
+    voiceLog("voice", "turn-detector.fallback", { reason });
+    this.smartTurn?.close();
+    this.smartTurn = null;
+    this.newQuietSpell();
+    this.turnFrames = [];
+  }
+
+  /** New speech (or a new turn): the detector's checks start again. */
+  private newQuietSpell(): void {
+    this.quietSpell += 1;
+    this.turnAsked = 0;
+    this.turnAsking = false;
+    this.turnVerdicts = null;
+  }
+
   private readonly onTouch = (): void => {
     const context = this.context;
     if (context !== null && ((context.state as string) !== "running" || this.clockStuck)) {
@@ -1000,6 +1045,11 @@ export class VoiceSession {
     this.duplexInference = null;
     this.duplexFailed = false;
     this.duplexFilled = 0;
+    this.smartTurn?.close();
+    this.smartTurn = null;
+    this.smartTurnFailed = false;
+    this.turnFrames = [];
+    this.newQuietSpell();
     this.clockStuck = false;
     this.clockKicks = 0;
     this.clockRebuilt = false;
@@ -1515,6 +1565,10 @@ export class VoiceSession {
     }
 
     this.stt.push(pcm);
+    if (this.smartTurn !== null) {
+      this.turnFrames.push(pcm);
+      if (this.turnFrames.length > TURN_FRAMES_KEPT) this.turnFrames.shift();
+    }
     this.speechMs += FRAME_MS;
     if (voiceNow) this.turnVoiceMs += FRAME_MS;
     if (!this.turnVoiced && (voiceNow || !this.combProven)) this.markTurnVoiced();
@@ -1533,10 +1587,36 @@ export class VoiceSession {
     if (heard && this.turnVoiced) this.heardTim(now);
     const carried =
       !vadTurn && this.turnVoiced && this.gateHasTim && now - this.timHeardAt < GATE_CARRY_MS;
+    if ((heard || carried) && this.closedMs > 0) this.newQuietSpell();
     this.closedMs = heard || carried ? 0 : this.closedMs + FRAME_MS;
     if (this.turnVoiced && this.closedMs === 0) this.timVoiceAt = now;
-    const waitMs = duplex.active ? duplex.effectiveWaitMs : baseWait.ms;
-    const waitRule = duplex.active ? duplex.rule : baseWait.rule;
+    // The local turn detector runs with the voice detector only: its quiet is what it was tuned on.
+    const detector =
+      this.smartTurn !== null && !this.smartTurnFailed && vadTurn && this.turnVoiced && !duplex.active;
+    // One check at a time: a slow one (WASM) skips the checks it overran.
+    const due =
+      detector && this.smartTurn!.ready() && !this.turnAsking
+        ? checkDue({ active: true, quietMs: this.closedMs, asked: this.turnAsked })
+        : null;
+    if (due !== null) {
+      while (checkDue({ active: true, quietMs: this.closedMs, asked: this.turnAsked + 1 }) !== null)
+        this.turnAsked += 1;
+      this.turnAsked += 1;
+      this.turnAsking = true;
+      this.smartTurn!.predict(this.quietSpell, this.closedMs, this.turnAudio());
+    }
+    const turnWait = safeTurnDetectorWait(
+      {
+        active: detector,
+        verdicts: this.turnVerdicts,
+        spell: this.quietSpell,
+        baseWaitMs: baseWait.ms,
+        baseRule: baseWait.rule,
+      },
+      (error) => this.failOpenTurnDetector(String(error)),
+    );
+    const waitMs = duplex.active ? duplex.effectiveWaitMs : turnWait.ms;
+    const waitRule = duplex.active ? duplex.rule : turnWait.rule;
     if (this.closedMs >= waitMs) {
       if (!this.turnVoiced) return this.dropNoiseTurn("no voice");
       voiceLog("voice", "turn.end", {
@@ -1544,6 +1624,12 @@ export class VoiceSession {
         quietMs: this.closedMs,
         voiceMs: this.turnVoiceMs,
         partial: this.partial,
+        ...(detector && this.turnVerdicts?.spell === this.quietSpell
+          ? {
+              smartTurn: Math.round(this.turnVerdicts.lastProb * 1000) / 1000,
+              smartTurnChecks: this.turnVerdicts.answered,
+            }
+          : {}),
         ...(duplex.active
           ? {
               duplexAction: this.duplexInference?.action ?? null,
@@ -1584,6 +1670,9 @@ export class VoiceSession {
     this.utteranceStartedAt = performance.now() - this.probeMs;
     this.speechMs = this.probeMs;
     this.closedMs = 0;
+    // A turn made from a probe has no audio here yet: the detector hears it from now on.
+    this.newQuietSpell();
+    this.turnFrames = [];
     this.partial = "";
     this.partials = 0;
     this.updatePhase();
@@ -1710,8 +1799,21 @@ export class VoiceSession {
       .catch(() => {});
   }
 
+  /** The turn's audio so far (its last 8 s), as the turn detector takes it. */
+  private turnAudio(): Float32Array<ArrayBuffer> {
+    const out = new Float32Array(this.turnFrames.length * FRAME_SAMPLES);
+    let at = 0;
+    for (const frame of this.turnFrames) {
+      for (let i = 0; i < frame.length; i += 1) out[at + i] = frame[i]! / 0x8000;
+      at += frame.length;
+    }
+    return at === out.length ? out : out.slice(0, at);
+  }
+
   private beginSpeech(duringReply: boolean): void {
     this.stt.warm();
+    this.newQuietSpell();
+    this.turnFrames = this.smartTurn !== null ? [...this.preRoll] : [];
     this.inSpeech = true;
     this.turnVoiced = false;
     this.turnVoiceMs = 0;

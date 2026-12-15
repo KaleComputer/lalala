@@ -199,6 +199,25 @@ export function lalalaPlugin(): Plugin {
       return;
     }
 
+    // This computer, for the page's local turn detector (src/voice/turnDetector.ts): its chip, its
+    // memory, and whether the page asking runs on it (loopback or one of its own addresses, and not
+    // forwarded through a tunnel or proxy).
+    if (route === "/host" && req.method === "GET") {
+      const remote = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+      const own = new Set(["127.0.0.1", "::1"]);
+      for (const list of Object.values(NodeOS.networkInterfaces()))
+        for (const address of list ?? []) own.add(address.address.replace(/^::ffff:/, ""));
+      const forwarded = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"].some(
+        (header) => req.headers[header] !== undefined,
+      );
+      sendJson(res, 200, {
+        chip: NodeOS.cpus()[0]?.model ?? "",
+        ramGb: Math.round((NodeOS.totalmem() / 1024 ** 3) * 10) / 10,
+        sameMachine: own.has(remote) && !forwarded,
+      });
+      return;
+    }
+
     // Local audio files for inline chat players (strict audio extension allowlist + byte ranges).
     if (route === "/audio" && (req.method === "GET" || req.method === "HEAD")) {
       serveAudioFile(req, res, {

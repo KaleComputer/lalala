@@ -1048,6 +1048,109 @@ export function openDuplexTurn(
   };
 }
 
+/**
+ * pipecat's smart-turn v3 (turnDetector.ts) in its own worker, on a capable Mac only. One per page,
+ * loaded on the first call that wants it and kept; a failure is final for the page, and the fixed
+ * turn-end wait stays in charge (fail open).
+ */
+let smartTurnWorker: Worker | null = null;
+let smartTurnMeter: WorkerMeter | null = null;
+let smartTurnReady = false;
+let smartTurnFailed: string | null = null;
+let smartTurnListener: ((verdict: { spell: number; checkMs: number; prob: number }) => void) | null = null;
+let smartTurnOnFailed: ((reason: string) => void) | null = null;
+
+function smartTurnFail(message: string) {
+  if (smartTurnFailed !== null) return;
+  smartTurnFailed = message;
+  voiceLog("system", "speech.failed", { model: "smart-turn", message });
+  smartTurnWorker?.terminate();
+  smartTurnWorker = null;
+  smartTurnMeter = null;
+  smartTurnReady = false;
+  smartTurnOnFailed?.(message);
+}
+
+function startSmartTurnWorker() {
+  if (smartTurnWorker !== null || smartTurnFailed !== null) return;
+  const startedAt = performance.now();
+  let worker: Worker;
+  try {
+    worker = new Worker(new URL("./smartTurn.worker.ts", import.meta.url), { type: "module" });
+  } catch (error) {
+    smartTurnFail(String(error));
+    return;
+  }
+  smartTurnWorker = worker;
+  worker.onmessage = ({
+    data,
+  }: MessageEvent<
+    | { type: "verdict"; spell: number; checkMs: number; prob: number; featureMs: number; inferMs: number; audioMs: number }
+    | { type: "ready"; backend?: string }
+    | { type: "failed"; message?: string }
+    | WorkerMeter
+  >) => {
+    if (data.type === "meter") {
+      smartTurnMeter = data as WorkerMeter;
+      memoryMoment(null);
+    } else if (data.type === "ready") {
+      smartTurnReady = true;
+      voiceLog("system", "speech.ready", {
+        model: "smart-turn",
+        backend: data.backend,
+        ms: Math.round(performance.now() - startedAt),
+      });
+    } else if (data.type === "verdict") {
+      voiceLog("voice", "smart-turn.verdict", {
+        spell: data.spell,
+        checkMs: data.checkMs,
+        prob: Math.round(data.prob * 1000) / 1000,
+        featureMs: data.featureMs,
+        inferMs: data.inferMs,
+        audioMs: data.audioMs,
+      });
+      smartTurnListener?.({ spell: data.spell, checkMs: data.checkMs, prob: data.prob });
+    } else if (data.type === "failed") {
+      smartTurnFail(data.message ?? "smart-turn worker failed");
+    }
+  };
+  worker.onerror = (event) => smartTurnFail(event.message || "smart-turn worker error");
+  worker.postMessage({ type: "load" });
+}
+
+export type SmartTurnHandle = {
+  readonly ready: () => boolean;
+  readonly failed: () => boolean;
+  /** The turn's audio so far (16 kHz, -1..1; its last 8 s count), for this quiet spell's check. */
+  readonly predict: (spell: number, checkMs: number, pcm: Float32Array<ArrayBuffer>) => void;
+  readonly close: () => void;
+};
+
+/** A call's handle on the smart-turn worker; only for a page turnDetector.ts says may run it. */
+export function openSmartTurn(
+  onVerdict: (verdict: { spell: number; checkMs: number; prob: number }) => void,
+  onFailed: (reason: string) => void,
+): SmartTurnHandle {
+  smartTurnListener = onVerdict;
+  smartTurnOnFailed = onFailed;
+  if (smartTurnFailed !== null) queueMicrotask(() => onFailed(smartTurnFailed ?? "failed before"));
+  else startSmartTurnWorker();
+  return {
+    ready: () => smartTurnReady && smartTurnFailed === null,
+    failed: () => smartTurnFailed !== null,
+    predict: (spell, checkMs, pcm) => {
+      if (smartTurnFailed !== null || smartTurnWorker === null) return;
+      smartTurnWorker.postMessage({ type: "predict", spell, checkMs, pcm }, [pcm.buffer]);
+    },
+    close: () => {
+      if (smartTurnListener === onVerdict) {
+        smartTurnListener = null;
+        smartTurnOnFailed = null;
+      }
+    },
+  };
+}
+
 /** One sentence as 24 kHz PCM from Kale's voice, and how long it took. */
 export async function warmSpeak(
   text: string,
@@ -1164,6 +1267,12 @@ registerMeter("models", () => {
       model: "duplex-turn",
       phase: duplexReady ? "ready" : "loading",
       wasmMB: duplexMeter?.wasmMB,
+    });
+  if (smartTurnWorker !== null)
+    models.push({
+      model: "smart-turn",
+      phase: smartTurnReady ? "ready" : "loading",
+      wasmMB: smartTurnMeter?.wasmMB,
     });
   return models;
 });

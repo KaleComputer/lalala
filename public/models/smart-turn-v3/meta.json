@@ -1,0 +1,18 @@
+{
+  "model": "pipecat-ai/smart-turn-v3 (v3.2)",
+  "files": {
+    "smart-turn-v3.2-gpu.onnx": {
+      "use": "WebGPU, fp32",
+      "sha256": "ab8dc64b88713f90b571c15b714bd1330e6c883cad8763dacf65c9376dc539be",
+      "source": "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-gpu.onnx"
+    },
+    "smart-turn-v3.2-cpu.onnx": {
+      "use": "WASM fallback, int8",
+      "sha256": "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
+      "source": "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx"
+    }
+  },
+  "license": "BSD-2-Clause (LICENSE, Daily)",
+  "input": "input_features float32 [1, 80, 800]: Whisper log-mel of the last 8 s at 16 kHz (src/voice/whisperFeatures.ts)",
+  "output": "logits float32 [1, 1]: sigmoid probability the turn is finished"
+}

@@ -54,6 +54,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("duplex turn-policy ONNX + UMAI filled-pause hold-the-floor hold (scripts/duplex-turn)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/duplex-turn/check.test.mjs"]);
 
+step("local turn detector: capable Macs only, the fixed wait exactly otherwise, Whisper features as transformers (scripts/turn-detector)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/turn-detector/check.test.mjs"]);
+
 step("tidy packs every group about square (scripts/tidy)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/tidy/check.test.mjs"]);
 
