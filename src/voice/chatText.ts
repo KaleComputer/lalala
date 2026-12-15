@@ -1,7 +1,7 @@
 /**
  * What the user's own message looks like in v3's chat: the words they typed or said, without what
  * the page adds for the brain (brief.ts's rules link, and the tags after the words: `[unheard: …]`,
- * `[unanswered: …]`, `[held: …]`, `[inbox: …]`, `[topics: …]`, `[every turn: …]`, `[canvas: …]`). Pure, so the
+ * `[unanswered: …]`, `[held: …]`, `[inbox: …]`, `[topics: …]`, `[every turn: …]`, `[canvas: …]`; brackets the user typed stay). Pure, so the
  * dev server's bridge (vite/t3bridge.mjs) and the page share it.
  */
 
@@ -9,20 +9,24 @@
 const RULES_LINK = /^\s*\[[^\]\n]*\]\(t3-context:\/\/[^)\s]*\)\s*/;
 /** The rules inline when too long for a context record: everything up to "The user says: ". */
 const RULES_INLINE = /^[\s\S]*?\n---\n\nThe user says: /;
-/** One of the page's tags for the brain (a line of its own, or the canvas tag closing the message). */
-const PAGE_TAG = /\[(?:unheard|unanswered|held|inbox|topics|every turn|canvas|heard):[^\]]*\]/gi;
-/** Where the page's tags start: a blank line, then only tags to the end. */
-const TRAILING_TAGS =
-  /\n\n(?:\s*\[(?:unheard|unanswered|held|inbox|topics|every turn|canvas):[^\]]*\]\s*)+$/i;
+/** One of the page's tags for the brain: a bracket with its name and a colon, up to the closing bracket. */
+const PAGE_TAG_SRC = String.raw`\[(?:unheard|unanswered|held|inbox|topics|every turn|canvas):[^\]]*\]`;
+/** A message's tail made only of the page's tags, closing with the canvas tag the page always ends with. */
+const TAG_BLOCK = new RegExp(String.raw`^\s*(?:${PAGE_TAG_SRC}\s*)*\[canvas:[^\]]*\]\s*$`, "i");
+/** Where the page's tags start when a blank line is inside them (an unheard line with one): leftmost match. */
+const TRAILING_TAGS = new RegExp(String.raw`\n\n\s*(?:${PAGE_TAG_SRC}\s*)*\[canvas:[^\]]*\]\s*$`, "i");
 
 export function chatUserText(text: string): string {
   let words = text.replace(RULES_LINK, "");
   if (RULES_INLINE.test(words) && words.includes("\n---\n\nThe user says: ")) {
     words = words.replace(RULES_INLINE, "");
   }
-  words = words.replace(TRAILING_TAGS, "");
-  // A message whose words were only tags (or a stray one left inside): no tag ever shows.
-  return words.replace(PAGE_TAG, "").trim();
+  // Only the block the page adds (after the words, ending in the canvas tag) goes. The user's own
+  // brackets, even ones that look like a tag, stay: the block starts at the last blank line.
+  const cut = words.lastIndexOf("\n\n");
+  if (cut >= 0 && TAG_BLOCK.test(words.slice(cut))) return words.slice(0, cut).trim();
+  if (cut < 0 && TAG_BLOCK.test(words)) return "";
+  return words.replace(TRAILING_TAGS, "").trim();
 }
 
 /** The brain's own tags in its replies (never shown, never spoken), for the chat's plain text. */

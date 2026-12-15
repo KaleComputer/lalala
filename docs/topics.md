@@ -112,13 +112,16 @@ otherwise the topic is updated with the fields given.
 
 ## What the brain reads
 
-Like the inbox, the topics come as a line in front of the canvas tag (`brief.ts`). The full form
-goes on the first message of a call, and later messages get a short one. Up to 10 topics, each
-at most 120 characters, ordered: waiting on you, new, working, quiet, open.
+Like the inbox, the topics come as a line in front of the canvas tag (`brief.ts`), but not on every
+message (Tim, 15 Dec: "horrible for the context"). It goes out only when the list changed since the
+last one sent (a new topic, a state or summary change), when the user's words name a topic ("what
+about 3", "3 is done", "drop 4", the word topic, "what did we forget", a topic's title or slug:
+`wordsNameTopics` in `topics/model.ts`), or on the first message of a call. Otherwise the brain
+works from the last line it saw. Up to 10 topics, each at most 120 characters, ordered: waiting
+on you, new, working, quiet, open.
 
 ```
 [topics: 5 open · 3 voice-pick "Pick a voice" waiting you: pick one of two · 4 release-notes "Release notes" new: draft ready · 1 stt-accuracy "Speech-to-text accuracy" working (worker) · 5 battery "Laptop battery check" quiet 2d · 2 card-layout "Card layout fix" open]
-[topics: 3 you · 4 new · 1 working · 5 quiet · 2 open]
 ```
 
 On request, the brain reads a topic's `context` and history through a route next to the inbox's

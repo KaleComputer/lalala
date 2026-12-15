@@ -20,6 +20,8 @@ import {
   syncTopics,
   topicsLine,
   topicView,
+  topicsLineToSend,
+  wordsNameTopics,
 } from "../../src/voice/topics/model.ts";
 
 const T0 = new Date("2026-12-09T10:00:00.000Z");
@@ -277,4 +279,42 @@ test("wire: changes and stores parse safely", () => {
   assert.deepEqual(parseTopics(JSON.parse(JSON.stringify(store))), store);
   assert.deepEqual(parseTopics({ topics: [{ id: 1 }] }, T0).topics, []);
   assert.equal(applyTopicChange(store, { remove: ["a"] }, at(2)).topics.length, 0);
+});
+
+test("topics line only when the list changed or the words name a topic", () => {
+  let store = tags(fresh(), '[topic id="stt" title="Speech-to-text" state=working summary="testing"]');
+  store = tags(store, '[topic id="voice" title="Pick a voice" state=waiting-you]', 2);
+  // Words that name a topic or the list.
+  for (const words of ["what about 3", "what about three", "3 is done", "drop 4", "number 2", "#2", "2", "what did we forget", "any topics?", "how is the speech-to-text thing", "pick a voice please", "what about stt"]) {
+    assert.equal(wordsNameTopics(words, store), true, words);
+  }
+  // Words that don't.
+  for (const words of ["ok thanks", "", "run the tests", "I have 3 apples", "what's the weather"]) {
+    assert.equal(wordsNameTopics(words, store), false, words);
+  }
+  // Closed topics are not named by their title.
+  store = applyTopicChange(store, { tags: '[topic done id="stt"]' }, at(3));
+  assert.equal(wordsNameTopics("speech-to-text", store), false);
+});
+
+test("the line is sent once, again only on a change or when named, and never when there are no topics", () => {
+  let store = tags(fresh(), '[topic id="stt" title="Speech-to-text" state=working summary="testing"]');
+  const now = at(10);
+  const first = topicsLineToSend(store, null, "hello", now);
+  assert.match(first.line, /^\[topics: 1 open · 1 stt "Speech-to-text" working: testing\]\n$/);
+  // Same list, unrelated words: nothing goes out.
+  const second = topicsLineToSend(store, first.sent, "ok thanks", now);
+  assert.equal(second.line, "");
+  assert.equal(second.sent, first.sent);
+  // Words naming a topic: the list again.
+  assert.equal(topicsLineToSend(store, first.sent, "what about 1", now).line, first.line);
+  // The list changed (new topic, new summary): the list again, once.
+  store = tags(store, '[topic id="stt" summary="second model running"]', 5);
+  const third = topicsLineToSend(store, first.sent, "ok thanks", now);
+  assert.match(third.line, /second model running/);
+  assert.equal(topicsLineToSend(store, third.sent, "and then?", now).line, "");
+  // A new call forgets what was sent.
+  assert.equal(topicsLineToSend(store, null, "hi", now).line, third.line);
+  // No topics: nothing, and what was sent is kept.
+  assert.deepEqual(topicsLineToSend(fresh(), "x", "what about 3", now), { line: "", sent: "x" });
 });

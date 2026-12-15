@@ -9,7 +9,14 @@ import { useSyncExternalStore } from "react";
 import { bridgeState, subscribeBridge } from "../../t3/bridge";
 import { HEARD_EVENT } from "../heardEvent";
 import { topicsCardOn } from "./cardOn";
-import { type TopicChange, type Topics, emptyTopics, parseTopicTags, parseTopics, topicsLine } from "./model";
+import {
+  type TopicChange,
+  type Topics,
+  emptyTopics,
+  parseTopicTags,
+  parseTopics,
+  topicsLineToSend,
+} from "./model";
 
 const ROUTE = "/__lalala/t3/topics";
 const POLL_MS = 4_000;
@@ -92,24 +99,29 @@ export function changeTopics(change: TopicChange): Promise<void> {
     .catch(() => undefined);
 }
 
-// The first message of a call carries the topics in full; later ones the short form.
-let listedThisCall = false;
+// The brain keeps the list from the last message that carried it, so the line goes out only when the
+// list changed since then or the user's words name a topic ("what about 3"). A call's start forgets
+// what was sent, so the first message of a call carries it once.
+let lastSent: string | null = null;
 
 /** A call started or ended: what closed goes to the Done fold (a missed end is swept at the next start). */
 export function topicsCall(what: "start" | "end") {
   pending.clear();
-  if (what === "start") listedThisCall = false;
+  if (what === "start") lastSent = null;
   if (!topicsCardOn()) return;
   void changeTopics({ call: what });
 }
 
-/** The line before the canvas tag (brief.ts), "" without a Topics card or topics. */
-export function topicsTag(): string {
+/**
+ * The line before the canvas tag (brief.ts), "" without a Topics card or topics, and "" when the
+ * brain already has this list and the user's `words` don't name a topic.
+ */
+export function topicsTag(words = ""): string {
   if (!topicsCardOn()) return "";
   // The newest copy for the next message; this one goes with what is here now.
   void refreshTopics();
-  const line = topicsLine(current, !listedThisCall);
-  if (line !== "") listedThisCall = true;
+  const { line, sent } = topicsLineToSend(current, lastSent, words);
+  lastSent = sent;
   return line;
 }
 

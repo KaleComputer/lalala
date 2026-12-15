@@ -31,6 +31,11 @@ test("the user's words lose the rules link and the page's tags", () => {
   assert.equal(chatUserText("what's up\n\n[canvas: none · follow off · delegates: default]"), "what's up");
   assert.equal(chatUserText("rules\n---\n\nThe user says: inline brief\n\n[canvas: none]"), "inline brief");
   assert.equal(chatUserText("keep [brackets] the user typed"), "keep [brackets] the user typed");
+  // Brackets the user typed stay, even ones that look like the page's tags; only the page's block goes.
+  const block = '\n\n[topics: 2 open · 1 a open]\n[canvas: none · follow off · delegates: default]';
+  assert.equal(chatUserText("see [topics: x] and [canvas: y] here" + block), "see [topics: x] and [canvas: y] here");
+  assert.equal(chatUserText("a [held: 2] line\n\n[inbox: z]" + block), "a [held: 2] line\n\n[inbox: z]");
+  assert.equal(chatUserText(block), "");
 });
 
 test("the brain's replies lose their tags; a tag still coming in is held back", () => {

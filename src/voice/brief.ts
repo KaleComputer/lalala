@@ -114,7 +114,7 @@ export function withBrief(text: string): {
  * Before it, what the brain wrote that he didn't hear, if anything (topicHold's unheardLines):
  * `[unheard: "Kokoro: done. It took ten…" · "Step two: open…"]`. Then their earlier messages the brain
  * hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the docs…"]`. With a Topics
- * card, the topics line (topics/store.ts): `[topics: 3 open · 1 stt "Speech-to-text" working · …]`.
+ * card, the topics line (topics/store.ts): `[topics: 3 open · 1 stt "Speech-to-text" working · …]`, only when the list changed or the words name a topic.
  */
 export function withCanvas(
   text: string,
@@ -131,7 +131,7 @@ export function withCanvas(
     unheard.length === 0
       ? ""
       : `[unheard: ${unheard.map((line) => `"${line.replace(/[[\]]/g, "")}"`).join(" · ")}]\n`;
-  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${topicsTag()}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
+  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${topicsTag(text)}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
 }
 
 // Every-turn rules ride at the end of each message, so no compaction or model switch can bury them.
