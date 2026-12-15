@@ -3,24 +3,7 @@
    flowing waveform (1280 px at most) without a bar container, his voice as rising embers, two cut-corner controls (End, Mute). Colours come
    from the look's tokens (Paper and T3 dress it too). */
 
-[data-v3] {
-  --v3-call-top: #1c0a10;
-  --v3-call-mid: #100407;
-  --v3-call-bottom: #060303;
-  --v3-scan: color-mix(in srgb, var(--v3-red) 5%, transparent);
-}
-:root[data-lala-look="paper"] [data-v3] {
-  --v3-call-top: #fbf3e4;
-  --v3-call-mid: #f6eddc;
-  --v3-call-bottom: #efe2c8;
-  --v3-scan: rgba(122, 88, 56, 0.05);
-}
-:root[data-lala-look="t3"] [data-v3] {
-  --v3-call-top: #18181b;
-  --v3-call-mid: #111113;
-  --v3-call-bottom: #0b0b0d;
-  --v3-scan: rgba(255, 255, 255, 0.025);
-}
+/* The call's colour tokens (--v3-call-*, --v3-scan) live in v3.css: the connecting view uses them before this file loads. */
 
 .v3-incall {
   position: fixed;

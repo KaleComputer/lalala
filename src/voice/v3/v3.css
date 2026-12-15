@@ -303,6 +303,128 @@
   visibility: hidden;
 }
 
+[data-v3] {
+  --v3-call-top: #1c0a10;
+  --v3-call-mid: #100407;
+  --v3-call-bottom: #060303;
+  --v3-scan: color-mix(in srgb, var(--v3-red) 5%, transparent);
+}
+:root[data-lala-look="paper"] [data-v3] {
+  --v3-call-top: #fbf3e4;
+  --v3-call-mid: #f6eddc;
+  --v3-call-bottom: #efe2c8;
+  --v3-scan: rgba(122, 88, 56, 0.05);
+}
+:root[data-lala-look="t3"] [data-v3] {
+  --v3-call-top: #18181b;
+  --v3-call-mid: #111113;
+  --v3-call-bottom: #0b0b0d;
+  --v3-scan: rgba(255, 255, 255, 0.025);
+}
+
+
+/* The call view from the tap, before the call's code and the engine are there: the same wine-dark screen under
+   the same top bar, with a waveform breathing and "Connecting", and no time (Tim, 15 Dec). */
+.v3-incall-pre {
+  position: fixed;
+  inset: 0;
+  height: var(--v3-vh, 100dvh);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  background: linear-gradient(180deg, var(--v3-call-top) 0%, var(--v3-call-mid) 46%, var(--v3-call-bottom) 100%);
+  color: var(--v3-ink);
+}
+.v3-incall-pre::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to bottom, var(--v3-scan) 0 1px, transparent 1px 3px);
+  pointer-events: none;
+}
+.v3-incall-pre-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.v3-incall-pre-top {
+  flex: none;
+  height: 54px;
+}
+.v3-incall-pre-live {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+}
+.v3-incall-pre-wave {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 56px;
+}
+.v3-incall-pre-wave i {
+  display: block;
+  width: 4px;
+  height: 100%;
+  background: var(--v3-cyan);
+  transform-origin: center;
+  transform: scaleY(0.12);
+  animation: v3-pre-wave 1.1s ease-in-out infinite;
+}
+.v3-incall-pre-word {
+  font: 400 12px/1 var(--v3-fm);
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--v3-ink-dim);
+  animation: v3-pre-pulse 1.6s ease-in-out infinite;
+}
+@keyframes v3-pre-wave {
+  0%,
+  100% {
+    transform: scaleY(0.12);
+  }
+  50% {
+    transform: scaleY(0.85);
+  }
+}
+@keyframes v3-pre-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v3-incall-pre-wave i {
+    animation: none;
+    transform: scaleY(0.4);
+  }
+  .v3-incall-pre-word,
+  .v3-call-time[data-connecting] {
+    animation: none;
+  }
+}
+/* The pill before the call runs: its place for the time held, dimmed and breathing, until the clock starts. */
+.v3-call-time[data-connecting] {
+  opacity: 0.6;
+  animation: v3-pre-pulse 1.6s ease-in-out infinite;
+}
+
 /* ── chat ── */
 .v3-chat {
   flex: 1;

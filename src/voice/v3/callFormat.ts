@@ -37,6 +37,10 @@ export function callState(engine: VoiceEngine): CallState {
   return bar.state === "hearing" ? "HEARING" : "LISTENING";
 }
 
+/** The call really runs: the mic is granted and the session is up. The call's time starts here, never at the tap. */
+export const callConnected = (engine: Pick<VoiceEngine, "phase" | "starting">): boolean =>
+  engine.phase !== "off" && !engine.starting;
+
 const pad = (value: number) => String(value).padStart(2, "0");
 export const callClock = (ms: number) =>
   `${pad(Math.floor(Math.max(0, ms) / 60_000))}:${pad(Math.floor(Math.max(0, ms) / 1000) % 60)}`;

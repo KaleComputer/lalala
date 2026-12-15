@@ -5,10 +5,13 @@ import { memo, useEffect, useRef } from "react";
 import { useVoiceEngine, type VoiceEngine } from "../voiceEngine";
 import { CallScreen } from "./call/Call";
 import { setCallRuntimeOwnsOutbox } from "./chatSend";
+import { callConnected } from "./callFormat";
 import { setCallView, useCallView } from "./stores";
 
 export type CallRuntimeState = {
   readonly live: boolean;
+  /** The mic is granted and the call really runs: the call's time starts here, never at the tap. */
+  readonly connected: boolean;
   readonly starting: boolean;
   readonly compacting: boolean;
   readonly heldMessage: string | null;
@@ -61,17 +64,20 @@ const CallRuntime = memo(function CallRuntime({
       retryHeld: engine.retryHeld,
     };
     const live = engine.phase !== "off" || engine.starting;
+    const connected = callConnected(engine);
     const heldMessage = engine.bar.held !== null ? engine.bar.message : null;
     const prev = lastStateRef.current;
     if (
       prev === null ||
       prev.live !== live ||
+      prev.connected !== connected ||
       prev.starting !== engine.starting ||
       prev.compacting !== engine.compacting ||
       prev.heldMessage !== heldMessage
     ) {
       const next: CallRuntimeState = {
         live,
+        connected,
         starting: engine.starting,
         compacting: engine.compacting,
         heldMessage,

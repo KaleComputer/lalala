@@ -54,7 +54,8 @@ const readAutoStart = () => {
   }
 };
 
-const IDLE_CALL: CallRuntimeState = { live: false, starting: false, compacting: false, heldMessage: null };
+const IDLE_CALL: CallRuntimeState = { live: false, connected: false, starting: false, compacting: false, heldMessage: null };
+const CONNECT_GIVE_UP_MS = 25_000;
 const IDLE_SEND: ChatSendStatus = { heldMessage: null, compacting: false };
 
 /**
@@ -72,6 +73,8 @@ export function V3App() {
   // Each try of the call is a new import (a failed one stays failed).
   const CallRuntime = useMemo(loadCallRuntime, [callTry]);
   const [startOnReady, setStartOnReady] = useState(false);
+  // From the tap until the engine says the call is starting: the call view and the top pill show "connecting" at once.
+  const [pending, setPending] = useState(false);
   const [callState, setCallState] = useState<CallRuntimeState>(IDLE_CALL);
   const callActionsRef = useRef<CallActions | null>(null);
   const callLiveRef = useRef(false);
@@ -84,15 +87,18 @@ export function V3App() {
   const version = useBrainVersion();
   const needsYou = useFrameBridge(selectNeedsYou);
   const brainThreadId = useFrameBridge(selectBrainId);
-  const live = callState.live || startOnReady;
-  const callStartedAt = useCallStart(live);
+  const connecting = pending && !callState.live;
+  const live = callState.live || connecting;
+  const callStartedAt = useCallStart(live, callState.connected);
   const callView = useCallView();
-  // The call screen is up (CallRuntime shows it while the engine is live and the view is full).
-  const inCall = callState.live && callView === "full";
+  // The call screen is up: the engine's (CallRuntime shows it while the engine is live and the view is full), or
+  // the connecting one meanwhile (Tim, 15 Dec: the call view at once, the time only once the call runs).
+  const inCall = live && callView === "full";
 
   const updateCallState = useCallback((next: CallRuntimeState) => {
     setCallState((prev) =>
       prev.live === next.live &&
+      prev.connected === next.connected &&
       prev.starting === next.starting &&
       prev.compacting === next.compacting &&
       prev.heldMessage === next.heldMessage
@@ -100,6 +106,21 @@ export function V3App() {
         : next,
     );
   }, []);
+
+  // The engine took over (its own connecting look) or the tap never got a call (code or config never came, 25 s).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the tap's connecting look when the engine reports, or gives up on a call that never started
+  useEffect(() => {
+    if (!pending) return;
+    if (callState.live) {
+      setPending(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPending(false);
+      setStartOnReady(false);
+    }, CONNECT_GIVE_UP_MS);
+    return () => window.clearTimeout(timer);
+  }, [pending, callState.live]);
 
   const ensureSendDriver = useCallback(async () => {
     const mod = await import("./chatSend");
@@ -139,6 +160,8 @@ export function V3App() {
   const onCallCrash = useCallback(() => {
     setCallDown(true);
     callActionsRef.current = null;
+    setPending(false);
+    setStartOnReady(false);
     setCallState(IDLE_CALL);
     void ensureSendDriver().then((mod) => {
       mod.setCallRuntimeOwnsOutbox(false);
@@ -159,11 +182,15 @@ export function V3App() {
     }
     setCallView("full");
     if (callActionsRef.current !== null) {
-      if (!callLiveRef.current) callActionsRef.current.startCall();
+      if (!callLiveRef.current) {
+        setPending(true);
+        callActionsRef.current.startCall();
+      }
       return;
     }
     setCallLoaded(true);
     setStartOnReady(true);
+    setPending(true);
   }, []);
 
   // The call button led to pairing: the call starts as soon as the brain is followed.
@@ -182,6 +209,7 @@ export function V3App() {
         setCallView("full");
         setCallLoaded(true);
         setStartOnReady(true);
+        setPending(true);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -249,6 +277,7 @@ export function V3App() {
           </ErrorBoundary>
         ) : null}
       </main>
+      {connecting && callView === "full" ? <CallConnecting /> : null}
       {callLoaded ? (
         <ErrorBoundary what="The call" onError={onCallCrash} onRetry={retryCall}>
         <Suspense fallback={null}>
@@ -301,22 +330,39 @@ function Loading({ what }: { readonly what: string }) {
 // ── top bar ──
 
 /**
- * When the live call started (null out of one): records the call when it ends, and opens it full
- * screen whenever one starts (CALL, Ctrl+Option+V or anything else).
+ * When the call really started (null until then): the time begins once the mic is granted and the call
+ * runs (`connected`), never at the tap, and never starts over while the call lasts. Records the call when it
+ * ends, and opens it full screen whenever one starts (CALL, Ctrl+Option+V or anything else).
  */
-function useCallStart(live: boolean): number | null {
+function useCallStart(live: boolean, connected: boolean): number | null {
   const [startedAt, setStartedAt] = useState<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times the call and records it when it ends; a new call opens full screen
+  const startedRef = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new call (connecting or live) opens full screen
   useEffect(() => {
-    if (!live) return;
-    const at = Date.now();
-    setStartedAt(at);
-    setCallView("full");
-    return () => {
-      recordCall(at, Date.now());
-      setStartedAt(null);
-    };
+    if (live) setCallView("full");
   }, [live]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times the call from the moment it really runs
+  useEffect(() => {
+    if (!connected || startedRef.current !== null) return;
+    startedRef.current = Date.now();
+    setStartedAt(startedRef.current);
+  }, [connected]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the call when it ends (a start that never connected leaves no record)
+  useEffect(() => {
+    if (live) return;
+    const at = startedRef.current;
+    if (at === null) return;
+    startedRef.current = null;
+    setStartedAt(null);
+    recordCall(at, Date.now());
+  }, [live]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a call the page leaves is recorded too
+  useEffect(
+    () => () => {
+      if (startedRef.current !== null) recordCall(startedRef.current, Date.now());
+    },
+    [],
+  );
   return startedAt;
 }
 
@@ -331,11 +377,38 @@ const CallTime = memo(function CallTime({ startedAt }: { readonly startedAt: num
     return () => window.clearInterval(timer);
   }, [startedAt]);
   return (
-    <time className="v3-call-time" data-v3-call-time="">
-      {callClock(startedAt === null ? 0 : now - startedAt)}
+    <time className="v3-call-time" data-v3-call-time="" data-connecting={startedAt === null ? "" : undefined}>
+      {startedAt === null ? "--:--" : callClock(now - startedAt)}
     </time>
   );
 });
+
+/** The call view from the tap until the call's code and the engine are there: "connecting", no time (Tim, 15 Dec). */
+function CallConnecting() {
+  return (
+    <section
+      className="v3-incall-pre"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Call"
+      data-v3-incall-pre=""
+      data-state="CONNECTING"
+    >
+      <div className="v3-incall-pre-top" aria-hidden="true" />
+      <span className="v3-incall-pre-sr" role="status">
+        CONNECTING
+      </span>
+      <div className="v3-incall-pre-live" aria-hidden="true">
+        <span className="v3-incall-pre-wave">
+          {Array.from({ length: 9 }, (_, index) => (
+            <i key={index} style={{ animationDelay: `${index * 0.09}s` }} />
+          ))}
+        </span>
+        <span className="v3-incall-pre-word">Connecting</span>
+      </div>
+    </section>
+  );
+}
 
 const TopBar = memo(function TopBar({
   live,

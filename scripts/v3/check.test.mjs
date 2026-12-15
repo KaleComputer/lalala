@@ -87,7 +87,7 @@ await import("./resolve.mjs");
 const { chatEntries, replyCards } = await import("../../src/voice/v3/chatModel.ts");
 const { groupFleets, splitTitle, tallyFleets, runTime, runClock, deskTree, phoneTree, treeRows, allRuns, filterFleets } = await import("../../src/voice/v3/fleets.ts");
 const factories = await import("../../src/voice/v3/factories.ts");
-const { callClock, callState, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
+const { callClock, callConnected, callState, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
 const { roomNote, presenceState, INFO_MOTION, downloadFill } = await import("../../src/voice/voiceRoomState.ts");
 const voiceErrors = await import("../../src/voice/voiceErrors.ts");
 
@@ -428,6 +428,14 @@ test("factories: a recipe as the words sent to lalala", () => {
   const brief = factories.factoryBrief({ id: "x", name: "Design review", brief: "Check the screens", model: "Opus 5.5", count: 2, checker: "one reviewer." });
   assert.equal(brief, "Start a fleet from my “Design review” factory: Check the screens. 2 agents on Opus 5.5. Checked by one reviewer. Name each agent's thread “<job> · <part>” so they show as one fleet.");
   assert.match(factories.factoryBrief({ ...factories.DEFAULT_FACTORIES[0], count: 1 }), /: Ask me what to build.*1 agent\. Checked by/);
+});
+
+test("call: the time starts only once the mic is granted and the call runs (Tim, 15 Dec)", () => {
+  assert.equal(callConnected({ phase: "off", starting: false }), false);
+  assert.equal(callConnected({ phase: "off", starting: true }), false);
+  assert.equal(callConnected({ phase: "listening", starting: true }), false);
+  assert.equal(callConnected({ phase: "listening", starting: false }), true);
+  assert.equal(callConnected({ phase: "speaking", starting: false }), true);
 });
 
 test("call: the clock, the state in one word, the audio route", () => {
