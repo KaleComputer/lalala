@@ -83,7 +83,9 @@ export const setBrainFocusOwned = (owned: boolean) => {
 };
 export const isBrainFocusOwned = () => brainFocusOwned;
 
-const FOCUS_TAG = /\[focus:\s*([^\]]*)\]\s*/gi;
+// `[focus: card]` moves the view to a card on the open canvas and only aims another canvas at it;
+// `[show: card]` (the user asked to see it) opens the card's canvas too.
+const FOCUS_TAG = /\[(focus|show):\s*([^\]]*)\]\s*/gi;
 const ABOUT_TAG = /\[about:\s*([^\]]*)\]\s*/gi;
 
 /** Splits a focus target like `open-questions#item-id` into its card name and optional item id or label. */
@@ -99,15 +101,26 @@ export function parseFocusTarget(target: string): {
   return { card, item: item === "" ? null : item };
 }
 
-/** The reply without its focus tags (never spoken), and the card targets they name (optionally `card#item`), in order. */
-export function takeFocus(text: string): { readonly text: string; readonly cards: string[] } {
+/**
+ * The reply without its focus and show tags (never spoken), the card targets they name (optionally
+ * `card#item`), in order, and for each whether it was a `[show: …]` (open its canvas).
+ */
+export function takeFocus(text: string): {
+  readonly text: string;
+  readonly cards: string[];
+  readonly go: boolean[];
+} {
   const cards: string[] = [];
-  const clean = text.replace(FOCUS_TAG, (_, id: string) => {
+  const go: boolean[] = [];
+  const clean = text.replace(FOCUS_TAG, (_, kind: string, id: string) => {
     const { card, item } = parseFocusTarget(id);
-    if (card !== "") cards.push(item === null ? card : `${card}#${item}`);
+    if (card !== "") {
+      cards.push(item === null ? card : `${card}#${item}`);
+      go.push(kind.toLowerCase() === "show");
+    }
     return "";
   });
-  return { text: clean, cards };
+  return { text: clean, cards, go };
 }
 
 /** Card ids named by `[about: <card id>]` tags in a reply, in order. */

@@ -100,12 +100,19 @@ test("takeAboutCards, takeFocus, and matchCardByModulePath extract updated cards
   assert.deepEqual(takeFocus("[focus: demo-board] Opening it now."), {
     text: "Opening it now.",
     cards: ["demo-board"],
+    go: [false],
+  });
+  assert.deepEqual(takeFocus("[show: demo-board] There."), {
+    text: "There.",
+    cards: ["demo-board"],
+    go: [true],
   });
   assert.deepEqual(
     takeFocus("[focus: todo-board#ship-checklist-v2] Here it is."),
     {
       text: "Here it is.",
       cards: ["todo-board#ship-checklist-v2"],
+      go: [false],
     },
   );
   assert.deepEqual(parseFocusTarget("todo-board#ship-checklist-v2"), {
@@ -312,7 +319,7 @@ test("viewport jump guards stay intact across canvasStore, CanvasSurface, BrainC
 
   // focusCard must default broadcast to false so local focus never hijacks another device,
   // and must hand any `#item` suffix to the ui-sdk selection helper.
-  assert.match(storeSrc, /function focusCard\(name: string, broadcast = false\)/);
+  assert.match(storeSrc, /function focusCard\(name: string, broadcast = false, go = true\)/);
   assert.match(storeSrc, /globalThis\.__lalalaSelectItem\?\.\(key,\s*itemPart\)/);
 
   const bridgeSrc = NodeFS.readFileSync(NodePath.join(root, "src/voice/uiBridge.ts"), "utf8");
@@ -330,7 +337,7 @@ test("viewport jump guards stay intact across canvasStore, CanvasSurface, BrainC
   assert.match(brainCardsSrc, /followCard\(id,\s*"brain-card"\)/);
 
   // VoiceHost never broadcasts focus across devices and gates voice "follow" command on Labs.
-  assert.match(hostSrc, /focus\?\.\(card,\s*false\)/);
+  assert.match(hostSrc, /focus\?\.\(card,\s*false(?:,\s*go)?\)/);
   assert.match(hostSrc, /isFollowLabEnabled\(\)/);
 
   // Settings disables Follow canvas toggle while Labs -> Follow button is off.

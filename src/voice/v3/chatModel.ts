@@ -93,7 +93,7 @@ const humanize = (id: string) => id.replace(/[-_]+/g, " ").replace(/#.*$/, "").t
 const CARD_TAG = /\[card\b([^\]]*)\]/gi;
 const CARD_ATTR = /(\w+)\s*=\s*"([^"]*)"/g;
 const CARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/i;
-const FOCUS_TAG = /\[focus:\s*([^\]]*)\]/gi;
+const FOCUS_TAG = /\[(?:focus|show):\s*([^\]]*)\]/gi;
 const ABOUT_TAG = /\[about:\s*([^\]]*)\]/gi;
 const EMPTY_CARDS: ReadonlyArray<CardRef> = [];
 const EMPTY_ATTACHMENTS: ReadonlyArray<ChatAttachmentRef> = [];

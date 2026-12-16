@@ -1144,6 +1144,9 @@ function selectCanvas(id: string, broadcast = true) {
   if (broadcast) emitFollowSignal(next);
   canvasesChanged();
   changed();
+  // A focus aimed at this canvas while it was closed: the card comes into view now it is open.
+  const aimed = takeAimed(next);
+  if (aimed !== null) focusCard(aimed, false, true);
 }
 
 function createCanvas() {
@@ -1206,6 +1209,7 @@ const FOCUS_PAD = { top: 56, bottom: 120, side: 24 } as const;
 const FOCUS_MS = 380;
 const FOCUS_MAX_ZOOM = 1.25;
 let focusFrame = 0;
+let focusTimer = 0;
 
 const FOLLOW_KEY = "lalala:follow";
 const SETTINGS_KEY = "lalala:settings";
@@ -1346,44 +1350,117 @@ export function followModuleUpdate(modulePath: string): string | null {
   return best;
 }
 
-/**
- * Pans and zooms to fit a card (its id or title, optionally `card#item`), opening its canvas first.
- * A short ease; any camera move from elsewhere (the user's hand) stops it. When `#item` is given,
- * selects that item via the card's ui-sdk controls once drawn.
- */
-function focusCard(name: string, broadcast = false) {
+/** A card in code by its id or title (optionally `card#item`): its id, item and home canvas. */
+function findCard(name: string) {
   const hash = name.indexOf("#");
   const cardPart = hash < 0 ? name : name.slice(0, hash);
-  const itemPart = hash < 0 ? "" : name.slice(hash + 1).trim();
+  const item = hash < 0 ? "" : name.slice(hash + 1).trim();
   const wanted = cardPart.trim().toLowerCase();
   const found = [...cardsInCode].find(
     ([id, card]) => id.toLowerCase() === wanted || card.title.toLowerCase() === wanted,
   );
   // Removed: not on the canvas to go to (Settings › Canvas puts it back).
-  if (!found || isRemoved(found[0], found[1].group)) return false;
+  if (!found || isRemoved(found[0], found[1].group)) return null;
   const [id, card] = found;
-  const targetCanvas = homeOf(card.canvas, listOf(live.canvases));
-  selectCanvas(targetCanvas, false);
+  return { id, item, canvas: homeOf(card.canvas, listOf(live.canvases)) };
+}
+
+/** Where a card lives, for the v3 shell: its canvas, and whether that canvas is the open one. */
+function whereIs(name: string) {
+  const found = findCard(name);
+  return found === null ? null : { canvas: found.canvas, open: found.canvas === live.canvas };
+}
+
+/** The camera that fits `rect` in a view of `view` px, below the top bar and above the device bar. */
+function fitCamera(rect: Rect, view: { readonly w: number; readonly h: number }): Camera {
+  const w = view.w - FOCUS_PAD.side * 2;
+  const h = view.h - FOCUS_PAD.top - FOCUS_PAD.bottom;
+  const z = clampZoom(Math.min(w / rect.w, h / rect.h, FOCUS_MAX_ZOOM));
+  return {
+    x: FOCUS_PAD.side + (w - rect.w * z) / 2 - rect.x * z,
+    y: FOCUS_PAD.top + Math.max(0, (h - rect.h * z) / 2) - rect.y * z,
+    z,
+  };
+}
+
+/** Per device: the card each closed canvas shows when it is next opened (an aimed focus). */
+const AIMED = "lalala:canvas-aimed";
+const readAimed = () => readJson<Record<string, string>>(AIMED, {});
+function takeAimed(canvas: string) {
+  const aimed = readAimed();
+  const name = aimed[canvas];
+  if (name === undefined) return null;
+  delete aimed[canvas];
+  writeJson(AIMED, aimed);
+  return name;
+}
+
+/**
+ * A focus on a card on a canvas that isn't open: the open canvas stays (Tim, 16 Dec: "it should
+ * also not jump to the canvas automatically, only if i ask it to or do it myself"), but that
+ * canvas's camera is set on the card now, and it eases onto the card again when it opens.
+ */
+function aimCard(name: string, id: string, canvas: string) {
+  writeJson(AIMED, { ...readAimed(), [canvas]: name });
+  const rect = live.cards[boxKey(canvas, id)];
+  if (rect === undefined) return;
+  const view = measured()
+    ? surface.view
+    : { w: window.innerWidth || 1024, h: window.innerHeight || 768 };
+  const camera = fitCamera(rect, view);
+  try {
+    if (canvas === MAIN) {
+      const stored = read();
+      localStorage.setItem(STORE, JSON.stringify({ ...stored, camera }));
+    } else {
+      localStorage.setItem(CAMERAS, JSON.stringify({ ...readCameras(), [canvas]: camera }));
+    }
+  } catch {
+    // No storage: it still eases onto the card when the canvas opens (the aim above).
+  }
+}
+
+/** How long a focus waits for its card to mount and get its box (a canvas just opened loads its cards). */
+const FOCUS_WAIT_MS = 10_000;
+
+/**
+ * Pans and zooms to fit a card (its id or title, optionally `card#item`). A card on another canvas
+ * opens that canvas first only when `go` (the user asked: a chat card, `[show: …]`, Follow); a
+ * brain focus only aims that canvas (aimCard). A short ease once the card has its box; any camera
+ * move from elsewhere (the user's hand) stops it. When `#item` is given, selects that item via the
+ * card's ui-sdk controls once drawn.
+ */
+function focusCard(name: string, broadcast = false, go = true) {
+  const found = findCard(name);
+  if (found === null) return false;
+  const { id, item: itemPart, canvas: targetCanvas } = found;
+  if (targetCanvas !== live.canvas) {
+    if (!go) {
+      aimCard(name, id, targetCanvas);
+      globalThis.__lalalaLog?.("system", "focus.aim", { card: name, canvas: targetCanvas });
+      return true;
+    }
+    takeAimed(targetCanvas);
+    selectCanvas(targetCanvas, false);
+  }
   if (broadcast) emitFollowSignal(targetCanvas, itemPart ? `${id}#${itemPart}` : id);
   const key = boxKey(live.canvas, id);
   if (itemPart !== "") void globalThis.__lalalaSelectItem?.(key, itemPart);
   window.cancelAnimationFrame(focusFrame);
-  let waited = 0;
-  // A just-opened canvas mounts its cards (and a new card gets its box) a few frames later.
+  window.clearTimeout(focusTimer);
+  const until = performance.now() + FOCUS_WAIT_MS;
+  // A just-opened canvas mounts its cards (and a new card gets its box) a while later: its cards'
+  // code loads first, and a new card is placed once the shared layout answered. Wait for that, not
+  // a fixed number of frames (16 Dec: a busy canvas took longer, and the focus did nothing).
   const start = () => {
+    if (live.canvas !== targetCanvas) return;
     const rect = live.cards[key];
-    if (rect === undefined || !mounted.has(key) || surface.view.w === 0) {
-      if (++waited < 60) focusFrame = window.requestAnimationFrame(start);
+    if (rect === undefined || !mounted.has(key) || unplaced.has(key) || !measured()) {
+      // Timers, not frames: a tab in the background runs no frames, and it would never come back.
+      if (performance.now() < until) focusTimer = window.setTimeout(start, 50);
       return;
     }
-    const w = surface.view.w - FOCUS_PAD.side * 2;
-    const h = surface.view.h - FOCUS_PAD.top - FOCUS_PAD.bottom;
-    const z = clampZoom(Math.min(w / rect.w, h / rect.h, FOCUS_MAX_ZOOM));
-    const to = {
-      x: FOCUS_PAD.side + (w - rect.w * z) / 2 - rect.x * z,
-      y: FOCUS_PAD.top + Math.max(0, (h - rect.h * z) / 2) - rect.y * z,
-      z,
-    };
+    const to = fitCamera(rect, surface.view);
     const from = live.camera;
     const began = performance.now();
     let mine = from;
@@ -1391,11 +1468,14 @@ function focusCard(name: string, broadcast = false) {
       if (live.camera !== mine) return;
       const t = Math.min(1, (performance.now() - began) / FOCUS_MS);
       const k = 1 - (1 - t) ** 3;
-      setCamera({
-        x: from.x + (to.x - from.x) * k,
-        y: from.y + (to.y - from.y) * k,
-        z: from.z + (to.z - from.z) * k,
-      });
+      setCamera(
+        {
+          x: from.x + (to.x - from.x) * k,
+          y: from.y + (to.y - from.y) * k,
+          z: from.z + (to.z - from.z) * k,
+        },
+        true,
+      );
       mine = live.camera;
       if (t < 1) focusFrame = window.requestAnimationFrame(step);
     };
@@ -1655,6 +1735,7 @@ const api = {
   rename: renameCanvas,
   remove: deleteCanvas,
   focus: focusCard,
+  where: whereIs,
   tidy: tidyCanvas,
   tidyGroup,
   inView: cardInView,

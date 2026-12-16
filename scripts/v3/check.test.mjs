@@ -751,7 +751,9 @@ test("markdown replies: tags go without breaking a list's indent or a code block
 });
 
 test("brain focus: a new [focus:] opens its card; history, repeats and other tags never do", async () => {
-  const { newFocusSeen, nextFocus } = await import("../../src/voice/v3/brainFocus.ts");
+  const brainFocus = await import("../../src/voice/v3/brainFocus.ts");
+  const { newFocusSeen } = brainFocus;
+  const nextFocus = (...args) => brainFocus.nextFocus(...args)?.card ?? null;
   const now = Date.parse("2026-12-09T12:00:00Z");
   const iso = (ms) => new Date(ms).toISOString();
   const row = (id, text, at = now, extra = {}) => ({
@@ -785,4 +787,9 @@ test("brain focus: a new [focus:] opens its card; history, repeats and other tag
   // Another brain thread: its rows seed again.
   assert.equal(nextFocus(seen, { shell: { id: "brain-2" }, rows: [row("b1", "[focus: x]")] }, now), null);
   assert.equal(nextFocus(seen, { shell: { id: "brain-2" }, rows: [row("b1", "[focus: x]"), row("b2", "[focus: y]")] }, now), "y");
+  // `[show: …]` (the user asked) is a focus that opens its card's canvas: `go`.
+  const shown = row("b3", "[show: blind-voice-pick] There.");
+  assert.deepEqual(brainFocus.nextFocus(seen, { shell: { id: "brain-2" }, rows: [row("b1", "[focus: x]"), row("b2", "[focus: y]"), shown] }, now), { card: "blind-voice-pick", go: true });
+  const focused = row("b4", "[focus: blind-voice-pick] There.");
+  assert.deepEqual(brainFocus.nextFocus(seen, { shell: { id: "brain-2" }, rows: [row("b1", "[focus: x]"), row("b2", "[focus: y]"), shown, focused] }, now), { card: "blind-voice-pick", go: false });
 });

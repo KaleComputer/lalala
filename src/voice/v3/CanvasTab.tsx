@@ -16,14 +16,17 @@ import { brainFileReader } from "../adapters";
 import { applyCardTags } from "../brainCards";
 import { CanvasPage } from "../CanvasPage";
 import { CanvasTabs } from "../CanvasSwitcher";
-import { takePendingFocus, useCanvasPanelHost, useCanvasTabHost } from "./stores";
+import { focusAimedElsewhere, keepPendingFocus, takePendingFocus, useCanvasPanelHost, useCanvasTabHost } from "./stores";
 
 const LOADED_EVENT = "lalala:canvas-loaded";
 /** The canvas's map (extras/CanvasMap) draws into a `[data-lalala-map]` slot; this wakes it. */
 const MAP_EVENT = "lalala:bar";
 const WAIT_EVERY_MS = 100;
-/** How long a card the chat asked for may take to mount (its code loads with the canvas). */
-const FOCUS_FOR_MS = 10_000;
+/**
+ * How long a card the chat asked for may take to be declared: its code loads with the canvas, and a
+ * first open of a big canvas in development took longer than 10 s (16 Dec: the focus did nothing).
+ */
+const FOCUS_FOR_MS = 30_000;
 
 export default function CanvasTab() {
   const tabHost = useCanvasTabHost();
@@ -33,19 +36,31 @@ export default function CanvasTab() {
   useEffect(() => {
     let timer = 0;
     let focusTimer = 0;
+    /** The focus being tried, until it lands or gives up. */
+    let trying: ReturnType<typeof takePendingFocus> = null;
     const syncCards = () => {
       const { shell, rows } = bridgeState();
       if (shell !== null) applyCardTags(shell.id, rows, brainFileReader());
     };
     const focus = () => {
-      const id = takePendingFocus();
-      if (id === null) return;
+      const next = takePendingFocus();
+      if (next === null) return;
+      trying = next;
       window.clearTimeout(focusTimer);
       const until = Date.now() + FOCUS_FOR_MS;
-      // The card may not be mounted yet on a first open: try again until it is.
+      // The card may not be declared yet on a first open (its code loads with the canvas): try
+      // again until it is; canvasStore then waits for its box itself.
       const tryFocus = () => {
-        if (globalThis.__lalalaCanvases?.focus?.(id, false)) return;
+        const canvases = globalThis.__lalalaCanvases;
+        const where = canvases?.where?.(next.id) ?? null;
+        if (where !== null && canvases?.focus?.(next.id, false, next.go)) {
+          trying = null;
+          // A brain focus on another canvas's card only aimed that canvas: the tab gives way.
+          if (!next.go && !where.open) focusAimedElsewhere(next.back);
+          return;
+        }
         if (Date.now() < until) focusTimer = window.setTimeout(tryFocus, WAIT_EVERY_MS * 2);
+        else trying = null;
       };
       tryFocus();
     };
@@ -67,6 +82,9 @@ export default function CanvasTab() {
       stopBridge();
       window.clearTimeout(focusTimer);
       window.removeEventListener("lalala:v3-focus", focus);
+      // Unmounted before the card was there (development mounts twice; 16 Dec a first open from the
+      // chat lost its focus that way): the next mount tries it again.
+      if (trying !== null) keepPendingFocus(trying);
     };
   }, []);
   return (

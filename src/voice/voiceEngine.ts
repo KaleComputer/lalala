@@ -1097,7 +1097,7 @@ export function useVoiceEngine({
     for (const { item, visibility } of items) {
       if (item.type !== "assistant_message" || visibility !== "local") continue;
       if (item.parentItemId !== null) continue;
-      const focusCards = takeFocus(item.text).cards;
+      const { cards: focusCards, go: focusGo } = takeFocus(item.text);
       const aboutCards = takeAboutCards(item.text);
       const total = focusCards.length + aboutCards.length;
       const prev = seen.get(item.id) ?? 0;
@@ -1105,16 +1105,16 @@ export function useVoiceEngine({
       seen.set(item.id, total);
       // During an active call, `[focus:]` is handled by the voice loop below; passive follow still
       // covers `[about:]` updates and any `[focus:]` when voice is off.
-      const card =
-        sessionRef.current === null && !isBrainFocusOwned()
-          ? (focusCards.at(-1) ?? aboutCards.at(-1))
-          : aboutCards.at(-1);
+      const passiveFocus = sessionRef.current === null && !isBrainFocusOwned();
+      const card = passiveFocus ? (focusCards.at(-1) ?? aboutCards.at(-1)) : aboutCards.at(-1);
+      // Only a `[show: …]` opens another canvas; a focus or an about aims it (Tim, 16 Dec).
+      const go = passiveFocus && focusCards.length > 0 && (focusGo.at(-1) ?? false);
       if (card) {
         voiceLog("brain", "follow.focus", {
           card,
           via: sessionRef.current === null ? "passive" : "about",
         });
-        globalThis.__lalalaCanvases?.focus?.(card, false);
+        globalThis.__lalalaCanvases?.focus?.(card, false, go);
       }
     }
   }, [items, following]);
@@ -1197,7 +1197,7 @@ export function useVoiceEngine({
         item.runId != null && outside.has(item.runId) && !/^\s*[\u2063\u2064]/.test(marked);
       if (forced && !finishedRef.current.has(item.id) && !topicPartsRef.current.has(item.id))
         voiceLog("brain", "topic.forced", { text: marked.slice(0, 140) });
-      const { text, cards } = takeFocus(forced ? `${TOPIC_MARK}${marked}` : marked);
+      const { text, cards, go: cardsGo } = takeFocus(forced ? `${TOPIC_MARK}${marked}` : marked);
       if (thisTurn && tidies.length > 0 && !tidiedRef.current.has(item.id)) {
         tidiedRef.current.add(item.id);
         const canvases = globalThis.__lalalaCanvases;
@@ -1219,8 +1219,9 @@ export function useVoiceEngine({
         // over the transcript missed "shout me" and "follow the card", so its tag is trusted.
         // v3 opens its Canvas tab for it first (v3/brainFocus.ts), whatever tab is open.
         if (card && !isBrainFocusOwned()) {
-          voiceLog("brain", "focus", { card });
-          globalThis.__lalalaCanvases?.focus?.(card, false);
+          const go = cardsGo.at(-1) ?? false;
+          voiceLog("brain", "focus", { card, go });
+          globalThis.__lalalaCanvases?.focus?.(card, false, go);
         }
       }
       if (finishedRef.current.has(item.id)) continue;

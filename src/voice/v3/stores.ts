@@ -122,16 +122,35 @@ export const openTab = (next: Tab) => tab.set(next);
 export const currentTab = tab.get;
 
 // ── a card to show once the canvas is up ("open on canvas" from the chat) ──
-let pendingFocus: string | null = null;
-export function showCard(id: string) {
-  pendingFocus = id;
+// `go`: the user asked (a card in the chat, `[show: …]`), so a card on another canvas opens that
+// canvas; a brain `[focus: …]` never switches canvas, it only aims it (canvasStore's aimCard).
+// `back`: a brain focus that opened the tab only to find the card: if the card turns out to be on
+// another canvas, the tab and the call view it came from come back.
+type PendingFocus = {
+  readonly id: string;
+  readonly go: boolean;
+  readonly back: { readonly tab: Tab; readonly call: CallView } | null;
+};
+let pendingFocus: PendingFocus | null = null;
+export function showCard(id: string, go = true, back: PendingFocus["back"] = null) {
+  pendingFocus = { id, go, back };
   openTab("canvas");
   window.dispatchEvent(new Event("lalala:v3-focus"));
 }
+/** The canvas aimed a brain focus at a card on another canvas: back to where the user was. */
+export function focusAimedElsewhere(back: PendingFocus["back"]) {
+  if (back === null || tab.get() !== "canvas") return;
+  callView.set(back.call);
+  openTab(back.tab);
+}
 export const takePendingFocus = () => {
-  const id = pendingFocus;
+  const next = pendingFocus;
   pendingFocus = null;
-  return id;
+  return next;
+};
+/** A focus the canvas took but didn't finish (it unmounted, or remounted in development): kept for its next mount. */
+export const keepPendingFocus = (next: PendingFocus) => {
+  pendingFocus ??= next;
 };
 
 // ── an agent to show on the Agents tab ──
@@ -152,14 +171,27 @@ export const useCallView = () => useSyncExternalStore(callView.subscribe, callVi
 export const setCallView = (next: CallView) => callView.set(next);
 export const currentCallView = callView.get;
 
-/** The brain's `[focus: …]` opens the Canvas tab on its card, from any tab (v3/brainFocus.ts). */
+/**
+ * The brain's `[focus: …]` opens the Canvas tab on its card, from any tab (v3/brainFocus.ts), when
+ * the card is on the open canvas. A card on another canvas changes neither the tab nor the canvas
+ * (Tim, 16 Dec): that canvas is aimed at the card, in view when he opens it. `[show: …]` (he asked
+ * to see it) opens its canvas too.
+ */
 export function followBrainFocus() {
   setBrainFocusOwned(true);
-  const stop = watchBrainFocus(subscribeBridge, bridgeState, (card) => {
-    voiceLog("brain", "focus", { card, from: currentTab(), call: callView.get() });
+  const stop = watchBrainFocus(subscribeBridge, bridgeState, (card, go) => {
+    const where = globalThis.__lalalaCanvases?.where?.(card) ?? null;
+    voiceLog("brain", "focus", { card, go, from: currentTab(), call: callView.get(), canvas: where?.canvas ?? null });
+    if (!go && where !== null && !where.open) {
+      globalThis.__lalalaCanvases?.focus?.(card, false, false);
+      return;
+    }
+    // Not known yet (the canvas hasn't loaded on this page): the Canvas tab opens to find it, and
+    // gives way again if it is on another canvas.
+    const back = !go && where === null ? { tab: currentTab(), call: callView.get() } : null;
     // A full-screen call goes to its strip, so the card is what's on screen.
     callView.set("strip");
-    showCard(card);
+    showCard(card, go, back);
   });
   return () => {
     stop();
