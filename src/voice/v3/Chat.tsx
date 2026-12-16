@@ -661,7 +661,26 @@ function Empty({ connected }: { readonly connected: boolean }) {
       </div>
     );
   }
+  return <Unlinked error={error} />;
+}
+
+/**
+ * How long a paired tab waits on T3 before it says so. A page load (a dev update reloads the tab) or
+ * a dropped socket links again in well under a second; until then the chat's place stays empty
+ * instead of flashing the Connection card (Tim, 16 Dec: "flash the 't3 connect' dialog over and over").
+ */
+export const UNLINKED_GRACE_MS = 4000;
+
+function Unlinked({ error }: { readonly error: string | null }) {
   const paired = globalThis.__lalalaAdapters?.harness?.paired?.() !== false;
+  const [waited, setWaited] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer: the card shows only once T3 stays away past the grace
+  useEffect(() => {
+    if (!paired) return;
+    const timer = window.setTimeout(() => setWaited(true), UNLINKED_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, [paired]);
+  if (paired && !waited) return <div className="v3-empty" data-v3-empty="" data-v3-unlinked="waiting" />;
   // Not paired yet, or paired and T3 not answering: one button, straight to Settings' Connection page.
   return (
     <div className="v3-empty v3-unlinked" data-v3-empty="" data-v3-unlinked={paired ? "reconnecting" : "unpaired"}>
