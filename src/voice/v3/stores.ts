@@ -4,6 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { type BridgeState, bridgeState, subscribeBridge } from "../../t3/bridge";
 import { setBrainFocusOwned } from "../follow";
+import { closeThread, openThread, openThreadNow } from "../subThread";
+import { newOpenSeen, nextOpenThread } from "../subThreadTags";
 import { voiceLog } from "../voiceLog";
 import { watchBrainFocus } from "./brainFocus";
 import type { CallRecord } from "./chatModel";
@@ -153,16 +155,36 @@ export const keepPendingFocus = (next: PendingFocus) => {
   pendingFocus ??= next;
 };
 
-// ── an agent to show on the Agents tab ──
-const agentShown = store<string | null>(null);
-export const useShownAgent = () => useSyncExternalStore(agentShown.subscribe, agentShown.get, agentShown.get);
-/** Opens the agent's thread on the Agents tab. */
-export function showAgent(id: string) {
-  agentShown.set(id);
-  openTab("agents");
+// ── an agent's thread, open in the chat instead of the brain (src/voice/subThread.ts) ──
+/**
+ * Opens the agent's thread in the chat, in the main chat's layout: its messages, the call's words to
+ * it and its replies spoken, until "back to lalala" (Tim, 16 Dec). The brain's own thread is the chat as it is.
+ */
+export function showAgent(id: string, title: string | null = null) {
+  openThread(id, title, bridgeState().shell?.id ?? null);
+  openTab("chat");
 }
-/** Back from an agent's thread to the Agents list. */
-export const closeAgent = () => agentShown.set(null);
+/** Back from an agent's thread to the brain's chat. */
+export const backToBrain = () => closeThread("button");
+
+/**
+ * The brain's `[open thread: <id>]` opens that thread in the chat (v3/brainFocus.ts's rules: only
+ * tags new while the page is open, never history). A full-screen call stays; its top bar says where the words go.
+ */
+export function followBrainOpenThread() {
+  const seen = newOpenSeen();
+  const check = () => {
+    const next = nextOpenThread(seen, bridgeState());
+    if (next === null || openThreadNow()?.id === next) return;
+    voiceLog("brain", "thread.tag", { id: next, from: currentTab() });
+    showAgent(next);
+  };
+  check();
+  const stop = subscribeBridge(check);
+  return () => {
+    stop();
+  };
+}
 
 // ── the call: full screen, or the strip above the tabs while the user looks at something else ──
 export type CallView = "full" | "strip";

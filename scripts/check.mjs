@@ -78,6 +78,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("a silent T3 socket is dropped and reconnected, a send into it never waits forever (scripts/dead-socket)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/dead-socket/check.test.mjs"]);
 
+step("a thread open in the chat: the brain's [open thread: …] opens it once, never shown or spoken; \"back to brain\" closes it (scripts/open-thread)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/open-thread/check.test.mjs"]);
+
 step("a card's send with { call: false } never starts a call (scripts/send-typed)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/send-typed/check.test.mjs"]);
 

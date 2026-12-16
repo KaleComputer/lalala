@@ -1,3 +1,4 @@
+import type { OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
 import type { InboxChange } from "../inbox/capture";
 import type { TopicChange } from "../topics/model";
 
@@ -71,8 +72,13 @@ export type HarnessAdapter = {
   olderHistory?(): Promise<boolean>;
   /** An agent thread's latest messages, or only its title. */
   thread?(threadId: string, options?: { readonly titleOnly?: boolean }): Promise<HarnessThread>;
-  /** A message into an agent thread. */
-  sendToThread?(threadId: string, text: string): Promise<void>;
+  /** A message into an agent thread; `messageId` names it (the call matches its reply to it). */
+  sendToThread?(threadId: string, text: string, messageId?: string): Promise<void>;
+  /**
+   * Any thread on the paired T3, live: its rows as the brain's (the chat and the call read them the
+   * same way), its title and whether a turn runs, again on every change. Returns the stop.
+   */
+  watchThread?(threadId: string, listener: (thread: HarnessLiveThread) => void): () => void;
   /** A file for the next message, uploaded to T3. */
   upload?(file: File, onProgress: (fraction: number) => void): {
     readonly done: Promise<{ readonly attachmentId: string }>;
@@ -112,6 +118,17 @@ export type HarnessThread = {
     readonly at: string | null;
     readonly streaming: boolean;
   }>;
+};
+
+/** A thread the chat has open instead of the brain (src/voice/subThread.ts), as `watchThread` gives it. */
+export type HarnessLiveThread = {
+  readonly id: string;
+  readonly title: string | null;
+  /** A turn runs on it now. */
+  readonly active: boolean;
+  readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  /** What is wrong with the link to it, or null while it is up. */
+  readonly error: string | null;
 };
 
 export type Adapters = {

@@ -87,17 +87,20 @@ async function run(server, size) {
     check(await chrome.page(`!!${row("w5")}`), "the count unfolds them all");
     await chrome.screenshot(NodePath.join(SHOTS, `tree-${size.name}-unfolded.png`));
 
+    // A tap opens the agent's thread in the chat, to talk with it there (Tim, 16 Dec).
     await chrome.page(`${row("plan")}.click()`);
-    await chrome.until(`!!document.querySelector("[data-v3-thread]")`, "a thread", 3_000).catch(() => {});
-    check((await chrome.page(`document.querySelector("[data-v3-thread]")?.dataset.v3Thread ?? null`)) === "plan", "a tap on the sub-agent opens its own thread, not the parent's");
-    const status = await chrome.page(`document.querySelector("[data-v3-thread-status]")?.innerText ?? ""`);
-    check(/working/.test(status) && /Editing plan\.md/.test(status), `its thread shows its own status (${status})`);
+    await chrome.until(`!!document.querySelector("[data-v3-subthread]") && !!document.querySelector("[data-v3-chat]")`, "a thread", 3_000).catch(() => {});
+    check((await chrome.page(`document.querySelector("[data-v3-subthread]")?.dataset.v3Subthread ?? null`)) === "plan", "a tap on the sub-agent opens its own thread in the chat, not the parent's");
+    const status = await chrome.page(`document.querySelector("[data-v3-subthread-status]")?.innerText ?? ""`);
+    check(/working/i.test(status) && /Editing plan\.md/i.test(status), `its thread shows its own status (${status})`);
     await chrome.screenshot(NodePath.join(SHOTS, `tree-${size.name}-thread.png`));
-    await chrome.page(`document.querySelector("[data-v3-thread-back]").click()`);
+    await chrome.page(`document.querySelector("[data-v3-subthread-back]").click()`);
+    await chrome.until(`!document.querySelector("[data-v3-subthread]")`, "back with the brain", 3_000).catch(() => {});
+    await chrome.page(openTab("agents"));
     await chrome.until(`!!${row("plan")}`, "back on the tree", 3_000).catch(() => {});
     await chrome.page(`${row("far")}.click()`);
     await sleep(300);
-    check(!(await chrome.page(`!!document.querySelector("[data-v3-thread]")`)), "a remote one has no thread here to open");
+    check(!(await chrome.page(`!!document.querySelector("[data-v3-subthread]")`)), "a remote one has no thread here to open");
 
     // The tally's states are filter pills (Tim, 10 Dec): picked ones only; all or none picked shows everything.
     const pill = (count) => `document.querySelector('[data-v3-tally] [data-v3-count="${count}"]')`;

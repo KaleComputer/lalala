@@ -239,6 +239,55 @@
   place-items: center;
   color: var(--v3-logo);
 }
+/* In another thread than the brain (src/voice/subThread.ts): in the mark's place, the way back and
+   which thread the chat and the call's words are with; the title takes what room the bar has. */
+.v3-top[data-in-thread] .v3-top-l {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.v3-subthread {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px 0 0;
+  background: color-mix(in srgb, var(--v3-cyan) 10%, var(--v3-surface));
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: var(--v3-cyan);
+}
+.v3-subthread-back {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 10px;
+  color: var(--v3-cyan);
+  font-size: 17px;
+}
+.v3-subthread-title {
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.v3-subthread-title small {
+  font: 400 10px/1 var(--v3-fm);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--v3-cyan);
+}
+.v3-subthread-title > :last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--v3-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
 .v3-top-r {
   display: flex;
   align-items: center;

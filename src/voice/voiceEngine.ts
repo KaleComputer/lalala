@@ -7,7 +7,7 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { readFileAsDataUrl } from "~/lib/imageCompression";
 import { newMessageId, newThreadId, randomUUID } from "~/lib/ids";
@@ -99,6 +99,15 @@ import { syncVoiceTheme } from "./voiceThemeSync";
 import { setStreamerMode } from "./streamerMode";
 import { type SendTyped, type SendTypedOptions, typedSend } from "./sendTyped";
 import {
+  closeThread,
+  isBackToBrain,
+  openThreadNow,
+  sendToOpenThread,
+  useOpenThread,
+  useOpenThreadLive,
+} from "./subThread";
+import { OPEN_THREAD_TAG } from "./subThreadTags";
+import {
   ANY_HEARD_TAG,
   forgetSpoken,
   inboxCallStarted,
@@ -125,6 +134,8 @@ const TALK_ITEMS = new Set([
   "system_notice",
   "checkpoint",
 ]);
+// No thread rows yet (an open thread before its first snapshot).
+const NO_ROWS: ReturnType<typeof useThreadVisibleTurnItems> = [];
 const MODELS_READ_EVERY_MS = 250;
 const RECONNECT_EVERY_MS = 2_000;
 /** The brain puts this before outside material, at the start or after its answer to the user (brain.md). */
@@ -377,10 +388,27 @@ export function useVoiceEngine({
   const harness = globalThis.__lalalaAdapters?.harness;
   const following = useSyncExternalStore(subscribeFollow, isFollowing, () => false);
   // Out of a call too where follow is on or the brain's replies carry cards (brainCards.ts).
-  const items = useThreadVisibleTurnItems(
+  const brainItems = useThreadVisibleTurnItems(
     phase === "off" && !following && !brainFileReader() ? null : voiceThreadRef,
   );
-  const thinking = threadRuntimeIsActive(voiceThread?.runtime);
+  // A thread open instead of the brain (subThread.ts): the call speaks its replies, not the brain's,
+  // and sends the user's words to it. The brain's replies from before it opened still play (its
+  // "Opening it." with the `[open thread: …]` tag); back with the brain, what it said meanwhile plays.
+  const openThread = useOpenThread();
+  const openLive = useOpenThreadLive();
+  const openRows = openLive?.rows ?? NO_ROWS;
+  const items = useMemo(() => {
+    if (openThread === null) return brainItems;
+    const before = brainItems.filter(
+      ({ item }) => Date.parse(item.startedAt ?? item.updatedAt) <= openThread.at,
+    );
+    return before.length === 0 ? openRows : [...before, ...openRows];
+  }, [openThread, brainItems, openRows]);
+  // Which thread `items` is ("brain" or the open thread's id), and the one whose replies were seeded.
+  const itemsOf = openThread === null ? "brain" : openLive === null ? null : openThread.id;
+  const seededItemsRef = useRef<string>("brain");
+  const thinking =
+    openThread === null ? threadRuntimeIsActive(voiceThread?.runtime) : openLive?.active === true;
   const brainContext = useVoiceBrainContext(voiceThreadRef);
   // When this page sent a `/compact`, until its run shows or ends; and the usage it compacted.
   const [compactSentAt, setCompactSentAt] = useState<number | null>(null);
@@ -740,6 +768,7 @@ export function useVoiceEngine({
       commandId,
       unheard,
     }: HeldWords): Promise<SendOutcome> => {
+      if (openThreadNow() !== null) return sendToThread({ text, images, files, messageId });
       if (environmentId === null || project === undefined) {
         setError("No brain thread yet: pair with T3 Code in the settings.");
         return { sent: false, retry: false, message: "no brain thread" };
@@ -777,7 +806,7 @@ export function useVoiceEngine({
       const follow = followCommand(text);
       if (follow === false || (follow === true && isFollowLabEnabled())) setFollowing(follow);
       const briefed =
-        existingThreadId === null || needsBrief(threadId, items, brainContext?.compactedAt ?? null);
+        existingThreadId === null || needsBrief(threadId, brainItems, brainContext?.compactedAt ?? null);
       // Their earlier messages in this call still waiting for an answer: this one is answered with them.
       const unanswered =
         sessionRef.current === null
@@ -862,6 +891,53 @@ export function useVoiceEngine({
         images: images.length,
         files: files.length,
       });
+      sentAtRef.current = performance.now();
+      sentEpochRef.current = Date.now();
+      workStartedRef.current = false;
+      firstTextLoggedRef.current = false;
+      return { sent: true };
+    },
+  );
+
+  /**
+   * The user's words while a thread is open instead of the brain (subThread.ts): to that thread as
+   * they are, no canvas tag or brain rules. "Back to brain" (said or typed) goes nowhere: it closes it.
+   */
+  const sendToThread = useEffectEvent(
+    async ({
+      text,
+      images,
+      files,
+      messageId,
+    }: Pick<HeldWords, "text" | "images" | "files" | "messageId">): Promise<SendOutcome> => {
+      const thread = openThreadNow();
+      if (thread === null) return { sent: false, retry: true, message: "the thread closed" };
+      if (isBackToBrain(text)) {
+        closeThread("voice");
+        unansweredRef.current = [];
+        sessionRef.current?.speak("Back with lalala.", true, false, undefined, Date.now());
+        return { sent: true };
+      }
+      if (images.length > 0 || files.length > 0) {
+        voiceLog("user", "thread.attachments-dropped", { id: thread.id, images: images.length, files: files.length });
+      }
+      if (text.trim() === "") return { sent: true };
+      let timer = 0;
+      const timedOut = new Promise<"timeout">((resolve) => {
+        timer = window.setTimeout(() => resolve("timeout"), REQUEST_TIMEOUT_MS);
+      });
+      try {
+        const result = await Promise.race([sendToOpenThread(text, messageId), timedOut]);
+        if (result === "timeout") return { sent: false, retry: true, message: "send timed out", timedOut: true };
+      } catch (error) {
+        return { sent: false, retry: true, message: voiceErrorText(error) };
+      } finally {
+        window.clearTimeout(timer);
+      }
+      if (newestWordsRef.current?.messageId === messageId) {
+        newestWordsRef.current = { messageId, sentAt: Date.now() };
+      }
+      voiceLog("user", "send", { text, threadId: thread.id, openThread: true });
       sentAtRef.current = performance.now();
       sentEpochRef.current = Date.now();
       workStartedRef.current = false;
@@ -1070,8 +1146,8 @@ export function useVoiceEngine({
   const canvasLoaded = useSyncExternalStore(subscribeCanvasLoaded, canvasLoadedNow, () => false);
   useEffect(() => {
     const readFile = brainFileReader();
-    if (voiceThread) applyCardTags(voiceThread.id, items, readFile);
-  }, [items, voiceThread?.id, canvasLoaded]);
+    if (voiceThread) applyCardTags(voiceThread.id, brainItems, readFile);
+  }, [brainItems, voiceThread?.id, canvasLoaded]);
 
   // Passive follow: when Follow is on, focus cards named by incoming `[focus: …]` or `[about: …]`
   // tags even when voice is OFF (e.g. on a big screen). Seeds existing history on first snapshot so
@@ -1082,10 +1158,10 @@ export function useVoiceEngine({
       passiveFollowedRef.current = null;
       return;
     }
-    if (items.length === 0) return;
+    if (brainItems.length === 0) return;
     if (passiveFollowedRef.current === null) {
       const seed = new Map<string, number>();
-      for (const { item } of items) {
+      for (const { item } of brainItems) {
         if (item.type !== "assistant_message" || item.parentItemId !== null) continue;
         const count = takeFocus(item.text).cards.length + takeAboutCards(item.text).length;
         seed.set(item.id, count);
@@ -1094,7 +1170,7 @@ export function useVoiceEngine({
       return;
     }
     const seen = passiveFollowedRef.current;
-    for (const { item, visibility } of items) {
+    for (const { item, visibility } of brainItems) {
       if (item.type !== "assistant_message" || visibility !== "local") continue;
       if (item.parentItemId !== null) continue;
       const { cards: focusCards, go: focusGo } = takeFocus(item.text);
@@ -1117,10 +1193,20 @@ export function useVoiceEngine({
         globalThis.__lalalaCanvases?.focus?.(card, false, go);
       }
     }
-  }, [items, following]);
+  }, [brainItems, following]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- speaks the voice thread's replies sentence by sentence as they stream while the mic is on
   useEffect(() => {
+    // A thread just opened in place of the brain: what it said before never plays, only its next
+    // replies. (Back with the brain, its replies that came meanwhile play as they would have.)
+    if (itemsOf === null) return;
+    if (seededItemsRef.current !== itemsOf) {
+      seededItemsRef.current = itemsOf;
+      if (itemsOf !== "brain") {
+        for (const { item } of openRows) if (item.type === "assistant_message") finishedRef.current.add(item.id);
+        voiceLog("brain", "thread.seeded", { id: itemsOf, rows: openRows.length });
+      }
+    }
     const session = sessionRef.current;
     if (session === null) return;
     session.setOneThing(oneThing);
@@ -1190,6 +1276,7 @@ export function useVoiceEngine({
         .replace(ABOUT_TAG, " ")
         .replace(TIDY_TAG, "")
         .replace(SETTLE_TAG, "")
+        .replace(OPEN_THREAD_TAG, "")
         .replace(STREAMER_TAG, "");
       const streamer = [...item.text.matchAll(STREAMER_TAG)].at(-1)?.[1]?.toLowerCase();
       if (thisTurn && streamer) setStreamerMode(streamer === "on");
@@ -1303,7 +1390,7 @@ export function useVoiceEngine({
         unansweredRef.current = [];
       }
     }
-  }, [items, oneThing]);
+  }, [items, itemsOf, oneThing]);
 
   const autoStartedRef = useRef(false);
   const disarmAutoStartRef = useRef<(() => void) | null>(null);

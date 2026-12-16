@@ -19,6 +19,7 @@ import { useBrainVersion } from "../adapters/harness/paired";
 import { isAudioPath } from "../audioTags";
 import { openVoiceSettings } from "../settingsOpen";
 import { StreamerText } from "../streamerMode";
+import { type OpenThread, useOpenThreadLive } from "../subThread";
 import { readAgentThread } from "../t3Api";
 import type { VoiceFileRef } from "../VoiceInput";
 import { AudioList } from "./AudioPlayer";
@@ -80,12 +81,18 @@ const EMPTY_RANGE: VersionedRange = { start: 0, end: 0, topPad: 0, bottomPad: 0,
  */
 export const Chat = memo(function Chat({
   brainThreadId,
+  thread = null,
   compacting,
   heldMessage,
   onSendWords,
   onRetryHeld,
 }: {
   readonly brainThreadId: string | null;
+  /**
+   * A thread open instead of the brain (src/voice/subThread.ts): its messages in this same layout,
+   * without the brain's held words, calls or older pages. V3App mounts a fresh chat for each.
+   */
+  readonly thread?: OpenThread | null;
   readonly compacting: boolean;
   readonly heldMessage: string | null;
   readonly onSendWords: (
@@ -95,12 +102,23 @@ export const Chat = memo(function Chat({
   ) => boolean;
   readonly onRetryHeld: () => void;
 }) {
-  const rows = useFrameBridge(selectRows);
-  const older = useFrameBridge(selectOlder);
+  const brainRows = useFrameBridge(selectRows);
+  const brainOlder = useFrameBridge(selectOlder);
   const localEnvironmentId = useFrameBridge(selectEnvironment);
-  const asks = useFrameBridge(selectAsks);
-  const held = useChatPending();
-  const calls = useCalls();
+  const everyAsk = useFrameBridge(selectAsks);
+  const brainHeld = useChatPending();
+  const brainCalls = useCalls();
+  const live = useOpenThreadLive();
+  const inThread = thread !== null;
+  const rows = inThread ? (live?.rows ?? NO_ROWS) : brainRows;
+  const older = inThread ? false : brainOlder;
+  const held = inThread ? NO_HELD : brainHeld;
+  const calls = inThread ? NO_CALLS : brainCalls;
+  // In a thread, only its own secret asks; the brain's chat has them all.
+  const asks = useMemo(
+    () => (thread === null ? everyAsk : everyAsk.filter((ask) => ask.threadId === thread.id)),
+    [everyAsk, thread],
+  );
   const since = useSince();
   const heldLong = heldMessage !== null && held.some((words) => !words.sent);
   const entries = useMemo(
@@ -581,7 +599,13 @@ export const Chat = memo(function Chat({
         }}
       >
         <div className="v3-col v3-msgs" ref={msgsRef}>
-          {entries.length === 0 ? <Empty connected={brainThreadId !== null} /> : null}
+          {entries.length === 0 ? (
+            inThread ? (
+              <ThreadEmpty loading={live === null} error={live?.error ?? null} />
+            ) : (
+              <Empty connected={brainThreadId !== null} />
+            )
+          ) : null}
           {sliceRange.topPad > 0 ? (
             <div
               ref={topSpacerRef}
@@ -616,7 +640,7 @@ export const Chat = memo(function Chat({
       </div>
       <div className="v3-foot" ref={footRef}>
         <div className="v3-col v3-bottom">
-          <Working />
+          {inThread ? <ThreadWorking /> : <Working />}
           {heldLong ? (
             <div className="v3-held" role="status" data-v3-held="" data-cut="">
               <Icon name="triangle-alert" />
@@ -647,6 +671,28 @@ export const Chat = memo(function Chat({
     </section>
   );
 });
+
+const NO_ROWS: BridgeState["rows"] = [];
+const NO_HELD: ReturnType<typeof useChatPending> = [];
+const NO_CALLS: ReturnType<typeof useCalls> = [];
+
+/** An open thread with nothing to show yet: loading, its link's problem, or no messages. */
+function ThreadEmpty({ loading, error }: { readonly loading: boolean; readonly error: string | null }) {
+  return (
+    <div className="v3-empty" data-v3-empty="" data-v3-thread-empty={loading ? "loading" : error ? "error" : "none"}>
+      <p>{loading ? "Opening the thread…" : (error ?? "No messages yet. Say something to this thread.")}</p>
+    </div>
+  );
+}
+
+/** The open thread's turn running: the same spinner and clock as the brain's. */
+function ThreadWorking() {
+  const active = useOpenThreadLive()?.active === true;
+  const [since, setSince] = useState<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times the open thread's turn from when this page saw it start
+  useEffect(() => setSince(active ? Date.now() : null), [active]);
+  return active ? <WorkingClock since={since} /> : null;
+}
 
 const selectLinkError = (state: BridgeState) => state.error;
 

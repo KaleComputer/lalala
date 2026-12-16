@@ -4,6 +4,8 @@ import type { BridgeState } from "../../t3/bridge";
 import { callStartsWith, useBrainVersion, wantCallOnConnect } from "../adapters/harness/paired";
 import { setChatCompact } from "../chatActions";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
+import { StreamerText } from "../streamerMode";
+import { type OpenThread, closeThread, isBackToBrain, openThreadNow, sendToOpenThread, useOpenThread } from "../subThread";
 import type { VoiceFileRef } from "../VoiceInput";
 import type { CallActions, CallRuntimeState } from "./CallRuntime";
 import { Chat } from "./Chat";
@@ -16,7 +18,9 @@ import { callClock } from "./callFormat";
 import { bindIosViewport } from "./iosViewport";
 import { Mark } from "./Mark";
 import {
+  backToBrain,
   followBrainFocus,
+  followBrainOpenThread,
   openTab,
   recordCall,
   setCallView,
@@ -45,6 +49,19 @@ const selectNeedsYou = (state: BridgeState) => {
   return count;
 };
 const selectBrainId = (state: BridgeState) => state.shell?.id ?? null;
+const selectAgents = (state: BridgeState) => state.agents;
+// The open thread's state in its header, as the Agents tab says it (fleets.ts, which Chat never loads).
+const AGENT_WORD: Record<string, string> = {
+  running: "working",
+  starting: "working",
+  queued: "queued",
+  waiting: "waiting",
+  completed: "done",
+  failed: "failed",
+  error: "failed",
+  interrupted: "stopped",
+  cancelled: "stopped",
+};
 
 const readAutoStart = () => {
   try {
@@ -87,6 +104,8 @@ export function V3App() {
   const version = useBrainVersion();
   const needsYou = useFrameBridge(selectNeedsYou);
   const brainThreadId = useFrameBridge(selectBrainId);
+  // A thread open in the chat instead of the brain (src/voice/subThread.ts).
+  const openThread = useOpenThread();
   const connecting = pending && !callState.live;
   const live = callState.live || connecting;
   const callStartedAt = useCallStart(live, callState.connected);
@@ -148,6 +167,9 @@ export function V3App() {
   // The brain's `[focus: <card>]` opens the Canvas tab on it, whatever tab is open (Tim, 9 Dec).
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches the bridge's rows (outside React) for new focus tags and opens the Canvas tab
   useEffect(() => followBrainFocus(), []);
+  // The brain's `[open thread: <id>]` opens that thread in the chat, in a call or not (Tim, 16 Dec).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches the bridge's rows (outside React) for new open-thread tags
+  useEffect(() => followBrainOpenThread(), []);
 
   // Typed words a reload left in the outbox go now, even past held recordings and while the call
   // loads (it takes the outbox over once it runs). 9 Dec: held recordings loaded the call, and with
@@ -218,6 +240,16 @@ export function V3App() {
 
   const sendWords = useCallback(
     (text: string, images: ReadonlyArray<File> = [], files: ReadonlyArray<VoiceFileRef> = []) => {
+      // A thread open instead of the brain, no call: typed words go straight to it ("back to brain" closes it).
+      if (openThreadNow() !== null && callActionsRef.current === null) {
+        if (isBackToBrain(text)) {
+          closeThread("typed");
+          return true;
+        }
+        if (text.trim() === "") return false;
+        void sendToOpenThread(text).catch((error: Error) => window.alert(`Not sent: ${error.message}`));
+        return true;
+      }
       if (callActionsRef.current !== null) {
         return callActionsRef.current.sendWords(text, images, files);
       }
@@ -251,11 +283,13 @@ export function V3App() {
 
   return (
     <div ref={rootRef} className="v3" data-v3="" data-tab={tab}>
-      <TopBar live={live} inCall={inCall} startedAt={callStartedAt} onCall={startOrOpenCall} tab={tab} />
+      <TopBar live={live} inCall={inCall} startedAt={callStartedAt} onCall={startOrOpenCall} tab={tab} thread={openThread} />
       <main className="v3-main">
         {tab === "chat" ? (
           <Chat
+            key={openThread?.id ?? "brain"}
             brainThreadId={brainThreadId}
+            thread={openThread}
             compacting={compacting}
             heldMessage={heldMessage}
             onSendWords={sendWords}
@@ -416,12 +450,14 @@ const TopBar = memo(function TopBar({
   startedAt,
   onCall,
   tab,
+  thread,
 }: {
   readonly live: boolean;
   readonly inCall: boolean;
   readonly startedAt: number | null;
   readonly onCall: () => void;
   readonly tab: Tab;
+  readonly thread: OpenThread | null;
 }) {
   // One bar for the chat and the call (it stays over the call screen), so nothing in it moves
   // between them: lalala's mark on the left; the Canvases button (on Canvas), Settings and the call
@@ -430,11 +466,36 @@ const TopBar = memo(function TopBar({
   // the same size in both.
   const label = inCall ? "Minimize the call" : live ? "Back to the call" : "Start a call (Ctrl+Option+V)";
   return (
-    <header className="v3-top" data-v3-top="" data-tab={tab} data-incall={inCall ? "" : undefined}>
+    <header
+      className="v3-top"
+      data-v3-top=""
+      data-tab={tab}
+      data-incall={inCall ? "" : undefined}
+      data-in-thread={thread !== null ? "" : undefined}
+    >
       <div className="v3-top-l">
-        <div className="v3-brand" data-v3-brand="" role="img" aria-label="lalala">
-          <Mark size={24} />
-        </div>
+        {thread === null ? (
+          <div className="v3-brand" data-v3-brand="" role="img" aria-label="lalala">
+            <Mark size={24} />
+          </div>
+        ) : (
+          // In another thread than the brain: which one, and the way back (Tim, 16 Dec). Also over the
+          // call screen and the other tabs, since the call's words go to it.
+          <div className="v3-subthread" data-v3-subthread={thread.id} data-cut="">
+            <button
+              type="button"
+              className="v3-subthread-back"
+              data-v3-subthread-back=""
+              aria-label="Back to lalala"
+              title="Back to lalala (or say “back to brain”)"
+              onClick={backToBrain}
+            >
+              <Icon name="arrow-left" />
+              <Mark size={18} />
+            </button>
+            <ThreadTitle thread={thread} />
+          </div>
+        )}
       </div>
       <div className="v3-top-r">
         {/* The Canvas tab's Canvases button (CanvasSwitcher's, with the canvas's code) goes here. */}
@@ -471,6 +532,21 @@ const TopBar = memo(function TopBar({
     </header>
   );
 });
+
+/** The open thread's title and, when the brain's agents list has it, its state and step. */
+function ThreadTitle({ thread }: { readonly thread: OpenThread }) {
+  const agents = useFrameBridge(selectAgents);
+  const run = agents.find((agent) => agent.id === thread.id) ?? null;
+  const state = run === null ? null : (AGENT_WORD[run.status] ?? run.status);
+  return (
+    <p className="v3-subthread-title" data-v3-subthread-title="" aria-label={`Talking with ${thread.title ?? "a thread"}`}>
+      <small data-v3-subthread-status="">
+        {state === null ? "Talking with" : `${state}${run?.step ? ` · ${run.step}` : ""}`}
+      </small>
+      <StreamerText text={thread.title ?? run?.title ?? "a thread"} />
+    </p>
+  );
+}
 
 // ── bottom tabs ──
 

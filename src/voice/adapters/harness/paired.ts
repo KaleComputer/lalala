@@ -95,9 +95,16 @@ export const pairedHarness: HarnessAdapter = {
     if (!current?.thread) return Promise.reject(new Error(UNPAIRED_TEXT));
     return current.thread(threadId, options);
   },
-  sendToThread(threadId, text) {
+  sendToThread(threadId, text, messageId) {
     if (!current?.sendToThread) return Promise.reject(new Error(UNPAIRED_TEXT));
-    return current.sendToThread(threadId, text);
+    return current.sendToThread(threadId, text, messageId);
+  },
+  watchThread(threadId, listener) {
+    if (!current?.watchThread) {
+      listener({ id: threadId, title: null, active: false, rows: [], error: UNPAIRED_TEXT });
+      return () => {};
+    }
+    return current.watchThread(threadId, listener);
   },
   upload(file, onProgress) {
     if (!current?.upload) return { done: Promise.reject(new Error(UNPAIRED_TEXT)), abort: () => {} };

@@ -1,6 +1,6 @@
 // lalala.talk's harness: the tab itself follows the brain thread on the visitor's own T3 Code
 // (paired in the settings' Connection section) and sends turns to it, speaking the same events as vite/t3bridge.mjs.
-import type { HarnessAdapter, HarnessModelSelection, HarnessThread } from "..";
+import type { HarnessAdapter, HarnessLiveThread, HarnessModelSelection, HarnessThread } from "..";
 import { chatUserText } from "../../chatText";
 import {
   type RawDelegateThread,
@@ -66,6 +66,8 @@ const THUMB_WIDTH = 640;
 const MAX_MESSAGE_TEXTS = 600;
 /** The Agents tab's detail view: an agent thread's last messages. */
 const AGENT_THREAD_ROWS = 80;
+// A thread open in the chat instead of the brain (watchThread): its stream is opened again after this.
+const RECONNECT_THREAD_MS = 2_000;
 // T3's own texts for a secret card that can't be answered; anything else gets the generic line, so
 // nothing T3 says back (which could quote the request) reaches the page.
 const SECRET_FAILURES: Record<string, string> = {
@@ -1003,7 +1005,7 @@ export function browserHarness(): HarnessAdapter {
       if (typeof title === "string") state.titles.set(threadId, title);
       return { id: threadId, title, rows: options?.titleOnly ? [] : rows };
     },
-    async sendToThread(threadId, text) {
+    async sendToThread(threadId, text, messageId) {
       if (text.trim() === "") throw new Error("Nothing to send");
       const link = await linked();
       await link.dispatch({
@@ -1011,12 +1013,114 @@ export function browserHarness(): HarnessAdapter {
         createdBy: "user",
         creationSource: "web",
         threadId,
-        messageId: uuid(),
+        messageId: messageId ?? uuid(),
         text: text.trim(),
         attachments: [],
         deliveryIntent: "auto",
         dispatchMode: { type: "start_immediately" },
       });
+    },
+    watchThread(threadId, listener) {
+      let stopped = false;
+      let sub: { stop: () => void } | null = null;
+      let retry = 0;
+      let rows = new Map<string, Row>();
+      let runs = new Map<string, SlimRun>();
+      let texts = new Map<string, string>();
+      let title: string | null = state.titles.get(threadId) ?? null;
+      let error: string | null = null;
+      const tell = () =>
+        listener({
+          id: threadId,
+          title,
+          active: [...runs.values()].some((run) => ACTIVE_RUN.has(run.status)),
+          rows: [...rows.values()] as unknown as HarnessLiveThread["rows"],
+          error,
+        });
+      const again = (why: string) => {
+        sub = null;
+        if (stopped) return;
+        error = why;
+        tell();
+        retry = window.setTimeout(() => void open(), RECONNECT_THREAD_MS);
+      };
+      const open = async () => {
+        if (stopped) return;
+        let link: T3Socket;
+        try {
+          link = await linked();
+        } catch (failure) {
+          again((failure as Error).message);
+          return;
+        }
+        if (stopped) return;
+        const stream = link.stream<{ kind: string; projection?: never; event?: { type: string; payload: never } }>(
+          "orchestration.subscribeThread",
+          { threadId, acceptBoundedSnapshot: true },
+          (chunk) => {
+            if (stopped) return;
+            if (chunk.kind === "snapshot" && chunk.projection) {
+              const projection = chunk.projection as {
+                thread?: { title?: string };
+                runs?: RawRun[];
+                messages?: { id: string; text?: unknown }[];
+                visibleTurnItems?: { visibility: string; item: Item }[];
+              };
+              texts = new Map();
+              for (const message of projection.messages ?? []) {
+                if (typeof message.text === "string") texts.set(message.id, message.text);
+              }
+              runs = new Map((projection.runs ?? []).map((run) => [run.id, slimRun(run)]));
+              rows = new Map(
+                (projection.visibleTurnItems ?? [])
+                  .slice(-MAX_ROWS)
+                  .map((row) => [row.item.id, slim(row.visibility, row.item, texts, urlOf)] as const),
+              );
+              if (typeof projection.thread?.title === "string") {
+                title = projection.thread.title;
+                state.titles.set(threadId, title);
+              }
+              error = null;
+              tell();
+            } else if (chunk.kind === "event" && chunk.event) {
+              const { type, payload } = chunk.event as {
+                type: string;
+                payload: Item & RawRun & { threadId?: string; title?: string };
+              };
+              if (type === "turn-item.updated" && (payload.threadId ?? threadId) === threadId) {
+                const row = slim("local", payload, texts, urlOf);
+                rows.delete(row.item.id);
+                rows.set(row.item.id, row);
+                while (rows.size > MAX_ROWS) rows.delete(rows.keys().next().value!);
+                tell();
+              } else if (type === "run.created" || type === "run.updated") {
+                runs.set(payload.id, slimRun(payload));
+                tell();
+              } else if (type === "message.updated") {
+                const words = (payload as { text?: unknown }).text;
+                if (typeof words === "string") texts.set(payload.id, words);
+              } else if (type === "thread.updated" && payload.id === threadId && typeof payload.title === "string") {
+                title = payload.title;
+                state.titles.set(threadId, title);
+                tell();
+              }
+            }
+          },
+        );
+        sub = stream;
+        // The stream ends with the socket (a reconnect) or an error: it is opened again.
+        stream.done.then(
+          () => sub === stream && again("Reconnecting to T3 Code…"),
+          (failure: Error) => sub === stream && again(`T3: ${failure.message}`),
+        );
+      };
+      void open();
+      return () => {
+        stopped = true;
+        window.clearTimeout(retry);
+        sub?.stop();
+        sub = null;
+      };
     },
     upload(file, onProgress) {
       const xhr = new XMLHttpRequest();

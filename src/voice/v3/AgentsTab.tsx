@@ -8,7 +8,6 @@ import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 
 import type { BridgeState } from "../../t3/bridge";
 import { StreamerText } from "../streamerMode";
-import { AgentThread } from "./AgentThread";
 import {
   type Factory,
   factoryBrief,
@@ -36,7 +35,8 @@ import {
 import { Icon } from "./Icon";
 import { Mark } from "./Mark";
 import { SecretAskCard } from "./SecretAskCard";
-import { closeAgent, openTab, showAgent, useFrameBridge, useShownAgent } from "./stores";
+import { useOpenThread } from "../subThread";
+import { openTab, showAgent, useFrameBridge } from "./stores";
 import "./agents.css";
 
 const selectAgents = (state: BridgeState) => state.agents;
@@ -97,7 +97,8 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
   const fleets = useMemo(() => filterFleets(everyFleet, new Set(picked)), [everyFleet, picked]);
   const desk = useSyncExternalStore(subscribeDesk, isDesk, () => false);
   const now = useNow(tally.working + tally.needsYou > 0);
-  const shown = useShownAgent();
+  // The agent whose thread is open in the chat (src/voice/subThread.ts), marked in the tree.
+  const shown = useOpenThread()?.id ?? null;
   const [open, setOpen] = useState<string | null>(null);
   // Parents whose many sub-agents the user unfolded.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -121,7 +122,8 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
     if (was !== null) document.querySelector(`[data-v3-run="${CSS.escape(was)}"]`)?.scrollIntoView({ block: "center" });
   }, [shown, desk]);
 
-  // A tap on an agent opens its thread; one waiting on a secret opens the secret right here first.
+  // A tap on an agent opens its thread in the chat, to talk with it there (Tim, 16 Dec); one waiting
+  // on a secret opens the secret right here first.
   const pick = (run: FleetRun) => {
     if (run.remote) return;
     if (run.ask !== null && open !== run.id) {
@@ -129,17 +131,8 @@ export default function AgentsTab({ onSend }: { readonly onSend: (text: string) 
       return;
     }
     setOpen(null);
-    showAgent(run.id);
+    showAgent(run.id === brainId ? "" : run.id, run.title ?? null);
   };
-
-  if (shown !== null) {
-    const run = allRuns(everyFleet).find((candidate) => candidate.id === shown) ?? null;
-    return (
-      <section className="v3-agents v3-agents-thread" data-v3-agents="" data-desk={desk ? "" : undefined}>
-        <AgentThread id={shown} run={run} now={now} isBrain={shown === brainId} onBack={closeAgent} />
-      </section>
-    );
-  }
 
   return (
     <section className="v3-agents" data-v3-agents="" data-desk={desk ? "" : undefined}>
