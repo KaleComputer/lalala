@@ -1,6 +1,6 @@
 // lalala v3: the call button on a phone (Tim, 15 Dec). The tap opens the call view at once as "connecting"
-// with no time running (the pill holds "--:--"); the time starts at 00:00 only once the mic is granted and
-// the call runs, and never starts over; a refused mic leaves nothing stuck.
+// with no time running (the pill holds the loading animation, Tim 17 Dec: never in the centre); the time starts
+// at 00:00 only once the mic is granted and the call runs, and never starts over; a refused mic leaves nothing stuck.
 // Starts its own lalala (temp state, its own port) and a headless, muted Chrome with a fake microphone whose
 // permission the check answers by hand. The call's code is held back 1.5 s so the slow phone shows.
 // Run: node scripts/v3/callconnecting.browser.mjs   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
@@ -34,12 +34,17 @@ const SCREEN = `(() => {
   const el = document.querySelector("[data-v3-incall],[data-v3-incall-pre]");
   const call = document.querySelector("[data-v3-call]");
   const time = document.querySelector("[data-v3-call-time]");
+  const pre = document.querySelector("[data-v3-incall-pre]");
   return {
     screen: el ? (el.hasAttribute("data-v3-incall-pre") ? "pre" : "engine") : null,
     state: el?.dataset.state ?? null,
     live: call?.hasAttribute("data-live") ?? false,
     time: time?.textContent ?? null,
     connecting: time?.hasAttribute("data-connecting") ?? false,
+    loading: !!time?.querySelector("[data-v3-call-loading] i"),
+    pillWidth: call ? Math.round(call.getBoundingClientRect().width) : 0,
+    // The connecting screen's centre stays empty: nothing drawn in it but the screen itself (Tim, 17 Dec).
+    preCentre: pre ? [...pre.querySelectorAll("*")].filter((n) => n.getBoundingClientRect().height > 1 && getComputedStyle(n).visibility !== "hidden" && n.className !== "v3-incall-pre-top").length : 0,
     mic: !!globalThis.__mic,
   };
 })()`;
@@ -76,7 +81,8 @@ try {
     await sleep(250);
     const tapped = await shape(chrome);
     check(tapped.screen === "pre" && tapped.state === "CONNECTING", `the call view is there at once, connecting (${JSON.stringify(tapped)})`);
-    check(tapped.live && tapped.connecting && tapped.time === "--:--", "the pill is live but holds --:--, no time yet");
+    check(tapped.live && tapped.connecting && tapped.loading && tapped.time === "", "the pill is live and holds the loading animation, no time yet");
+    check(tapped.preCentre === 0, `nothing loads in the centre of the call view (${tapped.preCentre} drawn)`);
     await chrome.screenshot(NodePath.join(SHOTS, "callconnecting-pre.png"));
 
     // The call's code arrives, the engine starts, the permission prompt is open: still connecting, still no time.
@@ -87,7 +93,7 @@ try {
       await sleep(500);
     }
     check(seen.every((s) => s.screen !== null && s.state === "CONNECTING"), "the call view stays up, CONNECTING, while the permission is open");
-    check(seen.every((s) => s.time === "--:--" && s.connecting), "no time runs while the permission is open: " + [...new Set(seen.map((s) => s.time))].join(","));
+    check(seen.every((s) => s.time === "" && s.connecting && s.loading), "no time runs while the permission is open, the pill loading: " + [...new Set(seen.map((s) => s.time))].join(","));
     check(seen.at(-1).screen === "engine", "the engine's call view took over from the first one");
     await chrome.screenshot(NodePath.join(SHOTS, "callconnecting-engine.png"));
 
@@ -103,6 +109,8 @@ try {
     }
     const seconds = times.map((t) => (/^(\d\d):(\d\d)$/.test(t ?? "") ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : -1));
     check(startedAfter < 2_500, `the time starts right after the grant (${startedAfter} ms)`);
+    const running = await shape(chrome);
+    check(!running.loading && Math.abs(running.pillWidth - seen.at(-1).pillWidth) <= 1, `the pill keeps its width when the time starts (${seen.at(-1).pillWidth} → ${running.pillWidth} px)`);
     check(seconds[0] <= 1, "the first time is 00:00 or 00:01 (" + times[0] + ")");
     check(seconds.every((s, i) => s >= 0 && (i === 0 || s >= seconds[i - 1])), "the time never goes back or resets: " + [...new Set(times)].join(" "));
     check(seconds.at(-1) >= 3, "the time runs on (" + times.at(-1) + ")");
@@ -122,7 +130,7 @@ try {
     await chrome.click("[data-v3-call]");
     await chrome.until(`!!globalThis.__mic`, "the mic permission asked", 20_000);
     const pending = await shape(chrome);
-    check(pending.screen !== null && pending.state === "CONNECTING" && pending.time === "--:--", "the call view is connecting while the permission is open");
+    check(pending.screen !== null && pending.state === "CONNECTING" && pending.loading, "the call view is connecting while the permission is open");
     await chrome.page(`globalThis.__mic.deny(); 1`);
     await sleep(3_000);
     const refused = await shape(chrome);

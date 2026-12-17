@@ -373,7 +373,8 @@
 
 
 /* The call view from the tap, before the call's code and the engine are there: the same wine-dark screen under
-   the same top bar, with a waveform breathing and "Connecting", and no time (Tim, 15 Dec). */
+   the same top bar, empty, and no time (Tim, 15 Dec). Its loading animation is in the top bar's pill, never
+   in the centre: that is the engine's room (Tim, 17 Dec). */
 .v3-incall-pre {
   position: fixed;
   inset: 0;
@@ -407,39 +408,6 @@
   flex: none;
   height: 54px;
 }
-.v3-incall-pre-live {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 22px;
-}
-.v3-incall-pre-wave {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 56px;
-}
-.v3-incall-pre-wave i {
-  display: block;
-  width: 4px;
-  height: 100%;
-  background: var(--v3-cyan);
-  transform-origin: center;
-  transform: scaleY(0.12);
-  animation: v3-pre-wave 1.1s ease-in-out infinite;
-}
-.v3-incall-pre-word {
-  font: 400 12px/1 var(--v3-fm);
-  letter-spacing: 0.24em;
-  text-transform: uppercase;
-  color: var(--v3-ink-dim);
-  animation: v3-pre-pulse 1.6s ease-in-out infinite;
-}
 @keyframes v3-pre-wave {
   0%,
   100% {
@@ -449,29 +417,39 @@
     transform: scaleY(0.85);
   }
 }
-@keyframes v3-pre-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 1;
-  }
+/* The pill before the call runs: the loading animation in the time's place, the pill the same width as with
+   the time in it (a hidden 00:00 holds it), so nothing moves when the clock starts (Tim, 17 Dec). */
+.v3-call-time[data-connecting] {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+.v3-call-time[data-connecting]::before {
+  content: "00:00";
+  visibility: hidden;
+}
+.v3-call-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.v3-call-loading i {
+  display: block;
+  width: 3px;
+  height: 14px;
+  background: currentColor;
+  transform-origin: center;
+  transform: scaleY(0.2);
+  animation: v3-pre-wave 1s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .v3-incall-pre-wave i {
+  .v3-call-loading i {
     animation: none;
-    transform: scaleY(0.4);
+    transform: scaleY(0.5);
   }
-  .v3-incall-pre-word,
-  .v3-call-time[data-connecting] {
-    animation: none;
-  }
-}
-/* The pill before the call runs: its place for the time held, dimmed and breathing, until the clock starts. */
-.v3-call-time[data-connecting] {
-  opacity: 0.6;
-  animation: v3-pre-pulse 1.6s ease-in-out infinite;
 }
 
 /* ── chat ── */

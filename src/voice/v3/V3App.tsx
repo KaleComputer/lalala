@@ -433,14 +433,31 @@ const CallTime = memo(function CallTime({ startedAt }: { readonly startedAt: num
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, [startedAt]);
+  // Until the call runs, the pill holds the loading animation in the time's place, never the call screen's
+  // centre (Tim, 17 Dec: "the loading state in the top right, in this blue button ... not in the center").
+  if (startedAt === null) {
+    return (
+      <time className="v3-call-time" data-v3-call-time="" data-connecting="" aria-label="Connecting">
+        <span className="v3-call-loading" data-v3-call-loading="" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, index) => (
+            <i key={index} style={{ animationDelay: `${index * 0.12}s` }} />
+          ))}
+        </span>
+      </time>
+    );
+  }
   return (
-    <time className="v3-call-time" data-v3-call-time="" data-connecting={startedAt === null ? "" : undefined}>
-      {startedAt === null ? "--:--" : callClock(now - startedAt)}
+    <time className="v3-call-time" data-v3-call-time="">
+      {callClock(now - startedAt)}
     </time>
   );
 });
 
-/** The call view from the tap until the call's code and the engine are there: "connecting", no time (Tim, 15 Dec). */
+/**
+ * The call view from the tap until the call's code and the engine are there: the call's screen, empty, no time
+ * (Tim, 15 Dec). Its loading animation is in the top bar's pill; the centre is only ever the engine's own room
+ * (Tim, 17 Dec: "in the center, we already have the awesome animations that I designed").
+ */
 function CallConnecting() {
   return (
     <section
@@ -455,14 +472,6 @@ function CallConnecting() {
       <span className="v3-incall-pre-sr" role="status">
         CONNECTING
       </span>
-      <div className="v3-incall-pre-live" aria-hidden="true">
-        <span className="v3-incall-pre-wave">
-          {Array.from({ length: 9 }, (_, index) => (
-            <i key={index} style={{ animationDelay: `${index * 0.09}s` }} />
-          ))}
-        </span>
-        <span className="v3-incall-pre-word">Connecting</span>
-      </div>
     </section>
   );
 }
