@@ -9,7 +9,14 @@ import { type OpenThread, closeThread, isBackToBrain, openThreadNow, sendToOpenT
 import type { VoiceFileRef } from "../VoiceInput";
 import type { CallActions, CallRuntimeState } from "./CallRuntime";
 import { Chat } from "./Chat";
-import { dropRestored, hasStoredOutbox, hasStoredRecordings, holdTypedWords, sendRestored } from "./chatOutbox";
+import {
+  dropRestored,
+  hasRestoredRecordings,
+  hasStoredOutbox,
+  hasStoredRecordings,
+  holdTypedWords,
+  sendRestored,
+} from "./chatOutbox";
 import type { ChatSendStatus } from "./chatSend";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { markdownReady } from "./Markdown";
@@ -73,6 +80,8 @@ const readAutoStart = () => {
 
 const IDLE_CALL: CallRuntimeState = { live: false, connected: false, starting: false, compacting: false, heldMessage: null };
 const CONNECT_GIVE_UP_MS = 25_000;
+// Restored recordings still sound (speech out of reach) are tried again this often.
+const RESTORED_RETRY_MS = 30_000;
 const IDLE_SEND: ChatSendStatus = { heldMessage: null, compacting: false };
 
 /**
@@ -177,6 +186,33 @@ export function V3App() {
   useEffect(() => {
     if (hasStoredOutbox()) void ensureSendDriver().then((mod) => mod.drainTypedOutbox());
   }, [ensureSendDriver]);
+
+  // Restored recordings show as their words, not "A recording" (17 Dec: two held during the NetBird outage):
+  // transcribed on this device once the page loads, and again when it comes back to the front, goes online,
+  // or every RESTORED_RETRY_MS while one waits. Nothing sends: they still wait for Send or Drop.
+  const callLoadedRef = useRef(callLoaded);
+  callLoadedRef.current = callLoaded;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- transcribes recordings a reload left in the outbox (localStorage, outside React) when speech can be reached
+  useEffect(() => {
+    const show = () => {
+      if (!hasRestoredRecordings()) return;
+      void import("../restoredRecordings")
+        .then((mod) => mod.showRestoredRecordings(() => callLoadedRef.current))
+        .catch(() => {});
+    };
+    show();
+    const timer = window.setInterval(show, RESTORED_RETRY_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") show();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", show);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", show);
+    };
+  }, []);
 
   // The call failed to load: the chat sends the typed words meanwhile, and the boundary tries again.
   const onCallCrash = useCallback(() => {

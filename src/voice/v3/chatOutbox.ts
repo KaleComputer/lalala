@@ -157,9 +157,14 @@ export function hasStoredOutbox(): boolean {
   return readStored().length > 0;
 }
 
-/** This page's own held recordings (a restored one waits for Send before anything transcribes it). */
+/** This page's own held recordings (they load the call; a restored one is only transcribed to show its words). */
 export function hasStoredRecordings(): boolean {
   return readStored().some((entry) => entry.recording !== null && ownHeld(entry));
+}
+
+/** Restored recordings with no words yet (restoredRecordings.ts turns them into words on show). */
+export function hasRestoredRecordings(): boolean {
+  return readStored().some((entry) => entry.recording !== null && restoredHeld(entry));
 }
 
 /**

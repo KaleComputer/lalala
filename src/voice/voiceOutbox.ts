@@ -490,7 +490,8 @@ export function fillRecording(id: string, text: string | null): void {
   const journal = readJournal();
   const outbox = readOutbox();
   const words = outbox.find((entry) => entry.id === id);
-  if (words === undefined) return;
+  // Already words (a restored recording shown as text, then sent): nothing to fill twice.
+  if (words === undefined || words.recording === null) return;
   write(
     outbox.map((entry) => (entry.id === id ? { ...entry, text, recording: null } : entry)),
     {
@@ -507,6 +508,66 @@ export function fillRecording(id: string, text: string | null): void {
   void dropStored("audio", id);
   refresh();
   void flushJournal();
+}
+
+let fillingRestored = false;
+/** Restored recordings whose transcript had no words: they stay a recording, and this page doesn't try them again. */
+const wordlessRestored = new Set<string>();
+
+/** Restored recordings this page can still turn into words on show. */
+export const restoredRecordingsToShow = (): ReadonlyArray<HeldWords> =>
+  held.filter((words) => words.recording !== null && restoredHeld(words) && !wordlessRestored.has(words.id));
+
+/**
+ * Restored recordings (an earlier page held them as sound when speech-to-text failed) become their words on
+ * show, so the chat never shows just "A recording" (17 Dec: two held during the NetBird outage stayed sound
+ * until a tap on Send). They stay restored: still only Send or Drop sends them. `hear` transcribes one;
+ * null or empty: no words of his, and it stays a recording. A failure stops here; the next try starts over.
+ */
+export async function transcribeRestored(
+  hear: (audio: Int16Array, info: HeldAudioInfo) => Promise<string | null>,
+): Promise<void> {
+  if (fillingRestored) return;
+  fillingRestored = true;
+  try {
+    await outboxReady;
+    for (const words of restoredRecordingsToShow()) {
+      const recording = words.recording;
+      if (recording === null) continue;
+      const audio = await recordingAudio(words.id);
+      if (audio === null) {
+        wordlessRestored.add(words.id);
+        continue;
+      }
+      let text: string | null;
+      try {
+        text = await hear(audio, recording.info);
+      } catch (error) {
+        voiceLog("system", "transcript.restored-failed", {
+          id: words.id,
+          message: error instanceof Error ? error.message.slice(0, 200) : String(error),
+        });
+        break;
+      }
+      // A tap on Send (the call transcribes it) or Drop while this ran: that decides.
+      const now = held.find((entry) => entry.id === words.id);
+      if (now === undefined || now.recording === null || !restoredHeld(now)) continue;
+      if (text === null || text.trim() === "") {
+        wordlessRestored.add(words.id);
+        voiceLog("system", "transcript.restored-wordless", { id: words.id, audioMs: recording.ms });
+        continue;
+      }
+      voiceLog("user", "transcript.restored", {
+        id: words.id,
+        text,
+        audioMs: recording.ms,
+        heldMs: Date.now() - words.at,
+      });
+      fillRecording(words.id, text);
+    }
+  } finally {
+    fillingRestored = false;
+  }
 }
 
 /** One more transcript of the recording failed. */
