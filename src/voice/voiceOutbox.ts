@@ -4,6 +4,7 @@ import { newCommandId, newMessageId, randomUUID } from "~/lib/ids";
 import type { HeldAudioInfo } from "./speech";
 import type { VoiceFileRef } from "./VoiceInput";
 import { joinedText } from "./coalesce";
+import { ownHeld, pageSession, restoredHeld } from "./heldSession";
 import { REQUEST_TIMEOUT_MS } from "./voiceErrors";
 import { voiceLog } from "./voiceLog";
 
@@ -35,6 +36,13 @@ export type HeldWords = {
   readonly recording: HeldRecording | null;
   /** Words joined into these (mergeWords): the journal hears they arrived when these do. */
   readonly merged?: ReadonlyArray<string>;
+  /**
+   * The page load that held them (heldSession). Only that page sends them on its own; words another
+   * page left (a reload, a restored tab) wait for a tap on Send or Drop, whatever their age.
+   */
+  readonly session?: string;
+  /** When a tap on Send made restored words this page's own (they keep `at`, when they were said). */
+  readonly adoptedAt?: number;
 };
 
 export type HeldRecording = {
@@ -119,6 +127,8 @@ function parseOutbox(raw: string | null): ReadonlyArray<Stored> {
               pictures: typeof entry.pictures === "number" ? entry.pictures : 0,
               recording: parseRecording(entry.recording),
               merged: strings(entry.merged),
+              ...(typeof entry.session === "string" ? { session: entry.session } : {}),
+              ...(typeof entry.adoptedAt === "number" ? { adoptedAt: entry.adoptedAt } : {}),
             },
           ]
         : [],
@@ -337,6 +347,7 @@ export function holdWords(
     unheard,
     pictures: images.length,
     recording: null,
+    session: pageSession(),
   };
   if (images.length > 0) {
     pictures.set(words.id, images);
@@ -428,6 +439,7 @@ export function holdRecording(audio: Int16Array, info: HeldAudioInfo, sampleRate
     unheard: [],
     pictures: 0,
     recording: { ms: Math.round((audio.length / sampleRate) * 1000), info, tries: 0 },
+    session: pageSession(),
   };
   // A copy of just this utterance: the view's buffer is the whole growing recording buffer.
   const sound = audio.slice();
@@ -510,6 +522,44 @@ export function recordingFailed(id: string): void {
   refresh();
 }
 
+/**
+ * Restored words (left by an earlier page or another tab) become this page's own on a tap on Send: they go
+ * now, in their place in line. They keep when they were said; adoptedAt times the bar's held notice.
+ */
+export function adoptWords(id: string): HeldWords | undefined {
+  const outbox = readOutbox();
+  const words = outbox.find((entry) => entry.id === id);
+  if (words === undefined) return undefined;
+  if (!ownHeld(words)) {
+    write(
+      outbox.map((entry) => (entry.id === id ? { ...entry, session: pageSession(), adoptedAt: Date.now() } : entry)),
+      readJournal(),
+    );
+    voiceLog("user", "outbox.sent-restored", {
+      id,
+      text: words.text,
+      recording: words.recording !== null,
+      heldMs: Date.now() - words.at,
+    });
+    refresh();
+  }
+  return held.find((entry) => entry.id === id);
+}
+
+/** A tap on Drop: the words (and their pictures or recording) leave the outbox unsent. */
+export function dropWords(id: string): void {
+  const words = readOutbox().find((entry) => entry.id === id);
+  if (words === undefined) return;
+  voiceLog("user", "outbox.dropped", {
+    id,
+    text: words.text,
+    recording: words.recording !== null,
+    heldMs: Date.now() - words.at,
+  });
+  if (words.pictures > 0) void dropStored("pictures", id);
+  releaseWords(id, false);
+}
+
 /** Resolves once the pictures of words a reload left are back (or gave up), so they go with their words. */
 export let outboxReady: Promise<void> = Promise.resolve();
 
@@ -527,7 +577,14 @@ if (typeof window !== "undefined") {
     // No sessionStorage: nothing to move.
   }
   refresh();
-  if (held.length > 0) voiceLog("system", "outbox.restored", { held: held.length });
+  // Everything here now was left by an earlier page: it waits for Send or Drop, never goes on its own.
+  if (held.length > 0) {
+    voiceLog("system", "outbox.restored", {
+      held: held.length,
+      waiting: held.filter(restoredHeld).length,
+      oldestMs: Date.now() - Math.min(...held.map((words) => words.at)),
+    });
+  }
   outboxReady = Promise.race([
     restorePictures(),
     new Promise<void>((resolve) => window.setTimeout(resolve, PICTURES_WAIT_MS)),

@@ -66,6 +66,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("every held word is journaled on disk until its thread takes it (scripts/transcripts)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/transcripts/check.test.mjs"]);
 
+step("held words never go on their own after a reload or a restored tab: Send or Drop decides (scripts/held-session)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/held-session/check.test.mjs"]);
+
 step("words close together go as one message, followed-up replies never play (scripts/coalesce)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/coalesce/check.test.mjs"]);
 

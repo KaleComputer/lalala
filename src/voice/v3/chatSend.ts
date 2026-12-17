@@ -15,6 +15,7 @@ import {
   voiceErrorText,
   withTimeout,
 } from "../voiceErrors";
+import { heldSince, nextTypedToSend, ownHeldWords } from "../heldSession";
 import { checkLink, linkIsDown, markLinkDown, onLinkUp } from "../voiceLink";
 import { voiceLog } from "../voiceLog";
 import {
@@ -73,7 +74,8 @@ function computeStatus(): ChatSendStatus {
   const ctx = state.context;
   const compacting =
     ctx?.compacting === true || (compactSentAt !== null && (ctx?.compactedAt ?? 0) < compactSentAt);
-  const held = heldWords();
+  // Restored words wait in the chat for Send or Drop: they are no held send for the bar.
+  const held = ownHeldWords(heldWords());
   const heldCount = held.length;
   const hasRecording = held.some((w) => w.recording !== null);
   const heldMessage =
@@ -112,7 +114,8 @@ export function subscribeChatSendStatus(listener: () => void): () => void {
 
 function scheduleHeldTimer() {
   window.clearTimeout(heldTimer);
-  const oldest = heldWords()[0]?.at ?? null;
+  const first = ownHeldWords(heldWords())[0];
+  const oldest = first === undefined ? null : heldSince(first);
   if (oldest === null) {
     heldLong = false;
     notifyStatus();
@@ -133,14 +136,14 @@ function scheduleHeldTimer() {
 }
 
 function scheduleRetryLoop() {
-  if (heldWords().length === 0) {
+  if (ownHeldWords(heldWords()).length === 0) {
     window.clearInterval(retryTimer);
     retryTimer = 0;
     return;
   }
   if (retryTimer !== 0) return;
   retryTimer = window.setInterval(() => {
-    if (callRuntimeOwnsOutbox || heldWords().length === 0) {
+    if (callRuntimeOwnsOutbox || ownHeldWords(heldWords()).length === 0) {
       window.clearInterval(retryTimer);
       retryTimer = 0;
       return;
@@ -302,7 +305,8 @@ export async function drainTypedOutbox(): Promise<void> {
     await outboxReady;
     let tries = 0;
     while (!callRuntimeOwnsOutbox) {
-      const next = heldWords().find((w) => w.recording === null);
+      // Only this page's own words go on their own; restored ones wait for a tap (heldSession).
+      const next = nextTypedToSend(heldWords());
       if (next === undefined) break;
       if (linkIsDown()) break;
       // A compaction that never answers (a dead link) must not hold the words: the send finds out.

@@ -1734,3 +1734,26 @@
   outline: 2px solid var(--v3-cyan);
   outline-offset: 2px;
 }
+/* Words an earlier page left (a reload, a restored tab): they never go on their own; Send or Drop decides. */
+.v3-me[data-pending="restored"] .v3-meta {
+  color: var(--v3-yellow);
+}
+.v3-restored {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.v3-restored button {
+  font: 500 13px/1 var(--v3-fm);
+  padding: 8px 14px;
+  min-height: 32px;
+  color: var(--v3-ink);
+  background: var(--v3-plate);
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+.v3-restored button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

@@ -8,6 +8,7 @@
 import type { AgentThreadRef, ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
 import { type AudioClip, EMPTY_AUDIO, replyAudio } from "../audioTags";
 import { chatReplyText } from "../chatText";
+import { restoredText } from "../heldSession";
 
 export type CardRef = { readonly id: string; readonly title: string };
 
@@ -18,8 +19,11 @@ export type ChatEntry =
       readonly at: number;
       readonly text: string;
       readonly attachments: ReadonlyArray<ChatAttachmentRef>;
-      /** Still in the outbox: on its way, or held (offline, or failing). */
-      readonly pending: null | "sending" | "held";
+      /**
+       * Still in the outbox: on its way, held (offline, or failing), or restored: left by an earlier page,
+       * it waits for a tap on Send or Drop and never goes on its own (heldSession).
+       */
+      readonly pending: null | "sending" | "held" | "restored";
       /** Pictures still on this device (outbox words): object URLs made by the view. */
       readonly localImages?: ReadonlyArray<File>;
       /** Where the words came from when not this page or T3: a Telegram message. */
@@ -71,6 +75,8 @@ export type PendingWords = {
   readonly recording: unknown;
   /** Delivered, waiting for T3's own copy (the chat shows it as sending until that row comes). */
   readonly sent?: boolean;
+  /** Left by an earlier page or another tab: shown with Send and Drop, never sent on its own. */
+  readonly restored?: boolean;
 };
 
 type Trigger = { readonly kind?: string };
@@ -263,7 +269,7 @@ const callCache = new WeakMap<CallRecord, { readonly turns: number; readonly sta
 const CALL_REPLY_GRACE_MS = 60_000;
 const heldCache = new WeakMap<
   PendingWords,
-  { readonly pending: "sending" | "held"; readonly entry: Extract<ChatEntry, { kind: "user" }> }
+  { readonly pending: "sending" | "held" | "restored"; readonly entry: Extract<ChatEntry, { kind: "user" }> }
 >();
 const dayEntryCache = new Map<string, Extract<ChatEntry, { kind: "day" }>>();
 let lastSinceEntry: Extract<ChatEntry, { kind: "since" }> | null = null;
@@ -338,14 +344,17 @@ function getCallEntries(call: CallRecord, turns: number): { readonly start: Call
   return next;
 }
 
-function getHeldEntry(words: PendingWords, pending: "sending" | "held"): Extract<ChatEntry, { kind: "user" }> {
+function getHeldEntry(
+  words: PendingWords,
+  pending: "sending" | "held" | "restored",
+): Extract<ChatEntry, { kind: "user" }> {
   const cached = heldCache.get(words);
   if (cached !== undefined && cached.pending === pending) return cached.entry;
   const entry: Extract<ChatEntry, { kind: "user" }> = {
     kind: "user",
     id: `held:${words.id}`,
     at: words.at,
-    text: words.text,
+    text: pending === "restored" ? restoredText(words) : words.text,
     attachments: EMPTY_ATTACHMENTS,
     pending,
     localImages: words.images,
@@ -510,8 +519,13 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
     for (let i = 0; i < input.held.length; i += 1) {
       const words = input.held[i]!;
       if (onThread.has(words.messageId)) continue;
-      if (words.text.trim() === "" && words.images.length === 0) continue;
-      const pending = !words.sent && (input.heldLong || words.recording !== null) ? "held" : "sending";
+      const restored = words.restored === true && words.sent !== true;
+      if (!restored && words.text.trim() === "" && words.images.length === 0) continue;
+      const pending = restored
+        ? "restored"
+        : !words.sent && (input.heldLong || words.recording !== null)
+          ? "held"
+          : "sending";
       entries.push(getHeldEntry(words, pending));
     }
   }

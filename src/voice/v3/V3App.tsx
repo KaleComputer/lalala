@@ -9,7 +9,7 @@ import { type OpenThread, closeThread, isBackToBrain, openThreadNow, sendToOpenT
 import type { VoiceFileRef } from "../VoiceInput";
 import type { CallActions, CallRuntimeState } from "./CallRuntime";
 import { Chat } from "./Chat";
-import { hasStoredOutbox, hasStoredRecordings, holdTypedWords } from "./chatOutbox";
+import { dropRestored, hasStoredOutbox, hasStoredRecordings, holdTypedWords, sendRestored } from "./chatOutbox";
 import type { ChatSendStatus } from "./chatSend";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { markdownReady } from "./Markdown";
@@ -171,9 +171,9 @@ export function V3App() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- watches the bridge's rows (outside React) for new open-thread tags
   useEffect(() => followBrainOpenThread(), []);
 
-  // Typed words a reload left in the outbox go now, even past held recordings and while the call
-  // loads (it takes the outbox over once it runs). 9 Dec: held recordings loaded the call, and with
-  // the chat's sender skipped, words typed on the phone at 7:58 waited until 18:07.
+  // Words a reload left in the outbox never go on their own (17 Dec: a restored iPhone tab sent three
+  // messages from the day before): the chat shows them with Send and Drop (heldSession). The sender
+  // still loads, so it logs what was restored and has the outbox once a tap sends them.
   useEffect(() => {
     if (hasStoredOutbox()) void ensureSendDriver().then((mod) => mod.drainTypedOutbox());
   }, [ensureSendDriver]);
@@ -277,6 +277,27 @@ export function V3App() {
     void ensureSendDriver().then((mod) => mod.retryChatHeld());
   }, [ensureSendDriver]);
 
+  // Restored words: a tap on Send makes them this page's own and they go now; a recording needs the
+  // call's speech-to-text first, so the call's code loads (without starting a call) and transcribes it.
+  const sendRestoredWords = useCallback(
+    (id: string) => {
+      void sendRestored(id).then((words) => {
+        if (words === null) return;
+        if (callActionsRef.current !== null) {
+          callActionsRef.current.retryHeld();
+          return;
+        }
+        if (words.recording && !callDown) {
+          setCallLoaded(true);
+          return;
+        }
+        void ensureSendDriver().then((mod) => mod.drainTypedOutbox());
+      });
+    },
+    [callDown, ensureSendDriver],
+  );
+  const dropRestoredWords = useCallback((id: string) => void dropRestored(id), []);
+
   const onCallStarted = useCallback(() => setStartOnReady(false), []);
   const compacting = callLoaded ? callState.compacting : sendStatus.compacting;
   const heldMessage = callLoaded && !callDown ? callState.heldMessage : sendStatus.heldMessage;
@@ -294,6 +315,8 @@ export function V3App() {
             heldMessage={heldMessage}
             onSendWords={sendWords}
             onRetryHeld={retryHeld}
+            onSendRestored={sendRestoredWords}
+            onDropRestored={dropRestoredWords}
           />
         ) : null}
         {tab === "canvas" ? (

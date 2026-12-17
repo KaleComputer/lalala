@@ -95,6 +95,7 @@ import {
   retryJournal,
   useHeldWords,
 } from "./voiceOutbox";
+import { heldSince, ownHeldWords } from "./heldSession";
 import { syncVoiceTheme } from "./voiceThemeSync";
 import { setStreamerMode } from "./streamerMode";
 import { type SendTyped, type SendTypedOptions, typedSend } from "./sendTyped";
@@ -351,7 +352,10 @@ export function useVoiceEngine({
   // The page can't reach lalala: the user's words wait in the outbox (voiceOutbox) until it can.
   const linkDown = useLinkDown();
   const signedOut = useLinkSignedOut();
-  const held = useHeldWords();
+  // Restored words (an earlier page left them) wait in the chat for Send or Drop: never sent, retried or
+  // shown on the bar from here (heldSession).
+  const everyHeld = useHeldWords();
+  const held = useMemo(() => ownHeldWords(everyHeld), [everyHeld]);
   const heldCount = held.length;
   const drainingRef = useRef(false);
   const transcribingRef = useRef(false);
@@ -600,18 +604,21 @@ export function useVoiceEngine({
     if (linkIsDown() || heldWords().length > 1) voiceLog("user", "held", { text, held: heldWords().length });
     setNotSent(false);
     // New words wait behind a held recording: try it now, speech may be back.
-    if (heldWords().some((words) => words.recording !== null)) void transcribeHeld();
+    if (ownHeldWords(heldWords()).some((words) => words.recording !== null)) void transcribeHeld();
     void drain();
     return true;
   };
 
-  /** The next held words to send: oldest first; a recording still waiting for its words holds the line. */
+  /**
+   * The next held words to send: oldest first; a recording still waiting for its words holds the line.
+   * Only this page's own: restored words wait for a tap on Send and never hold the line.
+   */
   const nextToSend = (): HeldWords | undefined => {
-    for (const words of heldWords()) {
+    for (const words of ownHeldWords(heldWords())) {
       if (words.recording === null) return words;
       const stuck =
-        (words.recording.tries >= RECORDING_STUCK_TRIES && sttWorkedAtRef.current > words.at) ||
-        Date.now() - words.at > RECORDING_HOLDS_LINE_MS;
+        (words.recording.tries >= RECORDING_STUCK_TRIES && sttWorkedAtRef.current > heldSince(words)) ||
+        Date.now() - heldSince(words) > RECORDING_HOLDS_LINE_MS;
       if (!stuck) return undefined;
     }
     return undefined;
@@ -626,9 +633,10 @@ export function useVoiceEngine({
     transcribingRef.current = true;
     try {
       await outboxReady;
-      if (!heldWords().some((words) => words.recording !== null)) return;
+      // A restored recording is transcribed only once a tap on Send made it this page's own.
+      if (!ownHeldWords(heldWords()).some((words) => words.recording !== null)) return;
       const [{ heardLater }, { transcribeAudio }] = await Promise.all([loadSpeech(), loadStt()]);
-      for (const words of heldWords()) {
+      for (const words of ownHeldWords(heldWords())) {
         const recording = words.recording;
         if (recording === null) continue;
         const audio = await recordingAudio(words.id);
@@ -676,7 +684,7 @@ export function useVoiceEngine({
    */
   const coalesceHead = async (words: HeldWords): Promise<HeldWords> => {
     if (!mergeableRef.current.has(words.id)) return words;
-    const run = () => coalescibleRun(heldWords(), mergeableRef.current);
+    const run = () => coalescibleRun(ownHeldWords(heldWords()), mergeableRef.current);
     while (waitForMore(run(), Date.now(), sessionRef.current?.userTalking ?? false)) {
       await new Promise((resolve) => window.setTimeout(resolve, COALESCE_POLL_MS));
     }
@@ -957,11 +965,12 @@ export function useVoiceEngine({
     [],
   );
 
-  // Words held before a reload go once the voice thread is known (sooner, a new thread would start).
+  // This page's own held words (and restored ones a tap on Send made its own before the call loaded) go once
+  // the voice thread is known (sooner, a new thread would start). Words a reload left wait for that tap.
   const voiceThreadKnown = voiceThread !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends words a reload or a closed tab left in the outbox (localStorage) once the thread is there
   useEffect(() => {
-    if (!voiceThreadKnown || heldWords().length === 0) return;
+    if (!voiceThreadKnown || ownHeldWords(heldWords()).length === 0) return;
     void transcribeHeld();
     void drain();
   }, [voiceThreadKnown]);
@@ -989,7 +998,7 @@ export function useVoiceEngine({
   }, [anyHeld, voiceThreadKnown]);
 
   // The oldest held words show on the bar once they've waited longer than a send takes.
-  const oldestHeldAt = held[0]?.at ?? null;
+  const oldestHeldAt = held[0] === undefined ? null : heldSince(held[0]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a browser timer: the bar shows held words only after a normal send's time
   useEffect(() => {
     setHeldLong(false);

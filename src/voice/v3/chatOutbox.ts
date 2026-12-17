@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 
 import { newCommandId, newMessageId, randomUUID } from "~/lib/ids";
 import type { VoiceFileRef } from "../VoiceInput";
+import { ownHeld, pageSession, restoredHeld } from "../heldSession";
 import type { PendingWords } from "./chatModel";
 
 const KEY = "lalala:outbox";
@@ -25,6 +26,8 @@ type StoredWord = {
   readonly unheard: ReadonlyArray<string>;
   readonly pictures: number;
   readonly recording: unknown;
+  /** The page load that held them (heldSession); voiceOutbox's fields this page doesn't read ride along. */
+  readonly session?: string;
 };
 
 type JournalShape = {
@@ -66,6 +69,8 @@ function parseStored(raw: string | null): ReadonlyArray<StoredWord> {
         typeof entry.text === "string"
       ) {
         out.push({
+          // voiceOutbox's own fields (session, adoptedAt, merged) stay when this rewrites the outbox.
+          ...entry,
           id: entry.id,
           messageId: entry.messageId,
           commandId: typeof entry.commandId === "string" ? entry.commandId : newCommandId(),
@@ -106,6 +111,7 @@ function rebuildSnapshot(): ReadonlyArray<PendingWords> {
     at: words.at,
     images: pics.get(words.id) ?? [],
     recording: words.recording,
+    ...(restoredHeld(words) ? { restored: true } : {}),
   }));
   if (awaiting.size > 0) {
     const inOutbox = new Set(stored.map((words) => words.id));
@@ -151,8 +157,24 @@ export function hasStoredOutbox(): boolean {
   return readStored().length > 0;
 }
 
+/** This page's own held recordings (a restored one waits for Send before anything transcribes it). */
 export function hasStoredRecordings(): boolean {
-  return readStored().some((entry) => entry.recording !== null);
+  return readStored().some((entry) => entry.recording !== null && ownHeld(entry));
+}
+
+/**
+ * A tap on Send under restored words: they become this page's own and go in their place in line.
+ * Resolves whether they are a recording (it needs the call's speech-to-text before it can go).
+ */
+export async function sendRestored(id: string): Promise<{ readonly recording: boolean } | null> {
+  const outbox = await import("../voiceOutbox");
+  const words = outbox.adoptWords(id);
+  return words === undefined ? null : { recording: words.recording !== null };
+}
+
+/** A tap on Drop under restored words: they leave the outbox unsent. */
+export async function dropRestored(id: string): Promise<void> {
+  (await import("../voiceOutbox")).dropWords(id);
 }
 
 const subscribe = (listener: () => void) => {
@@ -191,6 +213,7 @@ export function holdTypedWords(
     unheard: [],
     pictures: images.length,
     recording: null,
+    session: pageSession(),
   };
   if (images.length > 0) pendingPictures().set(id, images);
 

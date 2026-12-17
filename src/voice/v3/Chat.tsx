@@ -5,7 +5,9 @@ import {
   lazy,
   memo,
   Suspense,
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -17,6 +19,7 @@ import type { AgentThreadRef, ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
 import { useBrainVersion } from "../adapters/harness/paired";
 import { isAudioPath } from "../audioTags";
+import { saidWhen } from "../heldSession";
 import { openVoiceSettings } from "../settingsOpen";
 import { StreamerText } from "../streamerMode";
 import { type OpenThread, useOpenThreadLive } from "../subThread";
@@ -50,6 +53,11 @@ import {
 } from "./virtualList";
 
 const SecretAskCard = lazy(() => import("./SecretAskCard"));
+
+/** Send and Drop under restored words (left by an earlier page: they never go on their own). */
+type RestoredActions = { readonly send: (id: string) => void; readonly drop: (id: string) => void };
+const NO_RESTORED_ACTIONS: RestoredActions = { send: () => undefined, drop: () => undefined };
+const RestoredActionsContext = createContext<RestoredActions>(NO_RESTORED_ACTIONS);
 
 const selectRows = (state: BridgeState) => state.rows;
 const selectOlder = (state: BridgeState) => state.older;
@@ -86,6 +94,8 @@ export const Chat = memo(function Chat({
   heldMessage,
   onSendWords,
   onRetryHeld,
+  onSendRestored,
+  onDropRestored,
 }: {
   readonly brainThreadId: string | null;
   /**
@@ -101,6 +111,10 @@ export const Chat = memo(function Chat({
     files: ReadonlyArray<VoiceFileRef>,
   ) => boolean;
   readonly onRetryHeld: () => void;
+  /** A tap on Send under restored words (outbox id): they go now. */
+  readonly onSendRestored?: (id: string) => void;
+  /** A tap on Drop under restored words (outbox id): they leave unsent. */
+  readonly onDropRestored?: (id: string) => void;
 }) {
   const brainRows = useFrameBridge(selectRows);
   const brainOlder = useFrameBridge(selectOlder);
@@ -120,7 +134,14 @@ export const Chat = memo(function Chat({
     [everyAsk, thread],
   );
   const since = useSince();
-  const heldLong = heldMessage !== null && held.some((words) => !words.sent);
+  const heldLong = heldMessage !== null && held.some((words) => !words.sent && !words.restored);
+  const restoredActions = useMemo<RestoredActions>(
+    () =>
+      onSendRestored === undefined || onDropRestored === undefined
+        ? NO_RESTORED_ACTIONS
+        : { send: onSendRestored, drop: onDropRestored },
+    [onSendRestored, onDropRestored],
+  );
   const entries = useMemo(
     () =>
       chatEntries({
@@ -614,11 +635,13 @@ export const Chat = memo(function Chat({
               aria-hidden="true"
             />
           ) : null}
-          {visible.map((entry, offset) => (
-            <div key={entry.id} className="v3-row" data-v3-idx={sliceRange.start + offset}>
-              <Entry entry={entry} onOpen={setLightbox} />
-            </div>
-          ))}
+          <RestoredActionsContext.Provider value={restoredActions}>
+            {visible.map((entry, offset) => (
+              <div key={entry.id} className="v3-row" data-v3-idx={sliceRange.start + offset}>
+                <Entry entry={entry} onOpen={setLightbox} />
+              </div>
+            ))}
+          </RestoredActionsContext.Provider>
           {sliceRange.bottomPad > 0 ? (
             <div
               ref={bottomSpacerRef}
@@ -973,9 +996,49 @@ function UserMessage({
             <Icon name="send" />
           </span>
         ) : null}
-        {entry.pending === "sending" ? "Sending" : entry.pending === "held" ? "Not sent yet" : clock(entry.at)}
+        {entry.pending === "restored"
+          ? `${saidWhen(entry.at, Date.now())} · not sent`
+          : entry.pending === "sending"
+            ? "Sending"
+            : entry.pending === "held"
+              ? "Not sent yet"
+              : clock(entry.at)}
       </span>
+      {entry.pending === "restored" ? <RestoredButtons id={entry.id.replace(/^held:/, "")} /> : null}
     </div>
+  );
+}
+
+/**
+ * Restored words never go on their own (heldSession): Send makes them go now, Drop lets them go unsent.
+ * The first tap wins: both buttons stop answering until the words leave the chat or turn into a send.
+ */
+function RestoredButtons({ id }: { readonly id: string }) {
+  const actions = useContext(RestoredActionsContext);
+  const [chosen, setChosen] = useState(false);
+  return (
+    <span className="v3-restored" data-v3-restored="">
+      <button
+        type="button"
+        disabled={chosen}
+        onClick={() => {
+          setChosen(true);
+          actions.send(id);
+        }}
+      >
+        Send
+      </button>
+      <button
+        type="button"
+        disabled={chosen}
+        onClick={() => {
+          setChosen(true);
+          actions.drop(id);
+        }}
+      >
+        Drop
+      </button>
+    </span>
   );
 }
 
