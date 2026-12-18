@@ -48,6 +48,7 @@ import {
   routeRebuildCheck,
   setCallMicRate,
   trackRouteInfo,
+  unmuteContext,
 } from "./callRoute";
 import { BACKCHANNEL, isBackchannelOnly } from "./backchannel";
 import { COMPACTION_LINES, type CompactionNoticeKind } from "./compactionNotice";
@@ -239,6 +240,8 @@ function isInterruption(heard: string, spoken: ReadonlyArray<string>): boolean {
 }
 
 /** iOS's audio session: play-and-record while the mic is open, playback while it is muted. */
+const hasAudioSession = () => (navigator as { audioSession?: unknown }).audioSession !== undefined;
+
 function playAndRecord(on: boolean): void {
   const audioSession = (navigator as { audioSession?: { type: string } }).audioSession;
   if (audioSession !== undefined) audioSession.type = on ? "play-and-record" : "playback";
@@ -420,7 +423,12 @@ export class VoiceSession {
     voiceLog("voice", muted ? "mic.mute" : "mic.unmute");
     if (!muted) {
       playAndRecord(true);
-      void this.reopenMic();
+      // iOS: the mute stopped the tracks and flipped the session to playback. A mic reopened into
+      // the old context then hears pure silence (18 Dec: -117 dB on the hearing-aid route, Tim was
+      // never heard again), so the unmute rebuilds it, on a context made here inside the tap.
+      const fresh = hasAudioSession() && this.context !== null ? new AudioContext() : null;
+      if (fresh !== null) void fresh.resume().catch(() => {});
+      void this.reopenMic(fresh !== null, fresh);
       return;
     }
     this.endHeardTurn();
@@ -629,11 +637,14 @@ export class VoiceSession {
    * (Bluetooth disconnect/reconnect) or the hardware route/rate changed, rebuilds the AudioContext
    * and SpeechPlayer cleanly so iOS WebKit never stays stuck on a stale/clock-drifted context.
    */
-  private async reopenMic(rebuildContext = false): Promise<void> {
+  private async reopenMic(rebuildContext = false, premade: AudioContext | null = null): Promise<void> {
     const context = this.context;
     const windCut = this.windCut;
     const generation = this.callGeneration;
-    if (context === null || windCut === null) return;
+    if (context === null || windCut === null) {
+      if (premade !== null) void premade.close().catch(() => {});
+      return;
+    }
     this.reopening = true;
     try {
       const stream = await this.openMic();
@@ -652,7 +663,14 @@ export class VoiceSession {
       });
       let nextContext = context;
       if (shouldCheck) {
-        nextContext = await matchHardwareContext(context, initialInfo.trackRate, forceRebuild);
+        nextContext = await matchHardwareContext(
+          context,
+          initialInfo.trackRate,
+          forceRebuild,
+          premade === null
+            ? undefined
+            : () => unmuteContext(premade, initialInfo.trackRate, () => new AudioContext()),
+        );
         if (this.callGeneration !== generation || this.context !== context || this.stream === null || this.muted) {
           if (nextContext !== context) void nextContext.close().catch(() => {});
           for (const track of stream.getTracks()) track.stop();
@@ -753,6 +771,7 @@ export class VoiceSession {
     } catch (cause) {
       voiceLog("system", "error", { where: "mic.reopen", message: String(cause) });
     } finally {
+      if (premade !== null && premade !== this.context) void premade.close().catch(() => {});
       this.reopening = false;
       this.pausedVisibleAt = 0;
       this.checkMic();

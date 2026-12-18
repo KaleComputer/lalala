@@ -11,6 +11,7 @@ import {
   routeRebuildCheck,
   setCallMicRate,
   trackRouteInfo,
+  unmuteContext,
 } from "../../src/voice/callRoute.ts";
 import {
   CLAUSE_GAP_S,
@@ -193,6 +194,56 @@ test("speech.ts sets audioSession play-and-record before AudioContext in start()
   assert.ok(reopenBody.includes("setCallMicRate("), "reopenMic() must update callMicRate");
   assert.ok(reopenBody.includes("createAudioGraph("), "reopenMic() must rebuild the audio graph on route change");
   assert.ok(reopenBody.includes("label: info.label") && reopenBody.includes("settings: info.settings"), "reopenMic() must log label, rate, and settings");
+});
+
+test("unmute rebuilds onto the context made in its tap, or a fresh one when the mic's rate moved", async () => {
+  const made = [];
+  const make = () => {
+    const ctx = fakeContext(48_000);
+    made.push(ctx);
+    return ctx;
+  };
+  // Same rate (or unknown): the tap's own context, nothing new made.
+  const premade = fakeContext(16_000);
+  assert.equal(unmuteContext(premade, 16_000, make), premade);
+  assert.equal(unmuteContext(premade, null, make), premade);
+  assert.equal(made.length, 0);
+  // The mic came back at another rate: the tap's context closes, a fresh one at the new rate.
+  const stale = fakeContext(16_000);
+  const fresh = unmuteContext(stale, 48_000, make);
+  assert.equal(fresh, made[0]);
+  assert.equal(stale.closed, true);
+
+  // 18 Dec, Tim's iPhone on the hearing-aid route: the old context runs at 16 kHz and the reopened
+  // mic too, yet it hears pure silence. The unmute forces the rebuild onto the tap's context.
+  const current = fakeContext(16_000);
+  const tap = fakeContext(16_000, "suspended", "running");
+  const { shouldCheck, forceRebuild } = routeRebuildCheck({
+    rebuildContext: true,
+    prevLabel: "Hoergeraet",
+    prevRate: 16_000,
+    nextLabel: "Hoergeraet",
+    nextRate: 16_000,
+    contextRate: 16_000,
+  });
+  assert.equal(shouldCheck, true);
+  const next = await matchHardwareContext(current, 16_000, forceRebuild, () => unmuteContext(tap, 16_000, make));
+  assert.equal(next, tap, "the unmute must move the call onto a new context, never the old one");
+  assert.equal(next.state, "running");
+});
+
+test("speech.ts: unmuting with an audio session (iOS) rebuilds the context, made inside the tap", () => {
+  const speech = NodeFS.readFileSync(new URL("../../src/voice/speech.ts", import.meta.url), "utf8");
+  const body = speech.slice(speech.indexOf("  setMuted(muted: boolean): void {"), speech.indexOf("  private releaseMic(): void {"));
+  const unmute = body.slice(body.indexOf("if (!muted) {"), body.indexOf("return;", body.indexOf("if (!muted) {")));
+  const sessionAt = unmute.indexOf("playAndRecord(true)");
+  const contextAt = unmute.indexOf("new AudioContext()");
+  assert.ok(sessionAt >= 0 && contextAt > sessionAt, "unmute sets play-and-record, then makes the context in the tap");
+  assert.ok(unmute.indexOf("await") === -1, "the context must be made synchronously inside the tap");
+  assert.match(unmute, /this\.reopenMic\(fresh !== null, fresh\)/, "unmute reopens with a forced rebuild onto the tap's context");
+  const reopen = speech.slice(speech.indexOf("private async reopenMic"), speech.indexOf("private openMic()"));
+  assert.ok(reopen.includes("unmuteContext(premade"), "reopenMic() rebuilds onto the premade context");
+  assert.ok(reopen.includes("premade !== this.context) void premade.close()"), "an unused premade context is closed");
 });
 
 test("splitIpaPieces keeps normal sentences intact and splits long phone sentences at clause punctuation first", () => {

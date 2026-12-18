@@ -60,6 +60,22 @@ export function routeRebuildCheck(params: {
   return { shouldCheck: forceRebuild || rateChanged, forceRebuild };
 }
 
+/**
+ * The context an unmute rebuilds onto: the one made in the unmute's tap (iOS lets only a context
+ * made inside a tap run), unless the mic came back at another rate, then a fresh one at the new rate.
+ */
+export function unmuteContext<T extends Pick<AudioContext, "sampleRate" | "state" | "close">>(
+  premade: T,
+  trackRate: number | null,
+  createContext: () => T,
+): T {
+  if ((premade.state as string) !== "closed" && (trackRate === null || trackRate === premade.sampleRate)) {
+    return premade;
+  }
+  void premade.close().catch(() => {});
+  return createContext();
+}
+
 export async function resumeContextBriefly(
   context: Pick<AudioContext, "state" | "resume">,
   timeoutMs = CONTEXT_RESUME_TIMEOUT_MS,
