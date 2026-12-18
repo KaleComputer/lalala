@@ -268,8 +268,8 @@ test("sent: the message a send command carried, flags and files aside; other com
   assert.deepEqual(sentMessage('~/.local/bin/send-me "Done, it\'s merged."', cmds), { text: "Done, it's merged.", file: false });
   assert.deepEqual(sentMessage(`send-me --quiet 'CI is red: "lint"'`, cmds), { text: 'CI is red: "lint"', file: false });
   assert.deepEqual(sentMessage('send-me "a \\"quoted\\" word" && echo ok', cmds), { text: 'a "quoted" word', file: false });
-  assert.deepEqual(sentMessage('send-me --photo /tmp/shot.png "The new chat"', cmds), { text: "The new chat", file: true });
-  assert.deepEqual(sentMessage('send-me-video /tmp/clip.mp4 "Clip"', cmds), { text: "Clip", file: true });
+  assert.deepEqual(sentMessage('send-me --photo /tmp/shot.png "The new chat"', cmds), { text: "The new chat", file: true, path: "/tmp/shot.png" });
+  assert.deepEqual(sentMessage('send-me-video /tmp/clip.mp4 "Clip"', cmds), { text: "Clip", file: true, path: "/tmp/clip.mp4" });
   assert.deepEqual(sentMessage("cd /tmp; send-me two words", cmds), { text: "two words", file: false });
   assert.equal(sentMessage('echo "send-me hi"', cmds), null, "inside another command's quotes");
   assert.equal(sentMessage('resend-me "x"', cmds), null);
@@ -877,4 +877,114 @@ test("brain focus: a new [focus:] opens its card; history, repeats and other tag
   assert.deepEqual(brainFocus.nextFocus(seen, { shell: { id: "brain-2" }, rows: [row("b1", "[focus: x]"), row("b2", "[focus: y]"), shown] }, now), { card: "blind-voice-pick", go: true });
   const focused = row("b4", "[focus: blind-voice-pick] There.");
   assert.deepEqual(brainFocus.nextFocus(seen, { shell: { id: "brain-2" }, rows: [row("b1", "[focus: x]"), row("b2", "[focus: y]"), shown, focused] }, now), { card: "blind-voice-pick", go: false });
+});
+
+test("media follows the user: the channel of their latest own message, pictures inline, none spoken", async () => {
+  const { messageChannel, channelAt, replyImages, resolveImageUrl, isLocalPath } = await import("../../src/voice/mediaRoute.ts");
+  assert.equal(messageChannel("show me the mockup\n\n[canvas: Main (id c1) · follow off · delegates: default]"), "app");
+  assert.equal(messageChannel("[telegram] send me the design"), "telegram");
+  assert.equal(messageChannel("[new topic] worker: done"), null, "a wake never moves the channel");
+  assert.equal(messageChannel(undefined), null);
+
+  const row = (type, channel, at) => ({ item: { type, channel, startedAt: new Date(at).toISOString() } });
+  const rows = [row("user_message", "app", 1_000), row("user_message", "telegram", 3_000), row("user_message", null, 4_000)];
+  assert.equal(channelAt(rows), "telegram");
+  assert.equal(channelAt(rows, 2_000), "app", "as of a reply that started before the Telegram message");
+  assert.equal(channelAt([]), null);
+
+  const reply = "Here it is. ![Home screen, new](/tmp/design/home.png) and ![web](https://cdn.example.com/x.png) ![clip](/tmp/a.mp3) ![again](/tmp/design/home.png) ![t](~/shots/t.webp)";
+  assert.deepEqual(replyImages(reply), [
+    { alt: "Home screen, new", path: "/tmp/design/home.png" },
+    { alt: "t", path: "~/shots/t.webp" },
+  ]);
+  assert.equal(resolveImageUrl("/tmp/design/home.png"), "/__lalala/image?path=%2Ftmp%2Fdesign%2Fhome.png");
+  assert.equal(resolveImageUrl("file:///tmp/a%20b.jpg"), "/__lalala/image?path=%2Ftmp%2Fa%20b.jpg");
+  assert.equal(resolveImageUrl("https://cdn.example.com/x.png"), "https://cdn.example.com/x.png");
+  assert.equal(resolveImageUrl("/tmp/notes.txt"), "", "only pictures");
+  assert.equal(resolveImageUrl("/tmp/icon.svg"), "", "never svg");
+  assert.equal(isLocalPath("/__lalala/image?path=x"), false);
+
+  // The chat keeps the picture for markdown; speech never says it, the words around it stay.
+  assert.equal(chatReplyText("Done. ![Home screen](/tmp/home.png)"), "Done. ![Home screen](/tmp/home.png)");
+  assert.equal(speakableText("Here is the new home screen. ![Home screen, new](/tmp/home.png)"), "Here is the new home screen.");
+  assert.equal(speakableText("See [the doc](https://example.com)."), "See the doc.");
+  // The built-in brief says so, for every user.
+  const brain = NodeFS.readFileSync(new URL("../../src/voice/brain.md", import.meta.url), "utf8");
+  assert.match(brain, /Media follows the user\./);
+  assert.match(brain, /never to two channels/);
+  assert.match(brain, /!\[what it shows\]\(\/absolute\/path\/picture\.png\)/);
+});
+
+test("media follows the user: the server sends a reply's pictures to Telegram only when the user last wrote from there", async () => {
+  const { createMediaSend, mediaCommand, localFile } = await import("../../vite/mediaSend.mjs");
+  assert.equal(mediaCommand(""), null);
+  assert.deepEqual(mediaCommand("  /opt/bin/send-me   --photo "), ["/opt/bin/send-me", "--photo"]);
+  assert.equal(localFile("file:///tmp/a%20b.png", "/w"), "/tmp/a b.png");
+  assert.equal(localFile("shots/x.png", "/w"), "/w/shots/x.png");
+
+  const t = (ms) => new Date(ms).toISOString();
+  const user = (id, channel, at) => ({ item: { id, type: "user_message", channel, parentItemId: null, startedAt: t(at), updatedAt: t(at) } });
+  const reply = (id, text, at, streaming = false) => ({
+    item: { id, type: "assistant_message", text, streaming, parentItemId: null, startedAt: t(at), updatedAt: t(at + 500) },
+  });
+  const runs = [];
+  const media = createMediaSend({ command: ["/opt/bin/send-me", "--photo"], workspaceRoot: "/w", startedAt: 10_000, run: (file, args) => runs.push([file, ...args]) });
+  assert.equal(media.configured, true);
+
+  const rows = [
+    reply("old", "![old](/tmp/old.png)", 1_000),
+    user("u1", "app", 11_000),
+    reply("r1", "Here. ![Home](/tmp/home.png)", 12_000),
+  ];
+  media.take(rows);
+  assert.deepEqual(runs, [], "answered in the app: the chat shows it, nothing goes to Telegram; an old reply never goes");
+
+  rows.push(user("u2", "telegram", 13_000), reply("r2", "Sent. ![Home v2](/tmp/home2.png) ![Menu](/tmp/menu.jpg)", 14_000, true));
+  media.take(rows);
+  assert.deepEqual(runs, [], "never while the reply still streams");
+  rows[4] = reply("r2", "Sent. ![Home v2](/tmp/home2.png) ![Menu](/tmp/menu.jpg)", 14_000);
+  rows.push(user("wake", null, 15_000), reply("r3", "Results are in, nothing to show.", 15_500));
+  media.take(rows);
+  media.take(rows);
+  assert.deepEqual(runs, [
+    ["/opt/bin/send-me", "--photo", "/tmp/home2.png", "Home v2"],
+    ["/opt/bin/send-me", "--photo", "/tmp/menu.jpg", "Menu"],
+  ], "each picture once, to Telegram; a wake doesn't move the channel");
+  assert.equal(media.channel(rows), "telegram");
+
+  rows.push(user("u3", "app", 16_000), reply("r4", "![Back](/tmp/back.png)", 17_000));
+  media.take(rows);
+  assert.equal(runs.length, 2, "back in the app: stays in the chat");
+
+  const unset = createMediaSend({ command: null, startedAt: 0, run: () => assert.fail("no command, nothing runs") });
+  unset.take(rows);
+});
+
+test("image route: serves pictures, never other files, svg or files outside the roots", async () => {
+  const { resolveImageFile, serveImageFile } = await import("../../vite/audioFile.mjs");
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lalala-image-"));
+  const png = NodePath.join(dir, "shot.png");
+  NodeFS.writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]));
+  NodeFS.writeFileSync(NodePath.join(dir, "x.svg"), "<svg/>");
+  NodeFS.writeFileSync(NodePath.join(dir, "a.mp3"), "ID3");
+  assert.equal(resolveImageFile(NodePath.join(dir, "x.svg"), { allowedRoots: [dir] }).status, 403);
+  assert.equal(resolveImageFile(NodePath.join(dir, "a.mp3"), { allowedRoots: [dir] }).status, 403);
+  assert.equal(resolveImageFile(png, { allowedRoots: [NodePath.join(dir, "sub")] }).status, 403);
+  assert.equal(resolveImageFile(NodePath.join(dir, "missing.png"), { allowedRoots: [dir] }).status, 404);
+
+  const server = NodeHttp.createServer((req, res) => serveImageFile(req, res, { allowedRoots: [dir] }));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  try {
+    const ok = await fetch(`http://127.0.0.1:${port}/__lalala/image?path=${encodeURIComponent(png)}`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get("content-type"), "image/png");
+    assert.equal(ok.headers.get("x-content-type-options"), "nosniff");
+    assert.equal((await ok.arrayBuffer()).byteLength, 10);
+    const svg = await fetch(`http://127.0.0.1:${port}/__lalala/image?path=${encodeURIComponent(NodePath.join(dir, "x.svg"))}`);
+    assert.equal(svg.status, 403);
+  } finally {
+    server.close();
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -48,6 +48,8 @@ import {
 import { chatUserText } from "../src/voice/chatText.ts";
 import { agentThreadsOf, slimProviders } from "../src/voice/adapters/harness/rows.ts";
 import { sentMessage } from "../src/voice/sentCommand.ts";
+import { messageChannel } from "../src/voice/mediaRoute.ts";
+import { createMediaSend } from "./mediaSend.mjs";
 
 const PREFIX = "/__lalala/t3";
 const MAX_ROWS = 400;
@@ -80,6 +82,11 @@ const sentOf = (item) =>
 const slim = (visibility, item, texts) => ({
   visibility,
   item: {
+    // Where the user's own message came from (this app or a bridge): media follows them (vite/mediaSend.mjs).
+    channel:
+      item.type === "user_message"
+        ? messageChannel(item.text || (item.textOmitted ? (texts?.get(item.messageId) ?? "") : ""))
+        : null,
     agentThreads: agentThreadsOf(item),
     sent: sentOf(item),
     id: item.id,
@@ -302,6 +309,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
     sent: (at) => setInbox({ ...state.inbox, digestAt: at }),
   });
   const inboxView = () => ({ ...state.inbox, digest: digest.configured });
+  const media = createMediaSend({ workspaceRoot });
   function setInbox(next) {
     if (next === state.inbox) return;
     state.inbox = next;
@@ -350,6 +358,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
       takeInbox();
       takeTopics();
     }
+    if (row.item.type === "assistant_message" && !row.item.streaming) media.take(state.rows.values());
   }
 
   async function connect() {
@@ -408,6 +417,7 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
               state.error = null;
               takeInbox();
               takeTopics();
+              media.take(state.rows.values());
               broadcast(hello());
             } else if (chunk.kind === "event") {
               const { type, payload } = chunk.event;
@@ -905,6 +915,11 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
               json(res, 200, state.topics);
             })
             .catch((error) => json(res, 400, { error: error.message }));
+          return;
+        }
+        // Where the user last wrote from ("app", "telegram" or null): media goes there (src/voice/mediaRoute.ts).
+        if (path === `${PREFIX}/channel` && req.method === "GET") {
+          json(res, 200, { channel: media.channel(state.rows.values()), mediaCommand: media.configured });
           return;
         }
         if (path === `${PREFIX}/settings` && req.method === "GET") {

@@ -1086,6 +1086,13 @@ function SentMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind: "se
           </p>
         ) : null}
       </div>
+      {entry.picture ? (
+        <div className="v3-md">
+          <a className="v3-md-pic" href={entry.picture} target="_blank" rel="noopener noreferrer" draggable={false} data-v3-link="">
+            <img src={entry.picture} alt={entry.text || "picture"} loading="lazy" decoding="async" draggable={false} data-v3-md-img="" />
+          </a>
+        </div>
+      ) : null}
       <span className="v3-meta">{clock(entry.at)}</span>
     </div>
   );

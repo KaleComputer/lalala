@@ -5,6 +5,7 @@
  * order. Agents and outside wakes are not in it: they live in the Agents tab. Pure (no React, no DOM) with structural-sharing caches so streaming frames
  * only allocate for the single changed row and React.memo skips every unchanged message.
  */
+import { isImagePath, resolveImageUrl } from "../mediaRoute";
 import type { AgentThreadRef, ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
 import { type AudioClip, EMPTY_AUDIO, replyAudio } from "../audioTags";
 import { chatReplyText } from "../chatText";
@@ -48,6 +49,8 @@ export type ChatEntry =
       readonly text: string;
       /** A file went with it. */
       readonly file: boolean;
+      /** The picture that went, as a URL the chat can show (media follows the user, mediaRoute.ts). */
+      readonly picture?: string;
     }
   | {
       /** A call's two lines: "Call started" before its first message, "Call ended" after its last. */
@@ -323,7 +326,8 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
       }
     }
   } else if (item.type === "command_execution" && item.sent) {
-    entry = { kind: "sent", id: item.id, at, text: item.sent.text, file: item.sent.file };
+    const picture = item.sent.path && isImagePath(item.sent.path) ? resolveImageUrl(item.sent.path) : "";
+    entry = { kind: "sent", id: item.id, at, text: item.sent.text, file: item.sent.file, ...(picture ? { picture } : {}) };
   } else if (item.type === "compaction") {
     entry = { kind: "compaction", id: item.id, at, running: false };
   }

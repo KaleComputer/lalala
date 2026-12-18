@@ -1,4 +1,6 @@
-// Local audio file route (`/__lalala/audio?path=...`) for inline chat audio players.
+// Local audio file route (`/__lalala/audio?path=...`) for inline chat audio players, and its
+// picture twin (`/__lalala/image?path=...`) for the brain's inline chat pictures (media follows the
+// user, src/voice/mediaRoute.ts): png, jpeg, gif, webp and avif only, never svg (it could run script).
 // Strictly allows recognized audio extensions inside safe local roots (user home, temp dir,
 // workspace or cards folder) and supports HTTP Range requests (`206 Partial Content`) so
 // Safari/iOS and Chrome can scrub without loading whole files into memory.
@@ -22,6 +24,20 @@ const AUDIO_MIME = {
 
 const MAX_AUDIO_FILE_BYTES = 128 * 1024 * 1024;
 
+const IMAGE_MIME = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+};
+
+const MAX_IMAGE_FILE_BYTES = 48 * 1024 * 1024;
+
+const AUDIO = { mimes: AUDIO_MIME, maxBytes: MAX_AUDIO_FILE_BYTES, what: "audio" };
+const IMAGE = { mimes: IMAGE_MIME, maxBytes: MAX_IMAGE_FILE_BYTES, what: "image" };
+
 function real(dir) {
   try {
     return NodeFS.realpathSync(dir);
@@ -39,9 +55,19 @@ function isInside(root, file) {
  * Resolves and validates a requested local audio path.
  * Returns `{ file, mime, size, mtimeMs }` on success, or `{ status, error }`.
  */
-export function resolveAudioFile(rawPath, { workspaceRoot, cardsDir, allowedRoots } = {}) {
+export function resolveAudioFile(rawPath, options = {}) {
+  return resolveLocalFile(rawPath, options, AUDIO);
+}
+
+/** Resolves and validates a requested local picture path, as resolveAudioFile does for audio. */
+export function resolveImageFile(rawPath, options = {}) {
+  return resolveLocalFile(rawPath, options, IMAGE);
+}
+
+function resolveLocalFile(rawPath, { workspaceRoot, cardsDir, allowedRoots } = {}, kind) {
+  const { mimes, maxBytes, what } = kind;
   if (typeof rawPath !== "string" || rawPath.trim() === "" || rawPath.includes("\0")) {
-    return { status: 400, error: "missing audio path" };
+    return { status: 400, error: `missing ${what} path` };
   }
   let target = rawPath.trim();
   if (target.startsWith("file://")) target = target.slice("file://".length);
@@ -55,12 +81,12 @@ export function resolveAudioFile(rawPath, { workspaceRoot, cardsDir, allowedRoot
   try {
     resolved = NodeFS.realpathSync(target);
   } catch {
-    return { status: 404, error: "audio file not found" };
+    return { status: 404, error: `${what} file not found` };
   }
 
   const ext = NodePath.extname(resolved).toLowerCase();
-  const mime = AUDIO_MIME[ext];
-  if (!mime) return { status: 403, error: "unsupported audio type" };
+  const mime = mimes[ext];
+  if (!mime) return { status: 403, error: `unsupported ${what} type` };
 
   const roots = (
     allowedRoots ?? [
@@ -73,18 +99,18 @@ export function resolveAudioFile(rawPath, { workspaceRoot, cardsDir, allowedRoot
   ).map(real);
 
   if (!roots.some((root) => isInside(root, resolved))) {
-    return { status: 403, error: "audio path outside allowed roots" };
+    return { status: 403, error: `${what} path outside allowed roots` };
   }
 
   let stat;
   try {
     stat = NodeFS.statSync(resolved);
   } catch {
-    return { status: 404, error: "audio file not found" };
+    return { status: 404, error: `${what} file not found` };
   }
-  if (!stat.isFile()) return { status: 404, error: "audio file not found" };
-  if (stat.size <= 0 || stat.size > MAX_AUDIO_FILE_BYTES) {
-    return { status: 413, error: "audio file too large or empty" };
+  if (!stat.isFile()) return { status: 404, error: `${what} file not found` };
+  if (stat.size <= 0 || stat.size > maxBytes) {
+    return { status: 413, error: `${what} file too large or empty` };
   }
 
   return { file: resolved, mime, size: stat.size, mtimeMs: stat.mtimeMs };
@@ -116,6 +142,15 @@ export function parseByteRange(header, total) {
 
 /** Streams a validated local audio file to a Node HTTP response (supports HEAD and Range). */
 export function serveAudioFile(req, res, options = {}) {
+  serveLocalFile(req, res, options, AUDIO);
+}
+
+/** Streams a validated local picture to a Node HTTP response (supports HEAD and Range). */
+export function serveImageFile(req, res, options = {}) {
+  serveLocalFile(req, res, options, IMAGE);
+}
+
+function serveLocalFile(req, res, options, kind) {
   const method = (req.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
     res.writeHead(405, { "content-type": "application/json", "cache-control": "no-store" });
@@ -125,7 +160,7 @@ export function serveAudioFile(req, res, options = {}) {
 
   const query = (req.url ?? "").split("?")[1] ?? "";
   const rawPath = new URLSearchParams(query).get("path") ?? "";
-  const found = resolveAudioFile(rawPath, options);
+  const found = resolveLocalFile(rawPath, options, kind);
   if ("error" in found) {
     res.writeHead(found.status, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify({ error: found.error }));
@@ -155,6 +190,7 @@ export function serveAudioFile(req, res, options = {}) {
       "accept-ranges": "bytes",
       etag,
       "cache-control": "no-cache",
+      "x-content-type-options": "nosniff",
     });
     if (method === "HEAD") {
       res.end();
@@ -176,6 +212,7 @@ export function serveAudioFile(req, res, options = {}) {
     "accept-ranges": "bytes",
     etag,
     "cache-control": "no-cache",
+    "x-content-type-options": "nosniff",
   });
   if (method === "HEAD") {
     res.end();

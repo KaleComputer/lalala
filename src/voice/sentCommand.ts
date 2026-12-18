@@ -11,6 +11,8 @@ export type SentMessage = {
   readonly text: string;
   /** A file (picture, audio, video, document) went with it. */
   readonly file: boolean;
+  /** That file's path as the command named it, when it did: a picture shows in the chat too. */
+  readonly path?: string;
 };
 
 /** Flags that take a file after them. */
@@ -90,22 +92,25 @@ export function sentMessage(command: unknown, commands: ReadonlyArray<string>): 
   // `<name>-<kind>`: its first word is the file.
   let file = found[2] !== undefined;
   let fileSkipped = !file;
+  let path: string | undefined;
   const text: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i]!;
     if (text.length === 0 && FILE_FLAG.test(word)) {
       file = true;
+      path ??= words[i + 1];
       i += 1;
       continue;
     }
     if (text.length === 0 && /^--?[a-z][\w-]*$/i.test(word)) continue;
     if (!fileSkipped) {
       fileSkipped = true;
+      path ??= word;
       continue;
     }
     text.push(word);
   }
   const message = text.join(" ").trim();
   if (message === "" && !file) return null;
-  return { text: message, file };
+  return path ? { text: message, file, path } : { text: message, file };
 }

@@ -40,7 +40,9 @@ export type OrchestrationV2ProjectedTurnItem = {
     /** The agent threads this tool call started or messaged (delegate_task, t3_thread_send); null otherwise. */
     readonly agentThreads?: ReadonlyArray<AgentThreadRef> | null;
     /** What the brain sent out with one of the user's send commands (src/voice/sentCommand.ts); null otherwise. */
-    readonly sent?: { readonly text: string; readonly file: boolean } | null;
+    readonly sent?: { readonly text: string; readonly file: boolean; readonly path?: string } | null;
+    /** Where a user message came from: this app or a bridge (src/voice/mediaRoute.ts); null otherwise. */
+    readonly channel?: "app" | "telegram" | null;
   };
 };
 

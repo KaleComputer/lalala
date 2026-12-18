@@ -712,6 +712,26 @@
 .v3-md :where(strong, em, del, a, code, sup, sub, span) {
   line-height: 1;
 }
+/* The brain's pictures (media follows the user, mediaRoute.ts): inline, the chat's width at most,
+   never taller than about half the screen; a tap opens the picture whole. */
+.v3-md .v3-md-pic {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 4px 0;
+  line-height: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  -webkit-touch-callout: none;
+}
+.v3-md .v3-md-pic img {
+  display: block;
+  max-width: 100%;
+  max-height: min(60vh, 520px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
 .v3-md strong {
   font-weight: 650;
   color: var(--v3-ink);

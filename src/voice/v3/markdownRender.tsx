@@ -2,6 +2,7 @@ import { Lexer, type Token, type Tokens } from "marked";
 import { createElement, Fragment, memo, useEffect, useState, type ReactNode } from "react";
 import remend from "remend";
 
+import { resolveImageUrl } from "../mediaRoute";
 import { StreamerText } from "../streamerMode";
 import { Icon } from "./Icon";
 
@@ -113,13 +114,16 @@ function inline(tokens: ReadonlyArray<Token> | undefined): ReactNode[] {
         );
       }
       case "image": {
-        // The chat shows pictures its own way: a reply's picture is a link to it.
+        // Media follows the user (mediaRoute.ts): a reply's picture shows inline, a local file through
+        // the app's /__lalala/image route; a tap opens it whole. Where none can show (a local file on
+        // lalala.talk), its words.
         const { href, text } = token as Tokens.Image;
         const label = text.trim() || "picture";
-        if (!/^https?:/i.test(href)) return <StreamerText key={at} text={label} />;
+        const src = resolveImageUrl(href);
+        if (src === "") return <StreamerText key={at} text={label} />;
         return (
-          <a key={at} className="v3-link" href={href} target="_blank" rel="noopener noreferrer" draggable={false} data-v3-link="">
-            <StreamerText text={label} />
+          <a key={at} className="v3-md-pic" href={src} target="_blank" rel="noopener noreferrer" draggable={false} data-v3-link="">
+            <img src={src} alt={label} title={label} loading="lazy" decoding="async" draggable={false} data-v3-md-img="" />
           </a>
         );
       }

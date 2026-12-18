@@ -225,6 +225,7 @@ Set in `.env` (see `.env.example`).
 | `LALALA_T3_ORIGIN` | from T3 Code's runtime file | T3 Code server URL |
 | `T3CODE_CLI_PATH` | `~/.t3/bin/t3`, then `t3`, then `npx t3` | The `t3` command used for pairing |
 | `LALALA_DIGEST_COMMAND` | none | Labs' away digest: a command that gets one summary message as its argument |
+| `LALALA_MEDIA_COMMAND` | none | Media follows the user: a command that gets a picture's file and caption, for the brain's pictures while the user last wrote from Telegram (else they show inline in the chat) |
 
 ## Labs
 

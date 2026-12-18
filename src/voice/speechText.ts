@@ -8,7 +8,9 @@ export function speakableText(text: string): string {
     .replace(/\[topic\s[^\]]*\]/gi, " ")
     // Nor is the brain's `[open thread: <id>]` (subThread.ts).
     .replace(/\[open thread:[^\]]*\]/gi, " ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    // A picture is shown, never said (media follows the user, mediaRoute.ts); a link says its words.
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+\.)\s+/gm, "")
     .replace(/[*_~>|]/g, "")
     // Dots in names stay for the voice's front end, which says them ("lalala dot talk", "redeploy dot S H",
