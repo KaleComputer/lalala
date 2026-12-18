@@ -28,6 +28,7 @@ import { brainFileReader } from "./adapters";
 import { stripAudioTags } from "./audioTags";
 import { applyCardTags, takeCards } from "./brainCards";
 import { compactEstimateMs, compactionDue, shareBrainThread } from "./brainCompaction";
+import { COMPACTION_END_SETTLE_MS, NO_COMPACTION_NOTICE, stepCompactionNotice } from "./compactionNotice";
 import { markBriefed, needsBrief, withBrief, withCanvas } from "./brief";
 import { afterCanvasShown } from "./canvasShown";
 import {
@@ -573,6 +574,33 @@ export function useVoiceEngine({
     if (compacting) return;
     for (const resolve of compactWaitersRef.current.splice(0)) resolve();
   }, [compacting]);
+
+  // Tim with the screen off hears a compaction: a cue and "Compacting. Please wait." as it starts, and
+  // a cue and "Compacting is done." once a newer compaction finished (compactionNotice.ts).
+  const noticeRef = useRef(NO_COMPACTION_NOTICE);
+  const callTalking = phase !== "off" && !starting;
+  const noticeCompaction = useEffectEvent(() => {
+    const session = sessionRef.current;
+    if (session === null || !callTalking) {
+      noticeRef.current = NO_COMPACTION_NOTICE;
+      return;
+    }
+    const next = stepCompactionNotice(noticeRef.current, compacting, brainContext?.compactedAt ?? null);
+    noticeRef.current = next.state;
+    if (next.say === null) return;
+    voiceLog("system", "compact.notice", { say: next.say });
+    session.compactionNotice(next.say);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- speaks the compaction's start and end into the live call
+  useEffect(() => {
+    if (compacting) {
+      noticeCompaction();
+      return;
+    }
+    // Its end waits a moment: compacting can blink off between the sent /compact and its run showing.
+    const timer = window.setTimeout(noticeCompaction, COMPACTION_END_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [compacting, callTalking]);
 
   const brainThreadId = voiceThread?.id ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the settings sheet (rendered by the bar, without the thread) which thread is the brain

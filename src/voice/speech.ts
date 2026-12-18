@@ -50,6 +50,7 @@ import {
   trackRouteInfo,
 } from "./callRoute";
 import { BACKCHANNEL, isBackchannelOnly } from "./backchannel";
+import { COMPACTION_LINES, type CompactionNoticeKind } from "./compactionNotice";
 import { voiceErrorText } from "./voiceErrors";
 import { voiceLog } from "./voiceLog";
 import { VoiceSounds } from "./voiceSounds";
@@ -281,6 +282,8 @@ export class VoiceSession {
   private micTrackRate: number | null = null;
   private player: SpeechPlayer | null = null;
   private sounds: VoiceSounds | null = null;
+  /** Lines the call says itself (compactionNotice): never part of an unheard reply. */
+  private readonly ownLines = new Set<string>();
   private input: AnalyserNode | null = null;
   private micLevel = 0;
   // The bar's wave reads these every frame; allocated once.
@@ -1222,8 +1225,21 @@ export class VoiceSession {
     this.events.onStopped?.(reason);
   }
 
+  /**
+   * The brain's compaction started, finished or stopped: its cue now and one short line, so Tim
+   * hears it with the screen off. The line is the call's own, never the brain's: a cut one is not
+   * reported back as unheard.
+   */
+  compactionNotice(kind: CompactionNoticeKind): void {
+    this.sounds?.compaction(kind === "start");
+    const line = COMPACTION_LINES[kind];
+    this.ownLines.add(speakableText(line));
+    this.speak(line);
+  }
+
   /** Keeps what a stop left unsaid for Tim's next message: the answer's rest, a cut topic whole. */
-  private noteUnheard(texts: ReadonlyArray<string>): void {
+  private noteUnheard(spoken: ReadonlyArray<string>): void {
+    const texts = spoken.filter((text) => !this.ownLines.has(text));
     const left = new Set(texts);
     const cut = new Set(this.onAir.filter(({ text }) => left.has(text)).map(({ part }) => part));
     const topics = this.onAir.filter(({ part }) => cut.has(part));

@@ -13,6 +13,11 @@ import {
   slimCompactionItem,
   slimRun,
 } from "../../src/voice/adapters/harness/compaction.ts";
+import {
+  COMPACTION_LINES,
+  NO_COMPACTION_NOTICE,
+  stepCompactionNotice,
+} from "../../src/voice/compactionNotice.ts";
 
 const usage = {
   usedTokens: 240_000,
@@ -315,4 +320,36 @@ test("both vite/t3bridge.mjs and browser harness wire live compaction turn items
       `${rel} should react to live turn-item.updated compaction items`,
     );
   }
+});
+
+// Tim, 18 Dec: with the screen off a call says when the brain compacts, and when it is done.
+
+test("a compaction is said once at its start and 'done' only once a newer one finished", () => {
+  let step = stepCompactionNotice(NO_COMPACTION_NOTICE, true, 1_000);
+  assert.equal(step.say, "start");
+  step = stepCompactionNotice(step.state, true, 1_000);
+  assert.equal(step.say, null, "the start is said once");
+  step = stepCompactionNotice(step.state, false, 2_000);
+  assert.equal(step.say, "done");
+  assert.deepEqual(step.state, NO_COMPACTION_NOTICE);
+  assert.equal(stepCompactionNotice(step.state, false, 2_000).say, null, "nothing more after done");
+});
+
+test("a compaction that ends with no newer finished one says it stopped, never done", () => {
+  const started = stepCompactionNotice(NO_COMPACTION_NOTICE, true, 1_000);
+  assert.equal(stepCompactionNotice(started.state, false, 1_000).say, "stopped");
+  const first = stepCompactionNotice(NO_COMPACTION_NOTICE, true, null);
+  assert.equal(stepCompactionNotice(first.state, false, null).say, "stopped");
+  assert.equal(stepCompactionNotice(first.state, false, 5).say, "done", "a thread's first compaction");
+});
+
+test("no end is said for a start that was never said", () => {
+  assert.equal(stepCompactionNotice(NO_COMPACTION_NOTICE, false, 9_000).say, null);
+});
+
+test("the lines are short and say wait, then done", () => {
+  assert.match(COMPACTION_LINES.start, /compacting/i);
+  assert.match(COMPACTION_LINES.start, /wait/i);
+  assert.match(COMPACTION_LINES.done, /compacting is done/i);
+  for (const line of Object.values(COMPACTION_LINES)) assert.ok(line.split(/\s+/).length <= 8, line);
 });

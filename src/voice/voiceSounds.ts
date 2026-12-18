@@ -74,6 +74,18 @@ const CONNECT: ReadonlyArray<Part> = [
   { f: 2637, at: 0.22, dur: 0.12, peak: 0.008 },
 ];
 const CONNECT_GAIN = 1.4 * 0.9;
+// The brain compacting (compactionNotice.ts): two soft notes falling for "wait", three rising for "ready
+// again", in the connect cue's voice so they read as the call's own sounds, never a reply's topic chime.
+const COMPACT_START: ReadonlyArray<Part> = [
+  { f: 1318.5, dur: 0.16, peak: 0.05, type: "triangle" },
+  { f: 880, at: 0.14, dur: 0.26, peak: 0.05, type: "triangle" },
+];
+const COMPACT_DONE: ReadonlyArray<Part> = [
+  { f: 880, dur: 0.12, peak: 0.045, type: "triangle" },
+  { f: 1108.7, at: 0.1, dur: 0.12, peak: 0.045, type: "triangle" },
+  { f: 1318.5, at: 0.2, dur: 0.22, peak: 0.05, type: "triangle" },
+  { f: 2637, at: 0.2, dur: 0.12, peak: 0.006 },
+];
 // A context still starting (iOS, as the microphone opens) plays the cue once it runs, within this.
 const LATE_CUE_MS = 2_000;
 
@@ -121,6 +133,12 @@ export class VoiceSounds {
     };
     context.addEventListener("statechange", onState);
     window.setTimeout(() => context.removeEventListener("statechange", onState), LATE_CUE_MS);
+  }
+
+  /** The brain started compacting (`start`), or its compaction ended. */
+  compaction(start: boolean): void {
+    if (this.context.state !== "running") return;
+    this.cue(start ? COMPACT_START : COMPACT_DONE, CONNECT_GAIN);
   }
 
   /**
