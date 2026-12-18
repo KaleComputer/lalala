@@ -28,6 +28,7 @@ import {
 import { followBootScreen } from "./bootScreen";
 import { endSwap, hoverSwap, startSwap, stopGlides } from "./cardSwap";
 import { GroupAreas } from "./GroupAreas";
+import { freezeContent } from "./resizeFreeze";
 import { attachMediaLod } from "./mediaLod";
 import {
   CanvasMenu,
@@ -157,6 +158,12 @@ export function CanvasSurface({ children }: { readonly children: ReactNode }) {
     let safariGesture: { scale: number } | null = null;
     // The card touched last is drawn over the others.
     let top = 0;
+    /** Gives a card being resized its content's layout back (resizeFreeze.ts), once the resize ends. */
+    let thaw: (() => void) | null = null;
+    const unfreeze = () => {
+      thaw?.();
+      thaw = null;
+    };
 
     const local = (event: { clientX: number; clientY: number }): Point => {
       const box = surface.getBoundingClientRect();
@@ -171,6 +178,7 @@ export function CanvasSurface({ children }: { readonly children: ReactNode }) {
       };
     };
     const startPinch = () => {
+      unfreeze();
       endSwap(false);
       stopGlides();
       const both = pair();
@@ -344,7 +352,9 @@ export function CanvasSurface({ children }: { readonly children: ReactNode }) {
         if (!(grip || corner) || !rect) return false;
         capture(pointerId);
         gesture = { kind: corner ? "resize" : "move", id, from: at, rect };
-        if (!corner) startSwap(id);
+        unfreeze();
+        if (corner) thaw = freezeContent(card);
+        else startSwap(id);
         holdCard(id);
         return true;
       }
@@ -371,6 +381,7 @@ export function CanvasSurface({ children }: { readonly children: ReactNode }) {
       starts.clear();
       gesture = null;
       holdCard(null);
+      unfreeze();
     };
 
     /**
@@ -391,6 +402,7 @@ export function CanvasSurface({ children }: { readonly children: ReactNode }) {
       endSwap(false);
       gesture = null;
       holdCard(null);
+      unfreeze();
       if (pointers.size >= 2) return startPinch();
       const rest = [...pointers.keys()][0];
       if (rest === undefined) return;
@@ -508,7 +520,10 @@ export function CanvasSurface({ children }: { readonly children: ReactNode }) {
       } else if (pointers.size === 0) {
         gesture = null;
       }
-      if (pointers.size === 0) holdCard(null);
+      if (pointers.size === 0) {
+        holdCard(null);
+        unfreeze();
+      }
     };
 
     // Two fingers in a card's scrolling list are a pinch, not a scroll.
@@ -599,6 +614,7 @@ export function CanvasSurface({ children }: { readonly children: ReactNode }) {
     document.addEventListener("gesturechange", gestureChange);
     document.addEventListener("gestureend", gestureEnd);
     return () => {
+      unfreeze();
       cardChangeObserver.disconnect();
       hot?.off?.("vite:afterUpdate", onHmrAfterUpdate);
       stopMediaLod();

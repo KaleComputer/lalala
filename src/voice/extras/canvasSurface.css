@@ -66,6 +66,11 @@
 [data-lalala-card-off] > [data-lalala-card-body] {
   content-visibility: hidden;
 }
+/* A card being resized (resizeFreeze.ts): its body keeps its size until the release, so the frame
+   clips it on the right and bottom while it shrinks; above and left nothing changes. */
+[data-lalala-card][data-lalala-card-resizing] {
+  clip-path: inset(-100vmax 0 0 -100vmax round 0 0 var(--lala-radius) 0);
+}
 /* Cards stepping aside for a swap (cardSwap.ts): only while they move, never while idle. */
 [data-lalala-card][data-lalala-card-glide] {
   transition: translate 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
