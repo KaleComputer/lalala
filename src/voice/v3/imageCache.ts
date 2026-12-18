@@ -2,6 +2,8 @@
 // Keeps already-decoded local previews alive across Composer -> pending message -> confirmed server
 // message so sent pictures never re-decode or flash black, and pre-warms nearby chat thumbnails.
 
+import { readImageDensity } from "./imageDensity";
+
 const MAX_BLOBS = 32;
 const MAX_WARMED = 64;
 
@@ -35,6 +37,8 @@ export function retainLocalImageUrl(file: File): string {
   const url = URL.createObjectURL(file);
   fileToUrl.set(file, url);
   trackBlobUrl(url);
+  // A picture shown from this device (a pending send) draws at its on-screen size too.
+  void readImageDensity(file).then((density) => rememberImageDensity(url, density));
   return url;
 }
 
@@ -70,9 +74,46 @@ export function imageRatio(key: string): number | undefined {
   return size === undefined ? undefined : size.width / size.height;
 }
 
-/** A picture's own width in pixels once it has loaded here; undefined until then. */
+// Pixels per CSS pixel of the pictures that say so (a retina screenshot: 2), so one draws at the
+// size it had on screen, not doubled.
+const densities = new Map<string, number>();
+
+/** A picture's width in CSS pixels once it has loaded here (its pixels over its density); undefined until then. */
 export function imageWidth(key: string): number | undefined {
+  const width = sizes.get(key)?.width;
+  return width === undefined ? undefined : width / (densities.get(key) ?? 1);
+}
+
+/** The original's own width in pixels once known; undefined until then. */
+export function imagePixelWidth(key: string): number | undefined {
   return sizes.get(key)?.width;
+}
+
+/** The picture at `key` has `density` pixels per CSS pixel (imageDensity.ts reads it from the file). */
+export function rememberImageDensity(key: string, density: number) {
+  if (densities.size >= MAX_SIZES) densities.clear();
+  if (density > 1) densities.set(key, density);
+  else densities.delete(key);
+}
+
+/**
+ * Whether the copy on screen is too small for its box, so it would be blown up and blurry: draw
+ * the original instead, when that has more pixels.
+ */
+export function needsOriginal({
+  shownPx,
+  drawnCssPx,
+  devicePixelRatio,
+  originalPx,
+}: {
+  readonly shownPx: number;
+  readonly drawnCssPx: number;
+  readonly devicePixelRatio: number;
+  readonly originalPx: number | undefined;
+}): boolean {
+  if (shownPx <= 0 || drawnCssPx <= 0) return false;
+  if (originalPx !== undefined && originalPx <= shownPx) return false;
+  return shownPx + 1 < drawnCssPx * Math.max(1, devicePixelRatio);
 }
 
 /** The original's size; a thumbnail (smaller, same shape) never replaces one already known. */

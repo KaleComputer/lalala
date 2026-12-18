@@ -10,14 +10,6 @@ import {
   patchOffsetsFrom,
   rangeCoversViewport,
 } from "../../src/voice/v3/virtualList.ts";
-import {
-  chatThumbUrl,
-  rememberThumb,
-  findLocalFallbackUrl,
-  releaseUnsentImageUrl,
-  rememberSentImages,
-  retainLocalImageUrl,
-} from "../../src/voice/v3/imageCache.ts";
 import { computeIosViewportState } from "../../src/voice/v3/iosViewport.ts";
 import { activeCaptionAt, measureSpeechBounds, wordIndexAt, wordSpans } from "../../src/voice/onAir.ts";
 
@@ -90,6 +82,20 @@ const factories = await import("../../src/voice/v3/factories.ts");
 const { callClock, callConnected, callState, routeOf, shortMicName } = await import("../../src/voice/v3/callFormat.ts");
 const { roomNote, presenceState, INFO_MOTION, downloadFill } = await import("../../src/voice/voiceRoomState.ts");
 const voiceErrors = await import("../../src/voice/voiceErrors.ts");
+const {
+  chatThumbUrl,
+  rememberThumb,
+  findLocalFallbackUrl,
+  releaseUnsentImageUrl,
+  rememberSentImages,
+  retainLocalImageUrl,
+  rememberImageRatio,
+  rememberImageDensity,
+  imageWidth,
+  imagePixelWidth,
+  needsOriginal,
+} = await import("../../src/voice/v3/imageCache.ts");
+const { pngPixelDensity, readImageDensity } = await import("../../src/voice/v3/imageDensity.ts");
 
 const NOW = Date.parse("2026-12-05T12:00:00Z");
 const iso = (ms) => new Date(ms).toISOString();
@@ -622,6 +628,85 @@ test("imageCache: a picture's thumbnail once the harness made one, and reuses de
   assert.equal(findLocalFallbackUrl("photo.jpg", 4), first);
   assert.equal(findLocalFallbackUrl("other.jpg", 4), null);
   releaseUnsentImageUrl(file, first);
+});
+
+// A PNG with a pHYs chunk of `ppm` pixels per meter (a Mac retina screenshot: 5669, i.e. 144 dpi).
+const png = (ppm, { unit = 1, before = [] } = {}) => {
+  const chunk = (type, data) => {
+    const out = new Uint8Array(12 + data.length);
+    new DataView(out.buffer).setUint32(0, data.length);
+    out.set([...type].map((c) => c.charCodeAt(0)), 4);
+    out.set(data, 8);
+    return out;
+  };
+  const phys = new Uint8Array(9);
+  new DataView(phys.buffer).setUint32(0, ppm);
+  new DataView(phys.buffer).setUint32(4, ppm);
+  phys[8] = unit;
+  const parts = [
+    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", new Uint8Array(13)),
+    ...before.map((type) => chunk(type, new Uint8Array(40))),
+    ...(ppm === null ? [] : [chunk("pHYs", phys)]),
+    chunk("IDAT", new Uint8Array(4)),
+    chunk("IEND", new Uint8Array(0)),
+  ];
+  const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    bytes.set(p, at);
+    at += p.length;
+  }
+  return bytes;
+};
+
+test("chat pictures: a retina screenshot draws at its on-screen size, never blown up past its pixels (Tim, 18 Dec)", async () => {
+  // Mac and iPhone screenshots say 144 dpi: two pixels per CSS pixel.
+  assert.equal(pngPixelDensity(png(5669)), 2);
+  assert.equal(pngPixelDensity(png(5669, { before: ["iCCP", "eXIf"] })), 2);
+  assert.equal(pngPixelDensity(png(8504)), 3);
+  // 72 dpi, no pHYs, an aspect-only unit, a 300 dpi print export, not a PNG: drawn at its pixels.
+  assert.equal(pngPixelDensity(png(2835)), 1);
+  assert.equal(pngPixelDensity(png(null)), 1);
+  assert.equal(pngPixelDensity(png(5669, { unit: 0 })), 1);
+  assert.equal(pngPixelDensity(png(11811)), 1);
+  assert.equal(pngPixelDensity(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0])), 1);
+  assert.equal(pngPixelDensity(png(5669).slice(0, 40)), 1);
+  assert.equal(await readImageDensity(new Blob([png(5669)])), 2);
+
+  // Tim's 782 × 387 screenshot: 391 CSS pixels wide, not the chat's whole width.
+  const shot = "blob:http://127.0.0.1/retina-shot";
+  rememberImageRatio(shot, 782, 387, { original: true });
+  assert.equal(imageWidth(shot), 782);
+  rememberImageDensity(shot, 2);
+  assert.equal(imageWidth(shot), 391);
+  assert.equal(imagePixelWidth(shot), 782);
+  // A plain picture keeps its pixel width.
+  rememberImageRatio("blob:http://127.0.0.1/plain", 500, 300, { original: true });
+  rememberImageDensity("blob:http://127.0.0.1/plain", 1);
+  assert.equal(imageWidth("blob:http://127.0.0.1/plain"), 500);
+
+  // A 640 px thumbnail drawn 391 CSS px wide on a 2x screen needs 782 px: the original draws instead.
+  assert.equal(needsOriginal({ shownPx: 640, drawnCssPx: 391, devicePixelRatio: 2, originalPx: 782 }), true);
+  // The original on screen already, or enough pixels for the box: nothing to swap.
+  assert.equal(needsOriginal({ shownPx: 782, drawnCssPx: 391, devicePixelRatio: 2, originalPx: 782 }), false);
+  assert.equal(needsOriginal({ shownPx: 640, drawnCssPx: 300, devicePixelRatio: 2, originalPx: 2000 }), false);
+  assert.equal(needsOriginal({ shownPx: 640, drawnCssPx: 391, devicePixelRatio: 1, originalPx: 782 }), false);
+  assert.equal(needsOriginal({ shownPx: 0, drawnCssPx: 391, devicePixelRatio: 2, originalPx: 782 }), false);
+});
+
+test("chat pictures: the picture box is its own width capped at the column, never stretched to it", () => {
+  const css = NodeFS.readFileSync(new URL("../../src/voice/v3/v3.css", import.meta.url), "utf8");
+  const rule = (selector) => {
+    const at = css.indexOf(`\n${selector} {`);
+    assert.notEqual(at, -1, `${selector} missing`);
+    return css.slice(at, css.indexOf("}", at));
+  };
+  const pic = rule(".v3-pic");
+  assert.match(pic, /width: var\(--v3-pic-w, 100%\);/);
+  assert.match(pic, /max-width: 100%;/);
+  // Every picture's size known: the plate shrinks to them instead of filling the column.
+  assert.match(rule(".v3-plate[data-pics]:not(:has(.v3-pic:not([data-native])))"), /width: fit-content;/);
 });
 
 test("iosViewport: detects software keyboard resize, tracks visual offset, and ignores chrome bars or pinch-zoom", () => {

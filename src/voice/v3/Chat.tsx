@@ -35,8 +35,10 @@ import { Markdown } from "./Markdown";
 import {
   chatThumbUrl,
   findLocalFallbackUrl,
+  imagePixelWidth,
   imageRatio,
   imageWidth,
+  needsOriginal,
   rememberImageRatio,
   retainLocalImageUrl,
   warmImageUrl,
@@ -837,6 +839,8 @@ function ChatThumb({
   readonly onOpen: () => void;
 }) {
   const [shown, setShown] = useState(() => fallback ?? src);
+  // The thumbnail is too small for the box this screen draws it in (a 2x screen): the original instead.
+  const [sharp, setSharp] = useState(false);
   // The picture at its own size and shape, uncropped and never blown up past its own pixels (the
   // column caps a big one): the column's width at 4:3 until it has loaded once here.
   const [ratio, setRatio] = useState(() => imageRatio(fullSrc));
@@ -882,18 +886,39 @@ function ChatThumb({
       onClick={onOpen}
     >
       <img
-        src={shown}
+        src={sharp ? fullSrc : shown}
         alt=""
         loading="lazy"
         decoding="async"
         onLoad={(event) => {
           const img = event.currentTarget;
+          const drawn = sharp ? fullSrc : shown;
           // A thumbnail only fills in the shape; the original's own size wins (the harness knows it).
-          rememberImageRatio(fullSrc, img.naturalWidth, img.naturalHeight, { original: shown === fullSrc });
+          rememberImageRatio(fullSrc, img.naturalWidth, img.naturalHeight, { original: drawn === fullSrc });
           const next = imageRatio(fullSrc);
           if (next !== undefined && next !== ratio) setRatio(next);
           const nextWidth = imageWidth(fullSrc);
           if (nextWidth !== undefined && nextWidth !== width) setWidth(nextWidth);
+          // The box it ends up in: its own CSS width, capped by the column.
+          const column = img.parentElement?.parentElement?.clientWidth ?? img.clientWidth;
+          const drawnCssPx = Math.min(column, nextWidth ?? column);
+          if (
+            drawn !== fullSrc &&
+            needsOriginal({
+              shownPx: img.naturalWidth,
+              drawnCssPx,
+              devicePixelRatio: window.devicePixelRatio || 1,
+              originalPx: imagePixelWidth(fullSrc),
+            })
+          ) {
+            // Decoded off screen first, so the swap never flashes.
+            const probe = new Image();
+            probe.decoding = "async";
+            probe.src = fullSrc;
+            const swap = () => setSharp(true);
+            if (typeof probe.decode === "function") probe.decode().then(swap, swap);
+            else probe.onload = swap;
+          }
         }}
       />
     </button>

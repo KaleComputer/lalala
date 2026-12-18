@@ -42,7 +42,8 @@ import {
   slimCompactionItem,
   slimRun,
 } from "./compaction";
-import { rememberImageRatio, rememberThumb } from "../../v3/imageCache";
+import { rememberImageDensity, rememberImageRatio, rememberThumb } from "../../v3/imageCache";
+import { readImageDensity } from "../../v3/imageDensity";
 import { type RowAttachment, agentThreadsOf, slimAttachments, slimProviders } from "./rows";
 import {
   ALLOW_LOCAL_NETWORK,
@@ -233,8 +234,10 @@ function readLocalTopics(threadId: string): Topics {
 async function thumbnailOf(blob: Blob, url: string): Promise<Blob | null> {
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
   try {
-    const full = await createImageBitmap(blob);
-    // The chat draws a picture at its own size (never wider than the column), not the thumbnail's.
+    const [full, density] = await Promise.all([createImageBitmap(blob), readImageDensity(blob)]);
+    // The chat draws a picture at its own size (never wider than the column), not the thumbnail's;
+    // a retina screenshot at the size it had on screen.
+    rememberImageDensity(url, density);
     rememberImageRatio(url, full.width, full.height, { original: true });
     const scale = THUMB_WIDTH / full.width;
     if (scale >= 1) {
