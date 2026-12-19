@@ -4,6 +4,7 @@ import remend from "remend";
 
 import { resolveImageUrl } from "../mediaRoute";
 import { StreamerText } from "../streamerMode";
+import { ChatPicture } from "./ChatPicture";
 import { Icon } from "./Icon";
 
 /**
@@ -115,17 +116,13 @@ function inline(tokens: ReadonlyArray<Token> | undefined): ReactNode[] {
       }
       case "image": {
         // Media follows the user (mediaRoute.ts): a reply's picture shows inline, a local file through
-        // the app's /__lalala/image route; a tap opens it whole. Where none can show (a local file on
+        // the app's /__lalala/image route; a tap opens it whole, a failed load tries again (ChatPicture.tsx). Where none can show (a local file on
         // lalala.talk), its words.
         const { href, text } = token as Tokens.Image;
         const label = text.trim() || "picture";
         const src = resolveImageUrl(href);
         if (src === "") return <StreamerText key={at} text={label} />;
-        return (
-          <a key={at} className="v3-md-pic" href={src} target="_blank" rel="noopener noreferrer" draggable={false} data-v3-link="">
-            <img src={src} alt={label} title={label} loading="lazy" decoding="async" draggable={false} data-v3-md-img="" />
-          </a>
-        );
+        return <ChatPicture key={at} src={src} alt={label} title={label} />;
       }
       case "text":
         return "tokens" in token && token.tokens ? (

@@ -26,6 +26,7 @@ import { type OpenThread, useOpenThreadLive } from "../subThread";
 import { readAgentThread } from "../t3Api";
 import type { VoiceFileRef } from "../VoiceInput";
 import { AudioList } from "./AudioPlayer";
+import { ChatPicture } from "./ChatPicture";
 import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
@@ -1088,9 +1089,7 @@ function SentMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind: "se
       </div>
       {entry.picture ? (
         <div className="v3-md">
-          <a className="v3-md-pic" href={entry.picture} target="_blank" rel="noopener noreferrer" draggable={false} data-v3-link="">
-            <img src={entry.picture} alt={entry.text || "picture"} loading="lazy" decoding="async" draggable={false} data-v3-md-img="" />
-          </a>
+          <ChatPicture src={entry.picture} alt={entry.text || "picture"} />
         </div>
       ) : null}
       <span className="v3-meta">{clock(entry.at)}</span>

@@ -902,6 +902,10 @@ test("media follows the user: the channel of their latest own message, pictures 
   assert.equal(resolveImageUrl("https://cdn.example.com/x.png"), "https://cdn.example.com/x.png");
   assert.equal(resolveImageUrl("/tmp/notes.txt"), "", "only pictures");
   assert.equal(resolveImageUrl("/tmp/icon.svg"), "", "never svg");
+  const { retryImageUrl } = await import("../../src/voice/mediaRoute.ts");
+  assert.equal(retryImageUrl("/__lalala/image?path=%2Ftmp%2Fa.png", 0), "/__lalala/image?path=%2Ftmp%2Fa.png", "first try as is");
+  assert.equal(retryImageUrl("/__lalala/image?path=%2Ftmp%2Fa.png", 2), "/__lalala/image?path=%2Ftmp%2Fa.png&retry=2", "a retry asks the server again");
+  assert.equal(retryImageUrl("https://cdn.example.com/x.png?sig=1", 3), "https://cdn.example.com/x.png?sig=1", "a signed link never changes");
   assert.equal(isLocalPath("/__lalala/image?path=x"), false);
 
   // The chat keeps the picture for markdown; speech never says it, the words around it stay.

@@ -58,6 +58,21 @@ export function resolveImageUrl(raw: string): string {
   return `/__lalala/image?path=${encodeURIComponent(local)}`;
 }
 
+/** How long a chat picture waits before each new try after a failed load (ChatPicture.tsx). */
+export const IMAGE_RETRY_MS: readonly number[] = [1_000, 3_000, 10_000, 30_000];
+
+/**
+ * The URL for try `attempt` (0 = first) of a picture that failed to load: the app's own routes get
+ * a `retry` parameter the server ignores, so the browser fetches it again instead of reusing the
+ * failed load it keeps in memory (19 Dec: an iPhone tab reloaded while the 1 MB journal picture was
+ * still coming in, and the new page showed a broken picture without asking the server again). Other
+ * URLs stay as they are (a signed link must not change).
+ */
+export function retryImageUrl(src: string, attempt: number): string {
+  if (attempt <= 0 || !src.startsWith("/__lalala/")) return src;
+  return `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}`;
+}
+
 export type ReplyImage = {
   /** What the picture shows (the markdown's alt text), the caption where it goes. */
   readonly alt: string;
