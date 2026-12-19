@@ -17,6 +17,7 @@ import {
   COMPACTION_LINES,
   NO_COMPACTION_NOTICE,
   stepCompactionNotice,
+  timVoiceHoldsFloor,
 } from "../../src/voice/compactionNotice.ts";
 
 const usage = {
@@ -352,4 +353,31 @@ test("the lines are short and say wait, then done", () => {
   assert.match(COMPACTION_LINES.start, /wait/i);
   assert.match(COMPACTION_LINES.done, /compacting is done/i);
   for (const line of Object.values(COMPACTION_LINES)) assert.ok(line.split(/\s+/).length <= 8, line);
+});
+
+// Tim, 19 Dec: "when compacting was done, I didn't get a message, I just heard the microphone click."
+
+test("the call's own line never waits behind a noise turn, only behind Tim's voice", () => {
+  const quiet = { muted: false, inSpeech: false, turnVoiced: false, turnVoiceMs: 0, pendingTranscriptions: 0 };
+  assert.equal(timVoiceHoldsFloor(quiet), false);
+  // 19 Dec's room: a turn every 2.6 s, marked voiced before the comb was proven, with no voice in it.
+  assert.equal(timVoiceHoldsFloor({ ...quiet, inSpeech: true, turnVoiced: true }), false, "noise turn");
+  assert.equal(timVoiceHoldsFloor({ ...quiet, inSpeech: true, turnVoiced: true, turnVoiceMs: 540 }), true, "Tim talks");
+  assert.equal(timVoiceHoldsFloor({ ...quiet, pendingTranscriptions: 1 }), true, "his words are being written");
+  assert.equal(timVoiceHoldsFloor({ ...quiet, muted: true, inSpeech: true, turnVoiced: true, turnVoiceMs: 900 }), false);
+});
+
+test("the call's own lines wait apart: Tim's words never drop them unheard, a barge-in says them again", () => {
+  const source = NodeFS.readFileSync(new URL("../../src/voice/speech.ts", import.meta.url), "utf8");
+  const body = (name) => {
+    const start = source.indexOf(`\n  ${name}(`);
+    assert.ok(start >= 0, name);
+    return source.slice(start, source.indexOf("\n  }\n", start));
+  };
+  const notice = body("compactionNotice");
+  assert.match(notice, /ownWaiting/, "the notice queues as the call's own line");
+  assert.doesNotMatch(notice, /this\.speak\(/, "never through the reply queue that noise holds and Tim drops");
+  assert.doesNotMatch(body("timSpoke"), /ownWaiting/, "his words never take the own line away");
+  assert.match(body("private stopForTim"), /ownWaiting\.push/, "a cut own line plays again after him");
+  assert.match(body("private onFrame"), /releaseOwn\(player\)/);
 });

@@ -51,7 +51,7 @@ import {
   unmuteContext,
 } from "./callRoute";
 import { BACKCHANNEL, isBackchannelOnly } from "./backchannel";
-import { COMPACTION_LINES, type CompactionNoticeKind } from "./compactionNotice";
+import { COMPACTION_LINES, type CompactionNoticeKind, timVoiceHoldsFloor } from "./compactionNotice";
 import { voiceErrorText } from "./voiceErrors";
 import { voiceLog } from "./voiceLog";
 import { VoiceSounds } from "./voiceSounds";
@@ -287,6 +287,12 @@ export class VoiceSession {
   private sounds: VoiceSounds | null = null;
   /** Lines the call says itself (compactionNotice): never part of an unheard reply. */
   private readonly ownLines = new Set<string>();
+  /**
+   * The call's own lines waiting for Tim's voice to stop. Kept apart from `waiting`: room noise
+   * never holds them and his words never drop them into `[unheard: …]` (19 Dec: "Compacting is
+   * done." waited 7 s behind a noise turn, then his "Are you back again?" dropped it unheard).
+   */
+  private ownWaiting: string[] = [];
   private input: AnalyserNode | null = null;
   private micLevel = 0;
   // The bar's wave reads these every frame; allocated once.
@@ -1044,6 +1050,7 @@ export class VoiceSession {
     this.micTrackLabel = null;
     this.micTrackRate = null;
     this.waiting = [];
+    this.ownWaiting = [];
     this.topics.clear();
     this.onAir = [];
     this.unheard = [];
@@ -1240,7 +1247,11 @@ export class VoiceSession {
    * played five times, over "no new topic"): his next message reports it and the brain decides.
    */
   private stopForTim(reason: string): void {
-    this.noteUnheard(this.player?.stop(`barge-in: ${reason}`) ?? []);
+    const unsaid = this.player?.stop(`barge-in: ${reason}`) ?? [];
+    // The call's own line he cut says itself again once his voice stops: it is never lost.
+    for (const text of unsaid)
+      if (this.ownLines.has(text) && !this.ownWaiting.includes(text)) this.ownWaiting.push(text);
+    this.noteUnheard(unsaid);
     this.events.onStopped?.(reason);
   }
 
@@ -1251,9 +1262,40 @@ export class VoiceSession {
    */
   compactionNotice(kind: CompactionNoticeKind): void {
     this.sounds?.compaction(kind === "start");
-    const line = COMPACTION_LINES[kind];
-    this.ownLines.add(speakableText(line));
-    this.speak(line);
+    const line = speakableText(COMPACTION_LINES[kind]);
+    this.ownLines.add(line);
+    // A newer notice replaces one not yet said: only the compaction's latest state is told.
+    this.ownWaiting = [
+      ...this.ownWaiting.filter(
+        (text) => !Object.values(COMPACTION_LINES).some((own) => speakableText(own) === text),
+      ),
+      line,
+    ];
+    voiceLog("voice", "say.own", { text: line, held: this.timVoiceNow() });
+    if (this.player !== null) this.releaseOwn(this.player);
+  }
+
+  /**
+   * Tim's own voice holds the floor now: a turn with voice in it (comb or VAD), or his words still
+   * being written down. A noise turn with no voice never does (timHasTheFloor counts it).
+   */
+  private timVoiceNow(): boolean {
+    return timVoiceHoldsFloor({
+      muted: this.muted,
+      inSpeech: this.inSpeech,
+      turnVoiced: this.turnVoiced,
+      turnVoiceMs: this.turnVoiceMs,
+      pendingTranscriptions: this.pendingTranscriptions,
+    });
+  }
+
+  /** Plays the call's own waiting lines once Tim's voice is not on the floor. */
+  private releaseOwn(player: SpeechPlayer): void {
+    if (this.ownWaiting.length === 0 || this.timVoiceNow()) return;
+    if (this.inSpeech) this.dropNoiseTurn("the call's own line");
+    this.sounds?.silence();
+    for (const text of this.ownWaiting) player.speak(text);
+    this.ownWaiting = [];
   }
 
   /** Keeps what a stop left unsaid for Tim's next message: the answer's rest, a cut topic whole. */
@@ -1357,6 +1399,7 @@ export class VoiceSession {
   stopSpeaking(reason = "tap"): void {
     const waiting = this.waiting.map(({ text }) => text);
     this.waiting = [];
+    this.ownWaiting = [];
     this.noteUnheard([...(this.player?.stop(reason) ?? []), ...waiting]);
   }
 
@@ -1368,6 +1411,7 @@ export class VoiceSession {
       for (const sentence of this.waiting)
         player.speak(sentence.text, sentence.topic, sentence.switching);
       this.waiting = [];
+      this.releaseOwn(player);
       this.releaseTopic(player, now);
       const replyAudible = player.speaking || now < player.audibleUntil + ECHO_TAIL_MS;
       this.sounds?.step(!replyAudible, false);
@@ -1387,6 +1431,7 @@ export class VoiceSession {
         player.speak(sentence.text, sentence.topic, sentence.switching);
       this.waiting = [];
     }
+    this.releaseOwn(player);
     this.releaseTopic(player, now);
     // The reply is heard while it plays, between its sentences and for its echo's tail.
     const replyAudible = player.speaking || now < player.audibleUntil + ECHO_TAIL_MS;

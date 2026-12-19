@@ -43,3 +43,23 @@ export function stepCompactionNotice(
   const finished = compactedAt !== null && compactedAt > (state.compactedAtBefore ?? Number.NEGATIVE_INFINITY);
   return { state: NO_COMPACTION_NOTICE, say: finished ? "done" : "stopped" };
 }
+
+/** What the call knows of Tim's turn this frame, for when its own line may play. */
+export type FloorNow = {
+  readonly muted: boolean;
+  readonly inSpeech: boolean;
+  readonly turnVoiced: boolean;
+  /** Frames of voice (comb or VAD) in the open turn, in ms: 0 in a noise turn. */
+  readonly turnVoiceMs: number;
+  readonly pendingTranscriptions: number;
+};
+
+/**
+ * The call's own line waits only for Tim's voice: a turn with voice in it, or his words still being
+ * written down. A noise turn never holds it (19 Dec: "Compacting is done." waited 7 s behind room
+ * noise, a turn every 2.6 s with no voice in it, and Tim heard only the cue).
+ */
+export function timVoiceHoldsFloor(floor: FloorNow): boolean {
+  if (floor.muted) return false;
+  return (floor.inSpeech && floor.turnVoiced && floor.turnVoiceMs > 0) || floor.pendingTranscriptions > 0;
+}
