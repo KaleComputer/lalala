@@ -10,7 +10,7 @@ import { unansweredTag } from "./coalesce";
 import { heldTag } from "./oneThing";
 import { isFollowing } from "./follow";
 import { inboxTag } from "./inbox/store";
-import { topicsCardOn, topicsTag } from "./topics/store";
+import { topicsCardOn } from "./topics/store";
 import { delegatesTag, syncedSettings } from "./settingsStore";
 
 /**
@@ -113,8 +113,7 @@ export function withBrief(text: string): {
  * `[canvas: Ideas (id c1x) · follow on · delegates: default effort=high fastMode=false]`.
  * Before it, what the brain wrote that he didn't hear, if anything (topicHold's unheardLines):
  * `[unheard: "Kokoro: done. It took ten…" · "Step two: open…"]`. Then their earlier messages the brain
- * hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the docs…"]`. With a Topics
- * card, the topics line (topics/store.ts): `[topics: 3 open · 1 stt "Speech-to-text" working · …]`, only when the list changed or the words name a topic.
+ * hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the docs…"]`.
  */
 export function withCanvas(
   text: string,
@@ -131,7 +130,7 @@ export function withCanvas(
     unheard.length === 0
       ? ""
       : `[unheard: ${unheard.map((line) => `"${line.replace(/[[\]]/g, "")}"`).join(" · ")}]\n`;
-  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${topicsTag(text)}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
+  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
 }
 
 // Every-turn rules ride at the end of each message, so no compaction or model switch can bury them.

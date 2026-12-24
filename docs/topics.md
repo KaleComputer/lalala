@@ -16,8 +16,8 @@ you don't have to remember everything yourself. The brain also reads it, so it k
 thing belongs.
 
 There is no switch: placing the card turns it on (`[card template="topics" title="Topics"]`, or
-Canvases › + Template). The brain's topic rules and its `[topics: …]` line go out only while a
-Topics card is on some canvas.
+Canvases › + Template). The brain's topic rules go out only while a Topics card is on
+some canvas.
 
 ## What a topic is
 
@@ -112,21 +112,14 @@ otherwise the topic is updated with the fields given.
 
 ## What the brain reads
 
-Like the inbox, the topics come as a line in front of the canvas tag (`brief.ts`), but not on every
-message (Tim, 15 Dec: "horrible for the context"). It goes out only when the list changed since the
-last one sent (a new topic, a state or summary change), when the user's words name a topic ("what
-about 3", "3 is done", "drop 4", the word topic, "what did we forget", a topic's title or slug:
-`wordsNameTopics` in `topics/model.ts`), or on the first message of a call. Otherwise the brain
-works from the last line it saw. Up to 10 topics, each at most 120 characters, ordered: waiting
-on you, new, working, quiet, open.
+The list never rides on the user's messages. It used to come as a `[topics: …]` line in front of the
+canvas tag; that is gone (Tim, 24 Dec: "Sending a topic list with each message makes no sense").
 
-```
-[topics: 5 open · 3 voice-pick "Pick a voice" waiting you: pick one of two · 4 release-notes "Release notes" new: draft ready · 1 stt-accuracy "Speech-to-text accuracy" working (worker) · 5 battery "Laptop battery check" quiet 2d · 2 card-layout "Card layout fix" open]
-```
-
-On request, the brain reads a topic's `context` and history through a route next to the inbox's
-(`{topics}` in the prompt, like `{inbox}`). This is what makes a new brain thread (after a
-rotation or a compaction) start with the whole picture.
+The brain reads the topics (numbers, states, `context`, history) through a route next to the
+inbox's (`{topics}` in the prompt, like `{inbox}`), only when the user names a number or asks about
+the list. This also gives a new brain thread (after a rotation or a compaction) the whole picture.
+Another agent can keep the list current through the same route: `POST /__lalala/t3/topics` with
+`{"tags": "[topic …]"}`, `{"done": "<id>"}`, `{"drop": "<id>"}` or `{"remove": ["<id>"]}`.
 
 A short section of brain prompt, `brain-topics.md`, added only when the lab is on:
 
@@ -149,12 +142,12 @@ Topics are stored in the same place as the away inbox. The app's server keeps a 
 the inbox (`/__lalala/t3/topics`, handled in `vite/t3bridge.mjs`). On lalala.talk, the tab's
 harness keeps them (`harness.topics`, next to `harness.inbox`). A phone paired with the computer
 reads the computer's list, so it is the same list on every device that talks to that brain.
-Nothing goes anywhere else. When a call starts, the rail and the brain's first line both say what
-changed since the last call.
+Nothing goes anywhere else. When a call starts, the rail says what changed since
+the last call.
 
 ## Voice commands
 
-The brain handles all of these. It has the numbers from the topics line. The app only helps with
+The brain handles all of these. It reads the numbers from the list. The app only helps with
 timing, so that results held for a topic play in topic order.
 
 | Say | What happens |

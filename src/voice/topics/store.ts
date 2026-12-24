@@ -1,7 +1,8 @@
 /**
  * The page's side of the topics (topics/model.ts): what the harness keeps (the app's server, or
- * lalala.talk's tab), changes sent back to it, the brain's line about it, and heard marks from
- * playback: a topic's update is heard once a reply carrying its tag played to the end in a call.
+ * lalala.talk's tab), changes sent back to it, and heard marks from playback: a topic's update is
+ * heard once a reply carrying its tag played to the end in a call. The list never rides on the user's
+ * messages (Tim, 24 Dec); the brain reads it from the harness when it needs it.
  * All of it only while a Topics card is on some canvas: nobody else's brain carries it.
  */
 import { useSyncExternalStore } from "react";
@@ -15,7 +16,6 @@ import {
   emptyTopics,
   parseTopicTags,
   parseTopics,
-  topicsLineToSend,
 } from "./model";
 
 const ROUTE = "/__lalala/t3/topics";
@@ -99,30 +99,11 @@ export function changeTopics(change: TopicChange): Promise<void> {
     .catch(() => undefined);
 }
 
-// The brain keeps the list from the last message that carried it, so the line goes out only when the
-// list changed since then or the user's words name a topic ("what about 3"). A call's start forgets
-// what was sent, so the first message of a call carries it once.
-let lastSent: string | null = null;
-
 /** A call started or ended: what closed goes to the Done fold (a missed end is swept at the next start). */
 export function topicsCall(what: "start" | "end") {
   pending.clear();
-  if (what === "start") lastSent = null;
   if (!topicsCardOn()) return;
   void changeTopics({ call: what });
-}
-
-/**
- * The line before the canvas tag (brief.ts), "" without a Topics card or topics, and "" when the
- * brain already has this list and the user's `words` don't name a topic.
- */
-export function topicsTag(words = ""): string {
-  if (!topicsCardOn()) return "";
-  // The newest copy for the next message; this one goes with what is here now.
-  void refreshTopics();
-  const { line, sent } = topicsLineToSend(current, lastSent, words);
-  lastSent = sent;
-  return line;
 }
 
 type Pending = { left: string[]; ids: string[] | null };

@@ -3,6 +3,7 @@
 // that no topic tag is ever spoken or shown.
 // Run: node scripts/topics/run.mjs (or node --experimental-strip-types --test scripts/topics/check.test.mjs)
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { chatReplyText, chatUserText } from "../../src/voice/chatText.ts";
@@ -18,10 +19,7 @@ import {
   parseTopics,
   stripTopicTags,
   syncTopics,
-  topicsLine,
   topicView,
-  topicsLineToSend,
-  wordsNameTopics,
 } from "../../src/voice/topics/model.ts";
 
 const T0 = new Date("2026-12-09T10:00:00.000Z");
@@ -149,20 +147,8 @@ test("[topic …] tags are never spoken and never shown in the chat", () => {
   assert.equal(speakableText('... [topic id="x" thread="abc"]'), "");
   // `[new topic]` is still the chat's to hide, as before.
   assert.equal(chatReplyText("[new topic] Lead: shipped."), "Lead: shipped.");
-  // The page's own line before the canvas tag never shows in the user's message.
+  // A line older pages put before the canvas tag (gone since 24 Dec) never shows in the user's message.
   assert.equal(chatUserText('what about 3\n\n[topics: 2 open · 3 voice "Voice" waiting you]\n[canvas: Main (id m) · follow off · delegates: x]'), "what about 3");
-});
-
-test("the brain's line: full on a call's first message, short after, in group order", () => {
-  let store = tags(fresh(), '[topic id="stt" title="STT" state=working waiting="a worker" summary="testing"]');
-  store = tags(store, '[topic id="voice" title="Pick a voice" state=waiting-you summary="B is warmer"]', 2);
-  store = tags(store, '[topic id="battery" title="Battery"]', 3);
-  const full = topicsLine(store, true, at(10));
-  assert.match(full, /^\[topics: 3 open · 2 voice "Pick a voice" waiting you: B is warmer · 1 stt "STT" working \(a worker\): testing · 3 battery "Battery" open\]\n$/);
-  assert.equal(topicsLine(store, false, at(10)), "[topics: 3 open · 2 voice you · 1 stt working · 3 battery open]\n");
-  // A day later, an untouched open topic is quiet.
-  assert.match(topicsLine(store, true, at(3 + 25 * 60)), /3 battery "Battery" quiet 1d/);
-  assert.equal(topicsLine(fresh(), true), "");
 });
 
 test("replies' tags apply once, in order, only from after the store began", () => {
@@ -281,40 +267,9 @@ test("wire: changes and stores parse safely", () => {
   assert.equal(applyTopicChange(store, { remove: ["a"] }, at(2)).topics.length, 0);
 });
 
-test("topics line only when the list changed or the words name a topic", () => {
-  let store = tags(fresh(), '[topic id="stt" title="Speech-to-text" state=working summary="testing"]');
-  store = tags(store, '[topic id="voice" title="Pick a voice" state=waiting-you]', 2);
-  // Words that name a topic or the list.
-  for (const words of ["what about 3", "what about three", "3 is done", "drop 4", "number 2", "#2", "2", "what did we forget", "any topics?", "how is the speech-to-text thing", "pick a voice please", "what about stt"]) {
-    assert.equal(wordsNameTopics(words, store), true, words);
-  }
-  // Words that don't.
-  for (const words of ["ok thanks", "", "run the tests", "I have 3 apples", "what's the weather"]) {
-    assert.equal(wordsNameTopics(words, store), false, words);
-  }
-  // Closed topics are not named by their title.
-  store = applyTopicChange(store, { tags: '[topic done id="stt"]' }, at(3));
-  assert.equal(wordsNameTopics("speech-to-text", store), false);
-});
-
-test("the line is sent once, again only on a change or when named, and never when there are no topics", () => {
-  let store = tags(fresh(), '[topic id="stt" title="Speech-to-text" state=working summary="testing"]');
-  const now = at(10);
-  const first = topicsLineToSend(store, null, "hello", now);
-  assert.match(first.line, /^\[topics: 1 open · 1 stt "Speech-to-text" working: testing\]\n$/);
-  // Same list, unrelated words: nothing goes out.
-  const second = topicsLineToSend(store, first.sent, "ok thanks", now);
-  assert.equal(second.line, "");
-  assert.equal(second.sent, first.sent);
-  // Words naming a topic: the list again.
-  assert.equal(topicsLineToSend(store, first.sent, "what about 1", now).line, first.line);
-  // The list changed (new topic, new summary): the list again, once.
-  store = tags(store, '[topic id="stt" summary="second model running"]', 5);
-  const third = topicsLineToSend(store, first.sent, "ok thanks", now);
-  assert.match(third.line, /second model running/);
-  assert.equal(topicsLineToSend(store, third.sent, "and then?", now).line, "");
-  // A new call forgets what was sent.
-  assert.equal(topicsLineToSend(store, null, "hi", now).line, third.line);
-  // No topics: nothing, and what was sent is kept.
-  assert.deepEqual(topicsLineToSend(fresh(), "x", "what about 3", now), { line: "", sent: "x" });
+test("the topics never ride on the user's messages (Tim, 24 Dec)", () => {
+  const brief = readFileSync(new URL("../../src/voice/brief.ts", import.meta.url), "utf8");
+  const withCanvas = brief.slice(brief.indexOf("export function withCanvas("), brief.indexOf("// Every-turn rules ride"));
+  assert.ok(withCanvas.includes("[canvas: "));
+  assert.doesNotMatch(withCanvas, /topic/i);
 });
