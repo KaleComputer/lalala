@@ -1,10 +1,12 @@
 // Full-screen picture viewer, loaded only when a thumbnail is tapped. Several pictures (one
-// message's, or the composer's) flip with the arrows, the arrow keys or a swipe.
+// message's, or the composer's) flip with the arrows, the arrow keys or a swipe. Pinch, wheel or
+// double tap zooms and a drag moves it (pictureZoom.ts).
 import { useEffect, useRef, useState } from "react";
 
 import type { ChatAttachmentRef } from "../../t3/contracts";
 import { Icon } from "./Icon";
 import { chatThumbUrl } from "./imageCache";
+import { bindPictureZoom } from "./pictureZoom";
 import "./lightbox.css";
 
 export type LightboxPictures = {
@@ -64,35 +66,26 @@ export default function Lightbox({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [onClose, pictures.length]);
 
-  // A sideways swipe on a phone flips too.
-  const swipeRef = useRef<{ x: number; y: number } | null>(null);
-  const swipedRef = useRef(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- zoom, pan, swipe and tap-beside-to-close need native, non-passive listeners
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (stage === null) return;
+    return bindPictureZoom(stage, {
+      onClose,
+      onSwipe: (step) => setIndex((at) => (at + step + pictures.length) % pictures.length),
+    });
+  }, [onClose, pictures.length]);
 
   if (attachment === undefined) return null;
   return (
     <div
+      ref={stageRef}
       className="v3-lightbox"
       role="dialog"
       aria-modal="true"
       aria-label="Picture"
       data-v3-lightbox=""
-      onClick={() => {
-        if (swipedRef.current) swipedRef.current = false;
-        else onClose();
-      }}
-      onPointerDown={(event) => {
-        swipeRef.current = { x: event.clientX, y: event.clientY };
-      }}
-      onPointerUp={(event) => {
-        const from = swipeRef.current;
-        swipeRef.current = null;
-        if (!many || from === null || event.pointerType === "mouse") return;
-        const dx = event.clientX - from.x;
-        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(event.clientY - from.y) * 1.5) {
-          swipedRef.current = true;
-          flip(dx < 0 ? 1 : -1);
-        }
-      }}
     >
       <img
         key={url}
@@ -101,10 +94,6 @@ export default function Lightbox({
         decoding="async"
         fetchPriority="high"
         draggable={false}
-        onClick={(event) => {
-          swipedRef.current = false;
-          event.stopPropagation();
-        }}
       />
       <button
         type="button"

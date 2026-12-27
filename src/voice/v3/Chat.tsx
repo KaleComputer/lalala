@@ -26,7 +26,7 @@ import { type OpenThread, useOpenThreadLive } from "../subThread";
 import { readAgentThread } from "../t3Api";
 import type { VoiceFileRef } from "../VoiceInput";
 import { AudioList } from "./AudioPlayer";
-import { ChatPicture } from "./ChatPicture";
+import { ChatPicture, OpenPicturesContext } from "./ChatPicture";
 import { type ChatEntry, chatEntries, formatClock } from "./chatModel";
 import { useChatPending } from "./chatOutbox";
 import { type AddFiles, Composer } from "./Composer";
@@ -638,13 +638,15 @@ export const Chat = memo(function Chat({
               aria-hidden="true"
             />
           ) : null}
-          <RestoredActionsContext.Provider value={restoredActions}>
-            {visible.map((entry, offset) => (
-              <div key={entry.id} className="v3-row" data-v3-idx={sliceRange.start + offset}>
-                <Entry entry={entry} onOpen={setLightbox} />
-              </div>
-            ))}
-          </RestoredActionsContext.Provider>
+          <OpenPicturesContext.Provider value={setLightbox}>
+            <RestoredActionsContext.Provider value={restoredActions}>
+              {visible.map((entry, offset) => (
+                <div key={entry.id} className="v3-row" data-v3-idx={sliceRange.start + offset}>
+                  <Entry entry={entry} onOpen={setLightbox} />
+                </div>
+              ))}
+            </RestoredActionsContext.Provider>
+          </OpenPicturesContext.Provider>
           {sliceRange.bottomPad > 0 ? (
             <div
               ref={bottomSpacerRef}

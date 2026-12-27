@@ -11,14 +11,24 @@
   padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
     calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
   background: color-mix(in srgb, #000 92%, transparent);
-  touch-action: pinch-zoom;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  /* pictureZoom.ts zooms the picture; the browser would zoom the whole page. */
+  touch-action: none;
   cursor: zoom-out;
+}
+.v3-lightbox[data-zoomed] img {
+  cursor: grab;
+}
+.v3-lightbox[data-zoomed]:active img {
+  cursor: grabbing;
 }
 .v3-lightbox img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
   cursor: default;
+  transform-origin: 0 0;
   user-select: none;
   -webkit-user-select: none;
 }

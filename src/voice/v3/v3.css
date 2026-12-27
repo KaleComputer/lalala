@@ -716,6 +716,7 @@
    never taller than about half the screen; a tap opens the picture whole. */
 .v3-md .v3-md-pic {
   display: block;
+  cursor: pointer;
   width: fit-content;
   max-width: 100%;
   margin: 4px 0;

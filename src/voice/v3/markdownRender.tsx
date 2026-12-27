@@ -116,8 +116,8 @@ function inline(tokens: ReadonlyArray<Token> | undefined): ReactNode[] {
       }
       case "image": {
         // Media follows the user (mediaRoute.ts): a reply's picture shows inline, a local file through
-        // the app's /__lalala/image route; a tap opens it whole, a failed load tries again (ChatPicture.tsx). Where none can show (a local file on
-        // lalala.talk), its words.
+        // the app's /__lalala/image route; a tap opens it in the full view, a failed load tries
+        // again (ChatPicture.tsx). Where none can show (a local file on lalala.talk), its words.
         const { href, text } = token as Tokens.Image;
         const label = text.trim() || "picture";
         const src = resolveImageUrl(href);
