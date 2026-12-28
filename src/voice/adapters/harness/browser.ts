@@ -61,6 +61,9 @@ import {
 } from "./t3";
 
 const MAX_ROWS = 400;
+// T3 starts immediately when idle. Leave deliveryIntent unset: "auto" overrides this
+// mode and can steer the provider mid-reply, truncating the written message.
+const CHAT_DISPATCH = { type: "queue_after_active" } as const;
 // A chat picture's thumbnail width: the phone's column (v3's chat).
 const THUMB_WIDTH = 640;
 // A message's words may ride only on its message (`textOmitted`): this many recent texts are kept.
@@ -1019,8 +1022,7 @@ export function browserHarness(): HarnessAdapter {
         messageId: messageId ?? uuid(),
         text: text.trim(),
         attachments: [],
-        deliveryIntent: "auto",
-        dispatchMode: { type: "start_immediately" },
+        dispatchMode: CHAT_DISPATCH,
       });
     },
     watchThread(threadId, listener) {
@@ -1275,8 +1277,7 @@ export function browserHarness(): HarnessAdapter {
           ...(message.context === undefined ? {} : { context: message.context }),
           attachments,
           ...(message.idleCompaction === undefined ? {} : { idleCompaction: message.idleCompaction }),
-          deliveryIntent: "auto",
-          dispatchMode: { type: "start_immediately" },
+          dispatchMode: CHAT_DISPATCH,
         });
       };
       // The link dropped under this turn: once it is back, send it again.

@@ -72,6 +72,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("words close together go as one message, followed-up replies never play (scripts/coalesce)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/coalesce/check.test.mjs"]);
 
+step("follow-ups leave written replies intact (scripts/preserve-replies)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/preserve-replies/check.test.mjs"]);
+
 step("one thing at a time: one listed item per reply, outside results wait for a quiet talk (scripts/one-thing)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/one-thing/check.test.mjs"]);
 
