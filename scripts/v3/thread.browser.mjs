@@ -64,12 +64,12 @@ async function run(server, size) {
     check(turn.sentText === "Yes, all green." && turn.sentVia, `what the brain sent shows with a send icon (${turn.sentText})`);
     check(!turn.silentRow, "a silent \"...\" turn shows no row and no time");
 
-    // The message menu: right click (a long press on touch) on a message: Reply, Copy.
-    const sentAt = await chrome.page(`(() => { const p = document.querySelector("[data-v3-message='sent'] p").getBoundingClientRect(); return { x: Math.round(p.left + 20), y: Math.round(p.top + p.height / 2) }; })()`);
+    // The message menu: right click on a message (its own button on touch): Reply, Copy.
+    const sentAt = await chrome.page(`(() => { const p = document.querySelector("[data-v3-message='sent'] ${size.mobile ? "[data-v3-message-actions]" : "p"}").getBoundingClientRect(); return { x: Math.round(p.left + 20), y: Math.round(p.top + p.height / 2) }; })()`);
     const openMenu = async () => {
       if (size.mobile) {
         await chrome.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: sentAt.x, y: sentAt.y }] });
-        await sleep(700);
+        await sleep(60);
         await chrome.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       } else {
         await chrome.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: sentAt.x, y: sentAt.y, button: "right", clickCount: 1 });
@@ -77,9 +77,9 @@ async function run(server, size) {
       }
     };
     await openMenu();
-    await chrome.until(`!!document.querySelector("[data-v3-message-menu]")`, size.mobile ? "the menu on a long press" : "the menu on a right click");
+    await chrome.until(`!!document.querySelector("[data-v3-message-menu]")`, size.mobile ? "the menu on a tap on its button" : "the menu on a right click");
     const items = await chrome.page(`[...document.querySelectorAll("[data-v3-message-menu] [role=menuitem]")].map((b) => b.dataset.v3MenuItem)`);
-    check(JSON.stringify(items) === JSON.stringify(["reply", "copy"]), `${size.mobile ? "a long press" : "a right click"} on a message opens its menu: ${items.join(", ")}`);
+    check(JSON.stringify(items) === JSON.stringify(["reply", "copy"]), `${size.mobile ? "a tap on its button" : "a right click on a message"} opens the message menu: ${items.join(", ")}`);
     await chrome.screenshot(NodePath.join(SHOTS, `menu-${size.name}.png`));
     // (Taking a screenshot can resize the page, which closes the menu.)
     if (!(await chrome.page(`!!document.querySelector("[data-v3-message-menu]")`))) await openMenu();

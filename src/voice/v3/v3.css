@@ -723,7 +723,6 @@
   line-height: 0;
   border-radius: 12px;
   overflow: hidden;
-  -webkit-touch-callout: none;
 }
 .v3-md .v3-md-pic img {
   display: block;
@@ -996,7 +995,7 @@
 .v3-plate[data-pics] .v3-quote {
   margin: 8px 9px 0;
 }
-/* The message menu (right click, or a long press on touch): Reply and Copy, where it was pressed. */
+/* The message menu (a right click, or the message's button on touch): Reply and Copy. */
 .v3-menu {
   position: fixed;
   z-index: 60;
@@ -1025,9 +1024,50 @@
   outline: 0;
   background: color-mix(in srgb, var(--v3-ink) 8%, transparent);
 }
-/* Long press opens the menu: no system callout over the messages. */
-.v3-row {
-  -webkit-touch-callout: none;
+/* The message's own button for that menu, by its time. On touch only: a long press there is the phone's
+   (text selection, a link's or picture's own menu). It lies beside the time and takes no room, so no
+   message moves; its 44 px reach into the gap under the message, never over the words above. */
+.v3-m-actions {
+  display: none;
+}
+@media (any-pointer: coarse) {
+  .v3-meta:has(> .v3-m-actions) {
+    position: relative;
+  }
+  .v3-m-actions {
+    position: absolute;
+    top: -8px;
+    left: 100%;
+    width: 44px;
+    height: 44px;
+    /* The dots level with the time, not in the middle of the 44 px. */
+    display: flex;
+    justify-content: center;
+    padding-top: 5px;
+    font-size: 17px;
+    line-height: 1;
+    color: var(--v3-ink-dim);
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+  }
+  /* The user's messages stand at the right: the button goes left of the time. */
+  .v3-me .v3-m-actions {
+    left: auto;
+    right: 100%;
+  }
+  .v3-m-actions[aria-expanded="true"],
+  .v3-m-actions:active {
+    color: var(--v3-cyan);
+  }
+  .v3-m-actions:focus-visible {
+    outline: 2px solid var(--v3-cyan);
+    outline-offset: -8px;
+  }
+  /* Send and Drop under the time stay on top of the button's reach. */
+  .v3-restored {
+    position: relative;
+  }
 }
 /* The reply being written: over the box at its top left (pictures wait at its top right). */
 .v3-reply {
@@ -1715,15 +1755,14 @@
   color: var(--v3-ink-dim);
 }
 
-/* Links in messages (v3/LinkedText.tsx): open in a new tab; a long press still opens the message
-   menu (no system link callout), and a long URL wraps instead of widening the column. */
+/* Links in messages (v3/LinkedText.tsx): open in a new tab; a long press is the phone's own, and a
+   long URL wraps instead of widening the column. */
 .v3-link {
   color: var(--v3-cyan);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
-  -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
 .v3-link:hover {

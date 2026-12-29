@@ -1,5 +1,6 @@
 // lalala v3: links in chat messages (bare, <…> and markdown http(s)) are links: a click or tap opens
-// them in a new tab, a long press (right click) still opens the message menu and opens no tab, and a
+// them in a new tab, a right click still opens the message menu and opens no tab, a long press on touch
+// opens neither (it is the phone's own), and a
 // tap on a link in a reply never opens its agent. Starts its own lalala (temp state, its own port)
 // and a headless, muted Chrome. Run: node scripts/v3/links.browser.mjs
 import * as NodePath from "node:path";
@@ -64,18 +65,17 @@ async function run(server, size) {
     await sleep(200);
     await chrome.screenshot(NodePath.join(SHOTS, `links-${size.name}.png`));
 
-    // A long press (touch) or right click on a link: the message menu, no tab.
+    // A right click on a link: the message menu, no tab. A long press (touch): neither, it is the phone's.
     if (size.mobile) {
-      await chrome.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: linkAt.x, y: linkAt.y }] });
-      await sleep(700);
-      await chrome.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      check(!(await chrome.longPress(linkAt.x, linkAt.y)), "a long press on a link is left to the phone");
     } else {
       await chrome.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: linkAt.x, y: linkAt.y, button: "right", clickCount: 1 });
       await chrome.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: linkAt.x, y: linkAt.y, button: "right", clickCount: 1 });
     }
-    await chrome.until(`!!document.querySelector("[data-v3-message-menu]")`, "the menu on a link");
+    if (!size.mobile) await chrome.until(`!!document.querySelector("[data-v3-message-menu]")`, "the menu on a link");
     await sleep(500);
-    check((await tabs()).length === 0, `${size.mobile ? "a long press" : "a right click"} on a link opens the message menu, not the link`);
+    const menuShown = await chrome.page(`!!document.querySelector("[data-v3-message-menu]")`);
+    check((await tabs()).length === 0 && menuShown === !size.mobile, size.mobile ? "a long press on a link opens no message menu and not the link" : "a right click on a link opens the message menu, not the link");
     await chrome.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await chrome.until(`!document.querySelector("[data-v3-message-menu]")`, "the menu closing");
 

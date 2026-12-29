@@ -62,6 +62,10 @@ type RestoredActions = { readonly send: (id: string) => void; readonly drop: (id
 const NO_RESTORED_ACTIONS: RestoredActions = { send: () => undefined, drop: () => undefined };
 const RestoredActionsContext = createContext<RestoredActions>(NO_RESTORED_ACTIONS);
 
+/** The message menu from a message's own button (touch): which message's is open, and open or close it. */
+type MessageMenuActions = { readonly openId: string | null; readonly toggle: (entry: ChatEntry, button: HTMLElement) => void };
+const MessageMenuContext = createContext<MessageMenuActions>({ openId: null, toggle: () => undefined });
+
 const selectRows = (state: BridgeState) => state.rows;
 const selectOlder = (state: BridgeState) => state.older;
 const selectAgents = (state: BridgeState) => state.agents;
@@ -71,8 +75,6 @@ const selectActive = (state: BridgeState) => state.shell?.active === true;
 const selectActiveSince = (state: BridgeState) => state.shell?.activeSince ?? null;
 
 const clock = formatClock;
-// A press this long on touch opens the message menu (as a right click does).
-const LONG_PRESS_MS = 480;
 // Near the bottom (px): new messages keep the list at its end; further up, the user is reading and
 // the list stays where it is however long the chat gets (the jump button takes them to the end).
 const STICK_PX = 48;
@@ -214,10 +216,12 @@ export const Chat = memo(function Chat({
   const measureAllRef = useRef(false);
   // Reading further up: the jump-to-the-end button shows.
   const [away, setAway] = useState(false);
-  // The message menu (right click, or a long press on touch): where, and for which message.
+  // The message menu: where, and for which message. A right click opens it at the pointer; on touch the
+  // message's own button does, and a long press stays the phone's (it selects text). Tim, 29 Dec: a long
+  // press opened the iPhone's Copy menu and this one, one over the other.
   const [menu, setMenu] = useState<MessageMenuAt | null>(null);
-  const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
-  const pressedRef = useRef(false);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const pointerRef = useRef("mouse");
   const menuFor = (target: EventTarget | null, x: number, y: number): boolean => {
     const row = (target as Element | null)?.closest?.<HTMLElement>(".v3-row");
     const idx = row?.dataset.v3Idx;
@@ -225,13 +229,20 @@ export const Chat = memo(function Chat({
     const entry = prevEntriesRef.current[Number(idx)];
     const of = entry ? menuEntry(entry) : null;
     if (of === null) return false;
-    setMenu({ x, y, ...of });
+    setMenu({ x, y, button: null, ...of });
     return true;
   };
-  const endPress = () => {
-    if (pressRef.current !== null) window.clearTimeout(pressRef.current.timer);
-    pressRef.current = null;
-  };
+  const openId = menu !== null && menu.button !== null ? menu.id : null;
+  const menuActions = useMemo<MessageMenuActions>(
+    () => ({
+      openId,
+      toggle: (entry, button) => {
+        const of = menuEntry(entry);
+        setMenu(of === null || openId === entry.id ? null : { x: 0, y: 0, button, ...of });
+      },
+    }),
+    [openId],
+  );
   // Tim, 11 Dec ("If I'm clicking to bottom, then I want to jump to the bottom and not wait until
   // stuff is loaded"): one tap puts the newest message on screen at once, however far up the reading
   // is. No smooth scroll: crawling through a long history mounted row after row, came back by the top
@@ -591,35 +602,14 @@ export const Chat = memo(function Chat({
         className="v3-list"
         ref={listRef}
         data-v3-list=""
+        onPointerDown={(event) => {
+          pointerRef.current = event.pointerType;
+        }}
         onContextMenu={(event) => {
+          // A long press on touch comes as a context menu too (Android): that one is the phone's.
+          if (pointerRef.current === "touch") return;
           if (window.getSelection()?.toString()) return;
           if (menuFor(event.target, event.clientX, event.clientY)) event.preventDefault();
-        }}
-        onPointerDown={(event) => {
-          if (event.pointerType === "mouse") return;
-          endPress();
-          const { clientX: x, clientY: y, target } = event;
-          pressRef.current = {
-            x,
-            y,
-            timer: window.setTimeout(() => {
-              pressRef.current = null;
-              if (menuFor(target, x, y)) pressedRef.current = true;
-            }, LONG_PRESS_MS),
-          };
-        }}
-        onPointerMove={(event) => {
-          const press = pressRef.current;
-          if (press !== null && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) endPress();
-        }}
-        onPointerUp={endPress}
-        onPointerCancel={endPress}
-        onClickCapture={(event) => {
-          // The tap that ended a long press opens nothing under it.
-          if (!pressedRef.current) return;
-          pressedRef.current = false;
-          event.preventDefault();
-          event.stopPropagation();
         }}
       >
         <div className="v3-col v3-msgs" ref={msgsRef}>
@@ -640,11 +630,13 @@ export const Chat = memo(function Chat({
           ) : null}
           <OpenPicturesContext.Provider value={setLightbox}>
             <RestoredActionsContext.Provider value={restoredActions}>
-              {visible.map((entry, offset) => (
-                <div key={entry.id} className="v3-row" data-v3-idx={sliceRange.start + offset}>
-                  <Entry entry={entry} onOpen={setLightbox} />
-                </div>
-              ))}
+              <MessageMenuContext.Provider value={menuActions}>
+                {visible.map((entry, offset) => (
+                  <div key={entry.id} className="v3-row" data-v3-idx={sliceRange.start + offset}>
+                    <Entry entry={entry} onOpen={setLightbox} />
+                  </div>
+                ))}
+              </MessageMenuContext.Provider>
             </RestoredActionsContext.Provider>
           </OpenPicturesContext.Provider>
           {sliceRange.bottomPad > 0 ? (
@@ -695,7 +687,7 @@ export const Chat = memo(function Chat({
         </div>
       </div>
       {lightbox !== null ? <Lightbox pictures={lightbox.pictures} index={lightbox.index} onClose={closeLightbox} /> : null}
-      {menu !== null ? <MessageMenu at={menu} onClose={() => setMenu(null)} /> : null}
+      {menu !== null ? <MessageMenu at={menu} onClose={closeMenu} /> : null}
     </section>
   );
 });
@@ -1031,6 +1023,7 @@ function UserMessage({
             : entry.pending === "held"
               ? "Not sent yet"
               : clock(entry.at)}
+        <MessageActions entry={entry} />
       </span>
       {entry.pending === "restored" ? <RestoredButtons id={entry.id.replace(/^held:/, "")} /> : null}
     </div>
@@ -1094,7 +1087,10 @@ function SentMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind: "se
           <ChatPicture src={entry.picture} alt={entry.text || "picture"} />
         </div>
       ) : null}
-      <span className="v3-meta">{clock(entry.at)}</span>
+      <span className="v3-meta">
+        {clock(entry.at)}
+        <MessageActions entry={entry} />
+      </span>
     </div>
   );
 }
@@ -1173,7 +1169,10 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
         </button>
       ))}
       {entry.agents.length > 0 ? <AgentLinks agents={entry.agents} /> : null}
-      <span className="v3-meta">{clock(entry.at)}</span>
+      <span className="v3-meta">
+        {clock(entry.at)}
+        <MessageActions entry={entry} />
+      </span>
     </div>
   );
 }
@@ -1231,7 +1230,15 @@ function AgentLinks({ agents }: { readonly agents: ReadonlyArray<AgentThreadRef>
   );
 }
 
-type MessageMenuAt = { readonly x: number; readonly y: number; readonly who: "me" | "lalala"; readonly id: string; readonly text: string };
+/** `button`: the message's own button that opened it (the menu hangs on it); null: at x, y (a right click). */
+type MessageMenuAt = {
+  readonly x: number;
+  readonly y: number;
+  readonly button: HTMLElement | null;
+  readonly who: "me" | "lalala";
+  readonly id: string;
+  readonly text: string;
+};
 
 /** What the message menu acts on: the user's words, a reply, what the brain sent; null for the rest. */
 function menuEntry(entry: ChatEntry): { readonly who: "me" | "lalala"; readonly id: string; readonly text: string } | null {
@@ -1245,34 +1252,84 @@ function menuEntry(entry: ChatEntry): { readonly who: "me" | "lalala"; readonly 
   return null;
 }
 
-/** A message's menu where it was pressed: Reply (a quote over the composer), Copy. */
+/** The message's own button for its menu, by its time: shown on touch only (v3.css), where nothing right-clicks. */
+function MessageActions({ entry }: { readonly entry: ChatEntry }) {
+  const { openId, toggle } = useContext(MessageMenuContext);
+  if (menuEntry(entry) === null) return null;
+  return (
+    <button
+      type="button"
+      className="v3-m-actions"
+      data-v3-message-actions=""
+      aria-label="Message actions"
+      aria-haspopup="menu"
+      aria-expanded={openId === entry.id}
+      onClick={(event) => toggle(entry, event.currentTarget)}
+    >
+      <Icon name="ellipsis" />
+    </button>
+  );
+}
+
+/** A message's menu, where it was right-clicked or at its button: Reply (a quote over the composer), Copy. */
 function MessageMenu({ at, onClose }: { readonly at: MessageMenuAt; readonly onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: at.x, top: at.y });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the menu on screen (reads its size once) and closes it on a press outside, Escape, scroll or resize
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the menu on screen (reads its size) and closes it on a press outside, Escape, scroll or resize
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (el) {
-      const r = el.getBoundingClientRect();
+    const { button } = at;
+    const place = () => {
+      const el = ref.current;
+      if (!el) return;
+      const { width, height } = el.getBoundingClientRect();
+      // What the keyboard leaves free, not the whole window.
+      const view = window.visualViewport;
+      const bottom = view ? view.offsetTop + view.height : window.innerHeight;
+      const by = button?.getBoundingClientRect();
+      const x = by ? by.left : at.x;
+      // Under the button, or over it where there is no room.
+      const y = by ? (by.bottom + height + 8 > bottom ? by.top - height : by.bottom) : at.y;
       setPos({
-        left: Math.max(8, Math.min(at.x, window.innerWidth - r.width - 8)),
-        top: Math.max(8, Math.min(at.y, window.innerHeight - r.height - 8)),
+        left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+        top: Math.max(8, Math.min(y, bottom - height - 8)),
       });
-      el.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    };
+    place();
+    // Words being typed keep the cursor (and the phone its keyboard); else the menu's first item has it.
+    if (button === null || !(document.activeElement instanceof HTMLTextAreaElement)) {
+      ref.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
     }
     const onDown = (event: PointerEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose();
+      const target = event.target as Node;
+      // (Its own button closes it by itself, on the tap.)
+      if (!ref.current?.contains(target) && !button?.contains(target)) onClose();
     };
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (ref.current?.contains(document.activeElement)) button?.focus({ preventScroll: true });
+        onClose();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+        const now = items.indexOf(document.activeElement as HTMLButtonElement);
+        if (now < 0) return;
+        event.preventDefault();
+        items[(now + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      }
+    };
+    // At its button, a chat that moves by itself (a reply growing) takes the menu along; the user's own
+    // scroll starts with a press outside, which closes it.
+    const onScroll = () => (button?.isConnected ? place() : onClose());
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey);
     window.addEventListener("resize", onClose);
-    document.addEventListener("scroll", onClose, true);
+    document.addEventListener("wheel", onClose, { capture: true, passive: true });
+    document.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onClose);
-      document.removeEventListener("scroll", onClose, true);
+      document.removeEventListener("wheel", onClose, true);
+      document.removeEventListener("scroll", onScroll, true);
     };
   }, [at, onClose]);
   return (
@@ -1295,6 +1352,7 @@ function MessageMenu({ at, onClose }: { readonly at: MessageMenuAt; readonly onC
         data-v3-menu-item="copy"
         onClick={() => {
           void navigator.clipboard?.writeText(at.text).catch(() => {});
+          if (ref.current?.contains(document.activeElement)) at.button?.focus({ preventScroll: true });
           onClose();
         }}
       >

@@ -73,19 +73,18 @@ async function run(server, size) {
     const mid = [size.width / 2, size.height / 2];
     const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 
-    // The message menu still comes on a long press or a right click, and opens nothing.
+    // A right click opens the message menu, a long press on touch does not (it is the phone's); neither opens the picture.
     let at = await inChat();
     if (size.mobile) {
-      await touch("touchStart", [at]);
-      await sleep(700);
-      await touch("touchEnd", []);
+      check(!(await chrome.longPress(...at)), "a long press on a picture is left to the phone");
     } else {
       await mouse("mousePressed", ...at, { button: "right" });
       await mouse("mouseReleased", ...at, { button: "right" });
     }
-    await until(`!!document.querySelector("[data-v3-message-menu]")`, "the message menu");
+    if (!size.mobile) await until(`!!document.querySelector("[data-v3-message-menu]")`, "the message menu");
     await sleep(400);
-    check(!(await page(open)), "a long press or right click on a picture opens the message menu, not the picture");
+    const menuShown = await page(`!!document.querySelector("[data-v3-message-menu]")`);
+    check(!(await page(open)) && menuShown === !size.mobile, size.mobile ? "a long press on a picture opens no message menu and not the picture" : "a right click on a picture opens the message menu, not the picture");
     await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await until(`!document.querySelector("[data-v3-message-menu]")`, "the menu closing");
 

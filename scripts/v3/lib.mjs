@@ -180,6 +180,21 @@ export async function launchChrome({ args = [] } = {}) {
       await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", clickCount: 1 });
       await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", clickCount: 1 });
     },
+    /**
+     * A long press as a phone ends it: headless Chrome has none of its own (a hold is a slow tap there,
+     * with a click), a phone takes the touch over (touchcancel, no click), and Android's comes with a
+     * context menu. Returns whether the page kept that one for itself (preventDefault).
+     */
+    async longPress(x, y, ms = 900) {
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await sleep(ms);
+      const taken = await page(
+        `!document.elementFromPoint(${x}, ${y}).dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch", clientX: ${x}, clientY: ${y} }))`,
+      );
+      await cdp("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+      await sleep(250);
+      return taken;
+    },
     async screenshot(file) {
       const { data } = await cdp("Page.captureScreenshot", { format: "png" });
       NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
