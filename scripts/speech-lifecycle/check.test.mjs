@@ -124,7 +124,8 @@ test("off the shared port, the server stops once its lalala is killed (kill -9 t
   lalala.kill("SIGKILL");
   await until("the orphan to stop", () => !alive(server));
   assert.equal(await ready(port), false);
-  assert.equal(NodeFS.existsSync(pidFile(port)), false);
+  // speech.sh sees the server gone up to 0.1 s later (more on a busy Mac), then drops its PID file.
+  await until("its PID file to go", () => !NodeFS.existsSync(pidFile(port)));
 });
 
 test("a stale PID file naming some other process neither blocks a start nor gets that process killed", { skip }, async () => {
