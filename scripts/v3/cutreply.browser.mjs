@@ -132,8 +132,11 @@ try {
 
   // Stopped by the user: the run ends with the half, nothing outside came in.
   await chrome.page(hello(moved(SNAPSHOT.slice(0, 2), now, "r4")));
+  // Waited for, not read after a fixed pause: a busy computer draws it late. It must also stay.
+  const half = `(${CHAT}).includes(${JSON.stringify(words(HALF))})`;
+  const came = await chrome.until(half, "the stopped reply", 10_000).then(() => true, (error) => console.log(String(error)));
   await sleep(500);
-  check((await chrome.page(CHAT)).includes(words(HALF)), "a reply the user stopped stays");
+  check(came === true && (await chrome.page(half)), "a reply the user stopped stays");
 } finally {
   await chrome.close();
   server.stop();
