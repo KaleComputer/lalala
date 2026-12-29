@@ -57,6 +57,7 @@ export interface HmrClientLike {
 
 export interface HmrHotLike {
   on(event: "vite:beforeUpdate", cb: (payload: { updates: HmrUpdateItem[] }) => void): void;
+  on(event: "vite:beforePrune", cb: (payload: { paths: string[] }) => void): void;
   on(event: "vite:beforeFullReload", cb: (payload: { path?: string }) => void): void;
   on(event: "vite:ws:disconnect", cb: (payload: { webSocket?: { url?: string } }) => unknown): void;
   readonly hmrClient?: HmrClientLike;
@@ -177,6 +178,15 @@ export function installHmrCallGuard(options: HmrCallGuardOptions): { readonly ho
     const blocked = payload.updates.filter((update) => !appliesLive(update.path, cardsUrl));
     hold(blocked.map((update) => update.path).join(", "));
     payload.updates.splice(0, payload.updates.length, ...now);
+  });
+
+  // What an edit no longer imports goes in a message of its own, and with it the stylesheet the
+  // held card still wears.
+  options.hot.on("vite:beforePrune", (payload) => {
+    if (!reading() && !heldCards) return;
+    heldCards = true;
+    hold(payload.paths.join(", "));
+    payload.paths.splice(0, payload.paths.length);
   });
 
   options.hot.on("vite:beforeFullReload", (payload) => {

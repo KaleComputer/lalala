@@ -380,7 +380,9 @@ test("while a card is on the whole screen nothing applies, not even the card's o
   const [first, second, later] = [update(), update(), update()];
   await emit("vite:beforeUpdate", first);
   await emit("vite:beforeUpdate", second);
-  assert.deepEqual([first.updates, second.updates, held.length], [[], [], 1]);
+  const gone = { paths: ["/@fs/cards/old.css"] };
+  await emit("vite:beforePrune", gone);
+  assert.deepEqual([first.updates, second.updates, gone.paths, held.length], [[], [], [], 1]);
   // He left full screen: a half that comes now would sit on old halves, so it waits for the reload too.
   reading = false;
   await emit("vite:beforeUpdate", later);
