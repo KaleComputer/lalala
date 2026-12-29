@@ -46,7 +46,7 @@ import {
   uuid,
 } from "./t3client.mjs";
 import { chatUserText } from "../src/voice/chatText.ts";
-import { agentThreadsOf, slimProviders } from "../src/voice/adapters/harness/rows.ts";
+import { agentThreadsOf, slimProviders, wasCut } from "../src/voice/adapters/harness/rows.ts";
 import { sentMessage } from "../src/voice/sentCommand.ts";
 import { messageChannel } from "../src/voice/mediaRoute.ts";
 import { createMediaSend } from "./mediaSend.mjs";
@@ -79,7 +79,7 @@ const sentOf = (item) =>
 
 // The page only reads these fields (VoiceHost, brief.ts, v3's chat); everything else stays on the
 // server. `texts`: recent message texts by message id, for an item whose words ride on its message.
-const slim = (visibility, item, texts) => ({
+export const slim = (visibility, item, texts) => ({
   visibility,
   item: {
     // Where the user's own message came from (this app or a bridge): media follows them (vite/mediaSend.mjs).
@@ -99,6 +99,7 @@ const slim = (visibility, item, texts) => ({
           ? chatUserText(item.text || (item.textOmitted ? (texts?.get(item.messageId) ?? "") : ""))
           : "",
     streaming: item.streaming === true,
+    cut: wasCut(item),
     parentItemId: item.parentItemId ?? null,
     // The user's message by its id: replies that start after it answer it (topicHold).
     messageId: item.type === "user_message" ? (item.messageId ?? null) : null,

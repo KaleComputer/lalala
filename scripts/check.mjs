@@ -75,6 +75,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("follow-ups leave written replies intact (scripts/preserve-replies)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/preserve-replies/check.test.mjs"]);
 
+step("a reply cut off by an outside message and written again shows and plays once (scripts/cut-reply)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/cut-reply/check.test.mjs"]);
+
 step("one thing at a time: one listed item per reply, outside results wait for a quiet talk (scripts/one-thing)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/one-thing/check.test.mjs"]);
 

@@ -44,7 +44,7 @@ import {
 } from "./compaction";
 import { rememberImageDensity, rememberImageRatio, rememberThumb } from "../../v3/imageCache";
 import { readImageDensity } from "../../v3/imageDensity";
-import { type RowAttachment, agentThreadsOf, slimAttachments, slimProviders } from "./rows";
+import { type RowAttachment, agentThreadsOf, slimAttachments, slimProviders, wasCut } from "./rows";
 import {
   ALLOW_LOCAL_NETWORK,
   type Project,
@@ -187,6 +187,7 @@ const slim = (
         ? slimAttachments(item.attachments, urlOf)
         : [],
     streaming: item.streaming === true,
+    cut: wasCut(item),
     parentItemId: item.parentItemId ?? null,
     // The user's message by its id: replies that start after it answer it, before it never play.
     messageId: item.type === "user_message" ? (item.messageId ?? null) : null,

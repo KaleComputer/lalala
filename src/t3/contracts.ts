@@ -28,6 +28,8 @@ export type OrchestrationV2ProjectedTurnItem = {
     readonly updatedAt: string;
     /** T3's provider retry ("error" items): running while the provider tries its request again. */
     readonly retrying?: boolean;
+    /** A reply stopped before it was whole (T3's "interrupted"): cutReply.ts. */
+    readonly cut?: boolean;
     /** A user message carrying the brain's rules: their context id (brief.ts). */
     readonly briefId?: string | null;
     /** The run the item belongs to, and what from outside started it, if anything (inbox/capture.ts). */

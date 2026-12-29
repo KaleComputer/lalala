@@ -1182,6 +1182,11 @@ export class VoiceSession {
     return lines;
   }
 
+  /** Tim cut this `[new topic]` part off: nothing more of it plays, a restart of its reply either. */
+  wasCut(part: string): boolean {
+    return this.cutParts.has(part);
+  }
+
   /** The brain's answer to Tim's words is complete; held topics follow once it has played. */
   answered(): void {
     this.topics.answered();

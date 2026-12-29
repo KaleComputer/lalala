@@ -53,6 +53,15 @@ import { clearOnAir } from "./onAir";
 import { settleBrainThread } from "./settleThread";
 import { isBackchannelOnly } from "./backchannel";
 import type { VoicePhase, VoiceSession } from "./speech";
+import {
+  cutsBefore,
+  FROM_THE_START,
+  restartedReplies,
+  resumeAt,
+  type Said,
+  type SaidMark,
+  wholeSentences,
+} from "./cutReply";
 import { takeSentences } from "./speechText";
 import { setCallLive } from "./phoneUpdate";
 import type { VoiceBar, VoiceBarModel, VoiceBarState } from "./VoiceBar";
@@ -336,6 +345,12 @@ export function useVoiceEngine({
   // and what of each reply was kept from playing, by turn item id, until it finishes.
   const itemStatesRef = useRef(new Map<string, ItemState>());
   const withheldRef = useRef(new Map<string, string[]>());
+  // A reply cut off by something from outside and written again (cutReply.ts): what the call took of
+  // each reply, the part a restart goes on with, the newest reply spoken, and halves not told whole yet.
+  const saidRef = useRef(new Map<string, Said>());
+  const resumedRef = useRef(new Map<string, { id: string; parts: number; at: number }>());
+  const lastSpokenRef = useRef<string | null>(null);
+  const cutTailsRef = useRef(new Map<string, string>());
   const oneThing = useSyncedSettings().labs.oneThing;
   // Per `[about: …]` update (reply id and its index): whether its card was on screen when it arrived.
   const quietTopicsRef = useRef(new Map<string, boolean>());
@@ -1279,6 +1294,7 @@ export function useVoiceEngine({
       (newestItem !== undefined ||
         newest.sentAt === null ||
         Date.now() - newest.sentAt < NEWEST_UNSEEN_MS);
+    const cuts = cutsBefore(items);
     for (const { item, visibility } of items) {
       const startedAt = DateTime.toEpochMillis(item.startedAt ?? item.updatedAt);
       const thisTurn = sentEpochRef.current > 0 && startedAt >= sentEpochRef.current - 500;
@@ -1349,7 +1365,7 @@ export function useVoiceEngine({
         }
       }
       if (finishedRef.current.has(item.id)) continue;
-      const queued = spokenRef.current.get(item.id) ?? 0;
+      let queued = spokenRef.current.get(item.id) ?? 0;
       if (supersedes) {
         // Wait for the reply's first words (past a tag still coming in) to tell an answer from a `[new topic]`.
         if (item.streaming && !/[\p{L}\p{N}]/u.test(text.replace(/\[[^\]]*$/, ""))) continue;
@@ -1365,6 +1381,37 @@ export function useVoiceEngine({
           continue;
         }
       }
+      if (queued === 0 && !resumedRef.current.has(item.id)) {
+        // A cut reply written again: it goes on after the sentences the half already gave the call.
+        let from: SaidMark | null = FROM_THE_START;
+        let half = "";
+        for (const cut of cuts.get(item.id) ?? []) {
+          const said = saidRef.current.get(cut.id);
+          const point = said === undefined ? FROM_THE_START : resumeAt(said, text, item.streaming);
+          if (point === null) from = null;
+          else if (from !== null && point.at > from.at) [from, half] = [point, cut.id];
+        }
+        if (from === null) continue;
+        if (from.at > 0) {
+          queued = from.at;
+          topicPartsRef.current.set(item.id, from.parts);
+          // Straight after the half it is the same part (one Tim cut stays cut); with something else
+          // said in between, a part of its own.
+          const earlier = resumedRef.current.get(half);
+          const row = cuts.get(item.id)?.find((cut) => cut.id === half);
+          const part =
+            earlier !== undefined && from.parts <= earlier.parts
+              ? { ...earlier, parts: from.parts }
+              : {
+                  id: half,
+                  parts: from.parts,
+                  at: row ? DateTime.toEpochMillis(row.startedAt ?? row.updatedAt) : startedAt,
+                };
+          const goesOn = lastSpokenRef.current === half || session.wasCut(`${part.id}#${part.parts}`);
+          resumedRef.current.set(item.id, goesOn ? part : { id: item.id, parts: 0, at: startedAt });
+          voiceLog("brain", "reply.resumed", { from: queued, goesOn, text: text.slice(queued, queued + 140) });
+        }
+      }
       if (queued >= text.length && item.streaming) continue;
       // Only this turn's reply: the previous turn's finished one is still in the list (eval 2 Nov:
       // first-text read 1 ms after every send).
@@ -1375,8 +1422,17 @@ export function useVoiceEngine({
           streaming: item.streaming,
         });
       }
-      const { sentences, consumed } = takeSentences(text.slice(queued), !item.streaming);
+      // A reply stopped mid-sentence: its half sentence is never spoken.
+      const speakable = item.cut ? wholeSentences(text) : text;
+      const { sentences, consumed } = takeSentences(speakable.slice(queued), !item.streaming);
       spokenRef.current.set(item.id, queued + consumed);
+      if (item.cut) {
+        const tail = text.slice(queued + consumed).trim();
+        if (/[\p{L}\p{N}]/u.test(tail)) cutTailsRef.current.set(item.id, tail);
+      }
+      const resumed = resumedRef.current.get(item.id);
+      const marks = [...(saidRef.current.get(item.id)?.marks ?? [])];
+      let end = queued;
       for (const [index, sentence] of sentences.entries()) {
         voiceLog("brain", "sentence", {
           text: sentence,
@@ -1390,10 +1446,16 @@ export function useVoiceEngine({
         // What follows a `[new topic]` waits while the user's turn is open (topicHold); the rest answers them.
         const parts = (topicPartsRef.current.get(item.id) ?? 0) + (switching ? 1 : 0);
         topicPartsRef.current.set(item.id, parts);
-        const part = parts > 0 ? `${item.id}#${parts}` : undefined;
+        const goesOn = resumed !== undefined && parts <= resumed.parts;
+        const owner = goesOn ? resumed.id : item.id;
+        const part = parts > 0 ? `${owner}#${parts}` : undefined;
+        end = text.indexOf(sentence, end) + sentence.length;
+        marks.push({ at: end, parts });
+        saidRef.current.set(item.id, { text, marks: [...marks] });
+        lastSpokenRef.current = item.id;
         if (oneThing) {
           // A reply (or `[new topic]` part) that lists several things plays only its first (oneThing.ts).
-          const key = part ?? item.id;
+          const key = part ?? owner;
           const listed = oneItem(itemStatesRef.current.get(key) ?? NO_ITEMS, sentence);
           itemStatesRef.current.set(key, listed.state);
           if (!listed.speak) {
@@ -1407,7 +1469,7 @@ export function useVoiceEngine({
           opensReply,
           switching && !quiet,
           part,
-          startedAt,
+          goesOn ? resumed.at : startedAt,
         );
         trackSpoken(item.id, spoken);
         trackTopicSpoken(item.id, spoken);
@@ -1422,12 +1484,22 @@ export function useVoiceEngine({
         session.withhold(withheld);
       }
       // A finished reply after their words that doesn't open on `[new topic]` is their answer ("..." too).
-      if (askedAt !== undefined && startedAt >= askedAt && !opensTopic(text)) {
+      // One cut off mid-way isn't yet: its restart is.
+      if (askedAt !== undefined && startedAt >= askedAt && !opensTopic(text) && !(item.cut && thinking)) {
         session.answered();
         unansweredRef.current = [];
       }
     }
-  }, [items, itemsOf, oneThing]);
+    // A half sentence nobody wrote again before the run ended: the next message tells the brain.
+    if (cutTailsRef.current.size > 0) {
+      const restarted = restartedReplies(items);
+      for (const [id, tail] of cutTailsRef.current) {
+        if (!restarted.has(id) && thinking) continue;
+        cutTailsRef.current.delete(id);
+        if (!restarted.has(id)) session.withhold([tail]);
+      }
+    }
+  }, [items, itemsOf, oneThing, thinking]);
 
   const autoStartedRef = useRef(false);
   const disarmAutoStartRef = useRef<(() => void) | null>(null);

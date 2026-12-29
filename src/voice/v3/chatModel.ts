@@ -9,6 +9,7 @@ import { isImagePath, resolveImageUrl } from "../mediaRoute";
 import type { AgentThreadRef, ChatAttachmentRef, OrchestrationV2ProjectedTurnItem } from "../../t3/contracts";
 import { type AudioClip, EMPTY_AUDIO, replyAudio } from "../audioTags";
 import { chatReplyText } from "../chatText";
+import { restartedReplies } from "../cutReply";
 import { restoredText } from "../heldSession";
 
 export type CardRef = { readonly id: string; readonly title: string };
@@ -432,6 +433,9 @@ function tryTailStreamingFastPath(input: ChatInput): ChatEntry[] | null {
   if (lastOut.kind !== "assistant" || lastOut.id !== nextTailRow.item.id || lastOut.agents.length > 0) return null;
   for (let i = 0; i < n - 1; i += 1) {
     if (input.rows[i] !== prev.rows[i]) return null;
+    // Its growing words may show it is a cut reply written again (cutReply.ts).
+    const { cut, runId } = input.rows[i]!.item;
+    if (cut === true && runId === nextTailRow.item.runId) return null;
   }
   const parsed = parseRow(nextTailRow);
   if (parsed.entry === null || parsed.entry.kind !== "assistant" || parsed.entry.at !== lastOut.at) {
@@ -459,13 +463,14 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
   let firstAt = Infinity;
 
   const runAgents = agentsByRun(input.rows, input.localEnvironmentId ?? null);
+  const restarted = restartedReplies(input.rows);
   for (let i = 0; i < input.rows.length; i += 1) {
     const row = input.rows[i]!;
     const parsed = parseRow(row);
     if (parsed.at > 0 && parsed.at < firstAt) firstAt = parsed.at;
     if (onThread !== null && parsed.messageId !== null) onThread.add(parsed.messageId);
     let entry = parsed.entry;
-    if (entry === null) continue;
+    if (entry === null || restarted.has(row.item.id)) continue;
     if (runAgents !== null && entry.kind === "assistant" && row.item.runId) {
       const agents = runAgents.get(row.item.runId);
       if (agents !== undefined) entry = withAgents(entry, agents);

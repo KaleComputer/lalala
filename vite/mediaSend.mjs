@@ -48,6 +48,8 @@ export function createMediaSend({
     }),
 } = {}) {
   const done = new Set();
+  // Pictures of a reply that was cut off: the brain writes it again in the same run (cutReply.ts).
+  const sentFromCut = new Set();
   return {
     configured: command !== null,
     /** Where the user last wrote from (`GET /__lalala/t3/channel`). */
@@ -69,7 +71,11 @@ export function createMediaSend({
         if (channelAt(list, at) !== "telegram") continue;
         const [file, ...flags] = command;
         for (const picture of pictures) {
-          run(file, [...flags, localFile(picture.path, workspaceRoot), picture.alt || "picture"]);
+          const path = localFile(picture.path, workspaceRoot);
+          const key = `${item.runId}|${path}`;
+          if (item.runId && sentFromCut.has(key)) continue;
+          if (item.cut) sentFromCut.add(key);
+          run(file, [...flags, path, picture.alt || "picture"]);
         }
       }
     },

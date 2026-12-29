@@ -31,6 +31,10 @@ export const slimAttachments = (attachments: unknown, urlOf: (id: string) => str
       url: urlOf(attachment.id),
     }));
 
+/** A reply T3 stopped while it was being written (src/voice/cutReply.ts). */
+export const wasCut = (item: { type?: unknown; status?: unknown }) =>
+  item.type === "assistant_message" && item.status === "interrupted";
+
 // The agent threads a brain tool call started or messaged (delegate_task's child, t3_thread_send's
 // target): v3's chat links the reply of that run to them.
 const AGENT_TOOL = /(?:^|__)(delegate_task|t3_thread_send)$/;
