@@ -86,6 +86,11 @@ export function handleHmrFullReload(options: {
 export interface HmrCallGuardOptions {
   readonly hot: HmrHotLike;
   readonly callActive: () => boolean;
+  /**
+   * A card fills the screen: he reads or writes in it, and nothing may change under him, not even
+   * the card's own code (an agent's edits closed it again and again, Tim, 29 Dec).
+   */
+  readonly reading?: () => boolean;
   readonly voiceIdle: () => boolean;
   readonly cardsUrl: () => string | undefined;
   readonly pathname: () => string;
@@ -116,6 +121,9 @@ export function installHmrCallGuard(options: HmrCallGuardOptions): { readonly ho
   const setIntervalFn = options.setIntervalFn ?? ((cb, ms) => window.setInterval(cb, ms));
   const clearIntervalFn = options.clearIntervalFn ?? ((id) => window.clearInterval(id));
 
+  const reading = () => options.reading?.() === true;
+  const busy = () => options.callActive() || reading();
+
   let waiting: Promise<void> | null = null;
   const whenIdle = (): Promise<void> => {
     if (waiting !== null) return waiting;
@@ -131,6 +139,7 @@ export function installHmrCallGuard(options: HmrCallGuardOptions): { readonly ho
   };
 
   let held = false;
+  let heldCards = false;
   const reloadWhenIdle = (): void => {
     void whenIdle().then(() => {
       // Re-verify synchronously right before reload in case a new call started on the same tick.
@@ -150,6 +159,14 @@ export function installHmrCallGuard(options: HmrCallGuardOptions): { readonly ho
   };
 
   options.hot.on("vite:beforeUpdate", (payload) => {
+    // Held once means held until the reload: half of an edit on top of the old half breaks a card.
+    if (reading() || heldCards) {
+      options.clearErrorOverlays();
+      heldCards = true;
+      hold(payload.updates.map((update) => update.path).join(", "));
+      payload.updates.splice(0, payload.updates.length);
+      return;
+    }
     if (!options.callActive()) return;
     // Vite's client reloads on the first HMR update if a <vite-error-overlay> is mounted
     // (clearOverlayOrReloadOnFirstUpdate), even for a live card edit or an emptied update list.
@@ -163,7 +180,7 @@ export function installHmrCallGuard(options: HmrCallGuardOptions): { readonly ho
   });
 
   options.hot.on("vite:beforeFullReload", (payload) => {
-    if (!options.callActive() || !reloadsPage(payload.path, options.pathname())) return;
+    if (!busy() || !reloadsPage(payload.path, options.pathname())) return;
     hold(payload.path ?? "full reload");
     // Vite's client reloads for an .html path only when it matches this page.
     payload.path = "/__lalala-held.html";
@@ -175,7 +192,7 @@ export function installHmrCallGuard(options: HmrCallGuardOptions): { readonly ho
   if (hmrClient && typeof hmrClient.importUpdatedModule === "function") {
     const originalImport = hmrClient.importUpdatedModule.bind(hmrClient);
     hmrClient.importUpdatedModule = async (arg) => {
-      if (!options.callActive() || !arg.isWithinCircularImport) return originalImport(arg);
+      if (!busy() || !arg.isWithinCircularImport) return originalImport(arg);
       try {
         return await originalImport({ ...arg, isWithinCircularImport: false });
       } catch (error) {
@@ -190,19 +207,19 @@ export function installHmrCallGuard(options: HmrCallGuardOptions): { readonly ho
   // and keepAcrossDisconnects returns false, never allow a disconnect reload during a call—even if
   // the call started while the server was unreachable.
   const kept = options.keepAcrossDisconnects({
-    callActive: options.callActive,
+    callActive: busy,
     hold,
     clearErrorOverlays: options.clearErrorOverlays,
   });
   if (!kept) {
     options.hot.on("vite:ws:disconnect", (payload) => {
-      if (options.callActive()) {
+      if (busy()) {
         hold("server reconnect");
         return new Promise<never>(() => {});
       }
       if (!options.waitForServer) return undefined;
       return options.waitForServer(payload?.webSocket?.url).then(() => {
-        if (options.callActive() || !options.voiceIdle()) {
+        if (busy() || !options.voiceIdle()) {
           hold("server reconnect");
           return new Promise<never>(() => {});
         }

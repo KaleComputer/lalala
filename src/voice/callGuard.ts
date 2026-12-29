@@ -25,8 +25,30 @@ function callActive(): boolean {
   return false;
 }
 
-/** Reloading is only safe with the call off and nothing typed in a field. */
+/** A card is on the whole screen (its own modal dialog). */
+const cardOnFullScreen = () => document.querySelector("[data-lalala-card] dialog[open]") !== null;
+
+/** When he last touched anything, and when a card was last on the whole screen. */
+let actedAt = 0;
+let fullAt = -Infinity;
+if (typeof window !== "undefined") {
+  const act = () => {
+    actedAt = performance.now();
+    if (cardOnFullScreen()) fullAt = actedAt;
+  };
+  for (const name of ["pointerdown", "keydown", "wheel", "touchmove"]) {
+    window.addEventListener(name, act, { capture: true, passive: true });
+  }
+}
+/** After full screen the reload waits for a pause: closing it is no sign that he is done. */
+const PAUSE_MS = 20_000;
+const FULL_MS = 10 * 60_000;
+
+/** Reloading is only safe with the call off, no card on the whole screen and nothing typed in a field. */
 export function voiceIdle(): boolean {
+  if (cardOnFullScreen()) return false;
+  const now = performance.now();
+  if (!document.hidden && now - fullAt < FULL_MS && now - actedAt < PAUSE_MS) return false;
   const active = document.activeElement;
   // The composer is focused on load; only a field with text in it means someone is typing.
   const typing =
@@ -70,6 +92,7 @@ if (import.meta.hot) {
   installHmrCallGuard({
     hot: hot as unknown as HmrHotLike,
     callActive,
+    reading: cardOnFullScreen,
     voiceIdle,
     cardsUrl: () => globalThis.__lalalaCardsUrl,
     pathname: () => location.pathname,

@@ -357,3 +357,38 @@ test("a missed update on reconnect reloads once the call is off and nothing is t
   clock.tick();
   return Promise.resolve().then(() => assert.deepEqual(reloads, ["held dev update, voice off"]));
 });
+
+test("while a card is on the whole screen nothing applies, not even the card's own code, and it reloads once he is done", async () => {
+  const { hot, emit } = makeFakeHot();
+  let [reading, idle, tick] = [true, false, null];
+  const [held, reloads] = [[], []];
+  installHmrCallGuard({
+    hot,
+    callActive: () => false,
+    reading: () => reading,
+    voiceIdle: () => idle,
+    cardsUrl: () => "/@fs/cards/",
+    pathname: () => "/",
+    onHold: (what) => held.push(what),
+    onReload: (why) => reloads.push(why),
+    clearErrorOverlays: () => {},
+    keepAcrossDisconnects: () => true,
+    setIntervalFn: (cb) => ((tick = cb), 1),
+    clearIntervalFn: () => {},
+  });
+  const update = () => ({ updates: [{ path: "/@fs/cards/Card.tsx" }, { path: "/@fs/cards/card.css" }] });
+  const [first, second, later] = [update(), update(), update()];
+  await emit("vite:beforeUpdate", first);
+  await emit("vite:beforeUpdate", second);
+  assert.deepEqual([first.updates, second.updates, held.length], [[], [], 1]);
+  // He left full screen: a half that comes now would sit on old halves, so it waits for the reload too.
+  reading = false;
+  await emit("vite:beforeUpdate", later);
+  tick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([later.updates, reloads.length], [[], 0]);
+  idle = true;
+  tick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reloads.length, 1);
+});
