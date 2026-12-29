@@ -612,6 +612,49 @@
 .v3-me[data-pending="held"] .v3-meta {
   color: var(--v3-yellow);
 }
+/* Steer, by "Queued": 44 px to tap that take no room (the box reaches into the gap under the message,
+   never over the words above), so no message moves when it comes or goes. */
+.v3-meta:has(> .v3-steer) {
+  display: flex;
+  align-items: flex-start;
+  height: 11px;
+  white-space: nowrap;
+}
+.v3-steer {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  height: 44px;
+  margin: -8px -8px 0 2px;
+  padding: 8px 8px 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--v3-cyan);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+.v3-steer .v3-icon {
+  margin-top: -2px;
+  font-size: 14px;
+}
+@media (hover: hover) {
+  .v3-steer:hover {
+    color: var(--v3-ink);
+  }
+}
+.v3-steer:focus-visible {
+  outline: 2px solid var(--v3-cyan);
+  outline-offset: -2px;
+}
+.v3-steer[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
 /* Pictures whole, at their own size and shape (the column at 4:3 until one has loaded), one under the
    other, never cropped or blown up;
    a very tall one stops at 75% of the screen and shows whole inside it. The full one opens on a tap. */

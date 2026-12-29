@@ -131,7 +131,7 @@ test("chat: outbox words not on the thread yet, at the end; held when they wait 
     { id: "h2", messageId: "m2", text: "still going", at: NOW - 1_000, images: [], recording: null },
   ];
   const sending = chatEntries(input({ rows, held }));
-  assert.deepEqual(sending.filter((e) => e.kind === "user").map((e) => [e.text, e.pending]), [["sent", null], ["still going", "sending"]]);
+  assert.deepEqual(sending.filter((e) => e.kind === "user").map((e) => [e.text, e.pending]), [["sent", null], ["still going", "queued"]]);
   const stuck = chatEntries(input({ rows, held, heldLong: true }));
   assert.equal(stuck.at(-1).pending, "held");
 });

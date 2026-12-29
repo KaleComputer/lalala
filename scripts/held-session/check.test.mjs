@@ -177,7 +177,7 @@ test("the chat shows restored words with Send and Drop and when they were said; 
     [
       ["held:r1", "move the card", "restored"],
       ["held:r2", "and check the", "restored"],
-      ["held:o1", "fresh words", "sending"],
+      ["held:o1", "fresh words", "queued"],
     ],
   );
   assert.equal(restoredText({ text: "", recording: { info: { partial: "" } } }), "A recording");

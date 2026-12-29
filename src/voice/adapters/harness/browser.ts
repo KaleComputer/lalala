@@ -44,6 +44,7 @@ import {
 } from "./compaction";
 import { rememberImageDensity, rememberImageRatio, rememberThumb } from "../../v3/imageCache";
 import { readImageDensity } from "../../v3/imageDensity";
+import { type BrainQueue, type QueueRun, type RawQueueMessage, queueOf, steerQueued } from "./queue";
 import { type RowAttachment, agentThreadsOf, slimAttachments, slimProviders, wasCut } from "./rows";
 import {
   ALLOW_LOCAL_NETWORK,
@@ -274,6 +275,10 @@ export function browserHarness(): HarnessAdapter {
     // Recent message texts by message id (an item may carry only `textOmitted`).
     texts: new Map<string, string>(),
     runs: new Map<string, SlimRun>(),
+    // The same runs as the queue needs them, and the messages of those still waiting (queue.ts).
+    queueRuns: new Map<string, QueueRun>(),
+    queueMessages: new Map<string, RawQueueMessage>(),
+    queueLine: "",
     // The brain's context for the page's compact-on-return (src/voice/brainCompaction.ts).
     usage: null as RawUsage | null,
     claude: false,
@@ -315,8 +320,8 @@ export function browserHarness(): HarnessAdapter {
     while (state.texts.size > MAX_MESSAGE_TEXTS) state.texts.delete(state.texts.keys().next().value!);
   };
   /** Loads the row's attachments not here yet; each one in shows the row again. */
-  const loadAttachments = (row: Row) => {
-    for (const attachment of row.item.attachments) {
+  const loadAttachments = (attachments: ReadonlyArray<RowAttachment>) => {
+    for (const attachment of attachments) {
       if (attachmentUrls.has(attachment.id) || attachmentsLoading.has(attachment.id)) continue;
       attachmentsLoading.add(attachment.id);
       void fetchAttachment(attachment)
@@ -334,6 +339,7 @@ export function browserHarness(): HarnessAdapter {
             state.rows.set(id, next);
             emit({ type: "row", row: next });
           }
+          emitQueue();
         })
         .catch(() => {
           // Not reachable now: the next snapshot (a reconnect) asks again.
@@ -360,6 +366,21 @@ export function browserHarness(): HarnessAdapter {
 
   const active = () => [...state.runs.values()].some((run) => ACTIVE_RUN.has(run.status));
   const context = () => deriveBrainContext(state);
+  const queue = (): BrainQueue => queueOf(state.queueRuns, state.queueMessages, urlOf);
+  const waits = (messageId: string) => {
+    for (const run of state.queueRuns.values()) if (run.status === "queued" && run.userMessageId === messageId) return true;
+    return false;
+  };
+  /** What waits behind the running turn, when it changed. */
+  const emitQueue = () => {
+    const view = queue();
+    const line = JSON.stringify(view);
+    if (line === state.queueLine) return;
+    state.queueLine = line;
+    emit({ type: "queue", queue: view });
+    for (const message of view.messages) loadAttachments(message.attachments);
+  };
+  const steering = new Map<string, Promise<void>>();
   // Newest report of the thread's active provider session.
   const takeUsage = (turn: ProviderTurn) => {
     if (turn.tokenUsage === undefined) return;
@@ -564,6 +585,7 @@ export function browserHarness(): HarnessAdapter {
     rows: [...state.rows.values()],
     older: state.history.cursor !== null,
     context: context(),
+    queue: queue(),
     agents: tracker.view(),
     inbox: inboxView(),
     ...(state.topics ? { topics: state.topics } : {}),
@@ -712,6 +734,11 @@ export function browserHarness(): HarnessAdapter {
               };
               state.thread = projection.thread;
               state.runs = new Map(projection.runs.map((run) => [run.id, slimRun(run)]));
+              state.queueRuns = new Map(projection.runs.map((run) => [run.id, run]));
+              state.queueMessages = new Map(
+                projection.messages.filter((message) => waits(message.id)).map((message) => [message.id, message]),
+              );
+              state.queueLine = "";
               state.compactions = new Set(
                 projection.messages.filter(isCompactionMessage).map((message) => message.id),
               );
@@ -750,12 +777,13 @@ export function browserHarness(): HarnessAdapter {
                 state.rows = fresh;
                 state.history = { cursor, paged: false, loading: null };
               }
-              for (const row of state.rows.values()) loadAttachments(row);
+              for (const row of state.rows.values()) loadAttachments(row.item.attachments);
               state.connected = true;
               state.error = null;
               failures = 0;
               void readInboxContext(next);
               emit(hello());
+              emitQueue();
               for (const wake of waiters) wake();
               waiters.clear();
             } else if (chunk.kind === "event" && chunk.event) {
@@ -771,7 +799,7 @@ export function browserHarness(): HarnessAdapter {
                 const row = slim("local", payload, state.texts, urlOf);
                 state.rows.delete(row.item.id);
                 state.rows.set(row.item.id, row);
-                loadAttachments(row);
+                loadAttachments(row.item.attachments);
                 if (!pageable()) {
                   while (state.rows.size > MAX_ROWS) state.rows.delete(state.rows.keys().next().value!);
                 }
@@ -791,8 +819,11 @@ export function browserHarness(): HarnessAdapter {
                 const was = active();
                 const wasSince = activeSinceOf(state.runs.values());
                 state.runs.set(payload.id, slimRun(payload));
+                state.queueRuns.set(payload.id, payload);
+                if (!waits(payload.userMessageId)) state.queueMessages.delete(payload.userMessageId);
                 const since = activeSinceOf(state.runs.values());
                 if (active() !== was || since !== wasSince) emit({ type: "active", value: active(), since });
+                emitQueue();
                 emitContext();
               } else if (type === "provider-turn.updated") {
                 takeUsage(payload);
@@ -804,6 +835,10 @@ export function browserHarness(): HarnessAdapter {
                 }
               } else if (type === "message.updated") {
                 keepText(payload.id, (payload as { text?: unknown }).text);
+                if (payload.role === "user" && waits(payload.id)) {
+                  state.queueMessages.set(payload.id, payload);
+                  emitQueue();
+                }
                 if (isCompactionMessage(payload)) {
                   state.compactions.add(payload.id);
                   emitContext();
@@ -872,7 +907,7 @@ export function browserHarness(): HarnessAdapter {
           loading: null,
         };
         emit({ type: "older", rows: older, older: state.history.cursor !== null });
-        for (const row of older) loadAttachments(row);
+        for (const row of older) loadAttachments(row.item.attachments);
         return true;
       } catch {
         return false;
@@ -1203,6 +1238,32 @@ export function browserHarness(): HarnessAdapter {
         type: "thread.settle",
         threadId: brain.threadId,
       });
+    },
+    steer(messageId) {
+      const already = steering.get(messageId);
+      if (already !== undefined) return already;
+      if (brain === null) return Promise.reject(new Error("Not paired with T3 Code yet"));
+      const { threadId } = brain;
+      const going = steerQueued(messageId, {
+        runs: () => state.queueRuns.values(),
+        onThread: (id) => {
+          for (const { item } of state.rows.values()) if (item.messageId === id) return true;
+          return false;
+        },
+        async promote(command) {
+          // No link at all is the same as one that drops: nothing is known yet, it is asked again.
+          const link = await linked().catch(() => {
+            throw new Error(SOCKET_CLOSED);
+          });
+          await link.dispatch({ type: "queued-message.promote-to-steer", threadId, ...command });
+        },
+        linkLost: (error) => (error as Error)?.message === SOCKET_CLOSED,
+        newId: uuid,
+      })
+        .then(() => undefined)
+        .finally(() => steering.delete(messageId));
+      steering.set(messageId, going);
+      return going;
     },
     async run(command) {
       if (brain === null) throw new Error("Not paired with T3 Code yet");

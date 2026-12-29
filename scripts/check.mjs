@@ -78,6 +78,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("a reply cut off by an outside message and written again shows and plays once (scripts/cut-reply)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/cut-reply/check.test.mjs"]);
 
+step("a waiting message steers into the running turn once, the rest stay queued in order (scripts/steer)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/steer/check.test.mjs"]);
+
 step("one thing at a time: one listed item per reply, outside results wait for a quiet talk (scripts/one-thing)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/one-thing/check.test.mjs"]);
 

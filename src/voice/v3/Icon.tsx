@@ -42,6 +42,7 @@ import { __iconNode as ArrowLeft } from "lucide-react/dist/esm/icons/arrow-left.
 import { __iconNode as Archive } from "lucide-react/dist/esm/icons/archive.js";
 import { __iconNode as LayoutGrid } from "lucide-react/dist/esm/icons/layout-grid.js";
 import { __iconNode as Sparkles } from "lucide-react/dist/esm/icons/sparkles.js";
+import { __iconNode as Hand } from "lucide-react/dist/esm/icons/hand.js";
 import { __iconNode as Send } from "lucide-react/dist/esm/icons/send.js";
 import { __iconNode as LoaderCircle } from "lucide-react/dist/esm/icons/loader-circle.js";
 import { __iconNode as RotateCw } from "lucide-react/dist/esm/icons/rotate-cw.js";
@@ -89,6 +90,7 @@ const ICONS = {
   "archive": Archive,
   "layout-grid": LayoutGrid,
   "sparkles": Sparkles,
+  "hand": Hand,
   "send": Send,
   "loader-circle": LoaderCircle,
   "rotate-cw": RotateCw,

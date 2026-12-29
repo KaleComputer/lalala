@@ -2,6 +2,7 @@ import type { AgentRun } from "../voice/agents/model";
 import type { VoiceBrainContext } from "../voice/brainCompaction";
 import type { Inbox } from "../voice/inbox/capture";
 import type { Topics } from "../voice/topics/model";
+import type { BrainQueue } from "../voice/adapters/harness/queue";
 import type { OrchestrationV2ProjectedTurnItem } from "./contracts";
 
 export type BridgeShell = {
@@ -38,6 +39,8 @@ export type BridgeState = {
   /** The thread goes back further than `rows`: the chat can load an older page (harness `olderHistory`). */
   readonly older: boolean;
   readonly context: VoiceBrainContext | null;
+  /** The user's messages waiting behind the running turn (T3 gives them no row until they go). */
+  readonly queue: BrainQueue;
   readonly asks: ReadonlyArray<SecretAsk>;
   /** Live and recently completed delegate runs of the brain thread. */
   readonly agents: ReadonlyArray<AgentRun>;
@@ -63,9 +66,12 @@ export type BridgeEvent = {
   /** `active`: when the running turn began its work (ms). */
   readonly since?: number | null;
   readonly context?: VoiceBrainContext | null;
+  readonly queue?: BrainQueue;
   readonly inbox?: BridgeState["inbox"];
   readonly topics?: Topics;
 };
+
+const EMPTY_QUEUE: BrainQueue = { messages: [], turn: null };
 
 export const INITIAL_BRIDGE_STATE: BridgeState = {
   connected: false,
@@ -75,12 +81,13 @@ export const INITIAL_BRIDGE_STATE: BridgeState = {
   rows: [],
   older: false,
   context: null,
+  queue: EMPTY_QUEUE,
   asks: [],
   agents: [],
   inbox: { items: [], digestAt: null },
 };
 
-/** Pure reducer for SSE events (`hello`, `agents`, `row`, `asks`, `context`, `inbox`, `active`). */
+/** Pure reducer for SSE events (`hello`, `agents`, `row`, `asks`, `context`, `queue`, `inbox`, `active`). */
 export function reduceBridgeState(current: BridgeState, event: BridgeEvent): BridgeState {
   if (event.type === "hello") {
     return {
@@ -91,6 +98,7 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
       rows: event.rows ?? [],
       older: event.older ?? false,
       context: event.context ?? null,
+      queue: event.queue ?? EMPTY_QUEUE,
       asks: event.asks ?? [],
       agents: event.agents ?? [],
       inbox: event.inbox ?? current.inbox,
@@ -139,6 +147,9 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
   }
   if (event.type === "asks") {
     return { ...current, asks: event.asks ?? [] };
+  }
+  if (event.type === "queue") {
+    return { ...current, queue: event.queue ?? EMPTY_QUEUE };
   }
   if (event.type === "context") {
     return { ...current, context: event.context ?? null };

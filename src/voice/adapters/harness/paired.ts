@@ -75,6 +75,10 @@ export const pairedHarness: HarnessAdapter = {
     if (!current?.settle) return Promise.reject(new Error(UNPAIRED_TEXT));
     return current.settle();
   },
+  steer(messageId) {
+    if (!current?.steer) return Promise.reject(new Error(UNPAIRED_TEXT));
+    return current.steer(messageId);
+  },
   origin: () => current?.origin?.() ?? null,
   paired: () => current !== null,
   async resetBrain() {

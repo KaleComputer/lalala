@@ -18,6 +18,7 @@ import {
 import type { AgentThreadRef, ChatAttachmentRef } from "../../t3/contracts";
 import type { BridgeState } from "../../t3/bridge";
 import { useBrainVersion } from "../adapters/harness/paired";
+import { EMPTY_QUEUE } from "../adapters/harness/queue";
 import { isAudioPath } from "../audioTags";
 import { saidWhen } from "../heldSession";
 import { openVoiceSettings } from "../settingsOpen";
@@ -45,6 +46,7 @@ import {
   warmImageUrl,
 } from "./imageCache";
 import Lightbox, { type LightboxPictures } from "./Lightbox";
+import { steerNow, useSteer } from "./steer";
 import { setReplyTo, showAgent, showCard, splitReply, useCalls, useFrameBridge, useSince } from "./stores";
 import {
   buildOffsets,
@@ -70,6 +72,7 @@ const selectRows = (state: BridgeState) => state.rows;
 const selectOlder = (state: BridgeState) => state.older;
 const selectAgents = (state: BridgeState) => state.agents;
 const selectEnvironment = (state: BridgeState) => state.shell?.environmentId ?? null;
+const selectQueue = (state: BridgeState) => state.queue;
 const selectAsks = (state: BridgeState) => state.asks;
 const selectActive = (state: BridgeState) => state.shell?.active === true;
 const selectActiveSince = (state: BridgeState) => state.shell?.activeSince ?? null;
@@ -126,12 +129,14 @@ export const Chat = memo(function Chat({
   const localEnvironmentId = useFrameBridge(selectEnvironment);
   const everyAsk = useFrameBridge(selectAsks);
   const brainHeld = useChatPending();
+  const brainQueue = useFrameBridge(selectQueue);
   const brainCalls = useCalls();
   const live = useOpenThreadLive();
   const inThread = thread !== null;
   const rows = inThread ? (live?.rows ?? NO_ROWS) : brainRows;
   const older = inThread ? false : brainOlder;
   const held = inThread ? NO_HELD : brainHeld;
+  const queue = inThread ? EMPTY_QUEUE : brainQueue;
   const calls = inThread ? NO_CALLS : brainCalls;
   // In a thread, only its own secret asks; the brain's chat has them all.
   const asks = useMemo(
@@ -153,6 +158,7 @@ export const Chat = memo(function Chat({
         rows,
         held,
         heldLong,
+        queue,
         calls,
         older,
         compacting,
@@ -160,7 +166,7 @@ export const Chat = memo(function Chat({
         lastSeenAt: since,
         now: Date.now(),
       }),
-    [rows, held, heldLong, calls, older, compacting, localEnvironmentId, since],
+    [rows, held, heldLong, queue, calls, older, compacting, localEnvironmentId, since],
   );
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -632,7 +638,13 @@ export const Chat = memo(function Chat({
             <RestoredActionsContext.Provider value={restoredActions}>
               <MessageMenuContext.Provider value={menuActions}>
                 {visible.map((entry, offset) => (
-                  <div key={entry.id} className="v3-row" data-v3-idx={sliceRange.start + offset}>
+                  <div
+                    key={entry.id}
+                    className="v3-row"
+                    data-v3-idx={sliceRange.start + offset}
+                    // A hand's last 3 px lie on the next plate's empty edge on a phone: over it, not under.
+                    style={entry.kind === "user" && entry.steer !== undefined ? { zIndex: visible.length - offset } : undefined}
+                  >
                     <Entry entry={entry} onOpen={setLightbox} />
                   </div>
                 ))}
@@ -1018,8 +1030,8 @@ function UserMessage({
         ) : null}
         {entry.pending === "restored"
           ? `${saidWhen(entry.at, Date.now())} · not sent`
-          : entry.pending === "sending"
-            ? "Sending"
+          : entry.pending === "queued"
+            ? <Queued steer={entry.steer ?? null} />
             : entry.pending === "held"
               ? "Not sent yet"
               : clock(entry.at)}
@@ -1027,6 +1039,37 @@ function UserMessage({
       </span>
       {entry.pending === "restored" ? <RestoredButtons id={entry.id.replace(/^held:/, "")} /> : null}
     </div>
+  );
+}
+
+/**
+ * Under words that wait: "Queued", and behind a running turn the hand that puts them into it now
+ * (Tim, 29 Dec). The first tap wins; it stays a button while it works, so the keyboard keeps its place.
+ */
+function Queued({ steer }: { readonly steer: string | null }) {
+  const state = useSteer(steer);
+  const busy = state === "steering";
+  return (
+    <>
+      <span aria-live="polite" data-v3-queued="">
+        {steer === null || state === null ? "Queued" : busy ? "Steering" : "Not steered, still queued"}
+      </span>
+      {steer !== null ? (
+        <button
+          type="button"
+          className="v3-steer"
+          data-v3-steer={steer}
+          aria-disabled={busy}
+          title="Put this into the running turn now"
+          onClick={() => {
+            if (!busy) void steerNow(steer);
+          }}
+        >
+          <Icon name="hand" />
+          Steer
+        </button>
+      ) : null}
+    </>
   );
 }
 

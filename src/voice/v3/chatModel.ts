@@ -10,6 +10,7 @@ import type { AgentThreadRef, ChatAttachmentRef, OrchestrationV2ProjectedTurnIte
 import { type AudioClip, EMPTY_AUDIO, replyAudio } from "../audioTags";
 import { chatReplyText } from "../chatText";
 import { restartedReplies } from "../cutReply";
+import { type BrainQueue, type QueuedMessage, EMPTY_QUEUE } from "../adapters/harness/queue";
 import { restoredText } from "../heldSession";
 
 export type CardRef = { readonly id: string; readonly title: string };
@@ -22,10 +23,13 @@ export type ChatEntry =
       readonly text: string;
       readonly attachments: ReadonlyArray<ChatAttachmentRef>;
       /**
-       * Still in the outbox: on its way, held (offline, or failing), or restored: left by an earlier page,
-       * it waits for a tap on Send or Drop and never goes on its own (heldSession).
+       * Not in a turn yet: queued (on its way to T3, or in its queue behind the running turn), held
+       * (offline, or failing), or restored: left by an earlier page, it waits for a tap on Send or Drop
+       * and never goes on its own (heldSession).
        */
-      readonly pending: null | "sending" | "held" | "restored";
+      readonly pending: null | "queued" | "held" | "restored";
+      /** Queued behind a running turn: the message a tap on Steer puts into that turn now. */
+      readonly steer?: string;
       /** Pictures still on this device (outbox words): object URLs made by the view. */
       readonly localImages?: ReadonlyArray<File>;
       /** Where the words came from when not this page or T3: a Telegram message. */
@@ -77,7 +81,7 @@ export type PendingWords = {
   readonly at: number;
   readonly images: ReadonlyArray<File>;
   readonly recording: unknown;
-  /** Delivered, waiting for T3's own copy (the chat shows it as sending until that row comes). */
+  /** Delivered, waiting for T3's own copy (the chat shows it as queued until that row comes). */
   readonly sent?: boolean;
   /** Left by an earlier page or another tab: shown with Send and Drop, never sent on its own. */
   readonly restored?: boolean;
@@ -271,10 +275,14 @@ type CallEntry = Extract<ChatEntry, { kind: "call" }>;
 const callCache = new WeakMap<CallRecord, { readonly turns: number; readonly start: CallEntry; readonly end: CallEntry }>();
 // A reply that starts this soon after the call ended still belongs to the call (it answers its last words).
 const CALL_REPLY_GRACE_MS = 60_000;
+type UserEntry = Extract<ChatEntry, { kind: "user" }>;
 const heldCache = new WeakMap<
   PendingWords,
-  { readonly pending: "sending" | "held" | "restored"; readonly entry: Extract<ChatEntry, { kind: "user" }> }
+  { readonly pending: "queued" | "held" | "restored"; readonly steer: boolean; readonly entry: UserEntry }
 >();
+const queuedCache = new WeakMap<QueuedMessage, { readonly steer: boolean; readonly entry: UserEntry }>();
+// The entry id a message had from the outbox: T3's queue shows it under the same one, so its row stays.
+const heldIds = new Map<string, string>();
 const dayEntryCache = new Map<string, Extract<ChatEntry, { kind: "day" }>>();
 let lastSinceEntry: Extract<ChatEntry, { kind: "since" }> | null = null;
 let lastCompactingEntry: Extract<ChatEntry, { kind: "compaction" }> | null = null;
@@ -351,11 +359,14 @@ function getCallEntries(call: CallRecord, turns: number): { readonly start: Call
 
 function getHeldEntry(
   words: PendingWords,
-  pending: "sending" | "held" | "restored",
-): Extract<ChatEntry, { kind: "user" }> {
+  pending: "queued" | "held" | "restored",
+  steer: boolean,
+): UserEntry {
   const cached = heldCache.get(words);
-  if (cached !== undefined && cached.pending === pending) return cached.entry;
-  const entry: Extract<ChatEntry, { kind: "user" }> = {
+  if (cached !== undefined && cached.pending === pending && cached.steer === steer) return cached.entry;
+  if (heldIds.size > 256) heldIds.clear();
+  heldIds.set(words.messageId, `held:${words.id}`);
+  const entry: UserEntry = {
     kind: "user",
     id: `held:${words.id}`,
     at: words.at,
@@ -363,8 +374,28 @@ function getHeldEntry(
     attachments: EMPTY_ATTACHMENTS,
     pending,
     localImages: words.images,
+    ...(steer ? { steer: words.messageId } : {}),
   };
-  heldCache.set(words, { pending, entry });
+  heldCache.set(words, { pending, steer, entry });
+  return entry;
+}
+
+/** A message in T3's queue that this page's outbox no longer has (sent a while ago, or from another device). */
+function getQueuedEntry(message: QueuedMessage, steer: boolean): UserEntry {
+  const cached = queuedCache.get(message);
+  if (cached !== undefined && cached.steer === steer) return cached.entry;
+  const telegram = TELEGRAM.test(message.text);
+  const entry: UserEntry = {
+    kind: "user",
+    id: heldIds.get(message.messageId) ?? `queued:${message.messageId}`,
+    at: message.at,
+    text: telegram ? message.text.replace(TELEGRAM, "") : message.text,
+    attachments: message.attachments,
+    pending: "queued",
+    ...(telegram ? { via: "telegram" as const } : {}),
+    ...(steer ? { steer: message.messageId } : {}),
+  };
+  queuedCache.set(message, { steer, entry });
   return entry;
 }
 
@@ -383,6 +414,8 @@ export type ChatInput = {
   readonly held: ReadonlyArray<PendingWords>;
   /** Held words that waited past a normal send (the outbox shows them as held, not sending). */
   readonly heldLong: boolean;
+  /** What waits in T3's queue behind the running turn, in the order it will go. */
+  readonly queue?: BrainQueue;
   readonly calls: ReadonlyArray<CallRecord>;
   /** The thread goes back further than `rows` (an older page can still load). */
   readonly older?: boolean;
@@ -410,6 +443,7 @@ function tryTailStreamingFastPath(input: ChatInput): ChatEntry[] | null {
     n !== prev.rows.length ||
     prevOut.length === 0 ||
     input.held !== prev.held ||
+    input.queue !== prev.queue ||
     input.heldLong !== prev.heldLong ||
     input.calls !== prev.calls ||
     input.older !== prev.older ||
@@ -453,6 +487,8 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
   if (fast !== null) return fast;
 
   const entries: ChatEntry[] = [];
+  const { messages: queued, turn } = input.queue ?? EMPTY_QUEUE;
+  const inQueue = new Set(queued.map((message) => message.messageId));
   const onThread = input.held.length > 0 ? new Set<string>() : null;
   const hasCalls = input.calls.length > 0;
   const userAts: number[] | null = hasCalls ? [] : null;
@@ -468,6 +504,8 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
     const row = input.rows[i]!;
     const parsed = parseRow(row);
     if (parsed.at > 0 && parsed.at < firstAt) firstAt = parsed.at;
+    // A message T3 put back in its queue (its turn ended as it was steered) keeps its old row: it waits.
+    if (parsed.messageId !== null && inQueue.has(parsed.messageId)) continue;
     if (onThread !== null && parsed.messageId !== null) onThread.add(parsed.messageId);
     let entry = parsed.entry;
     if (entry === null || restarted.has(row.item.id)) continue;
@@ -523,19 +561,30 @@ export function chatEntries(input: ChatInput): ChatEntry[] {
     }
   }
 
-  // The user's words not on the thread yet: at the end, in the order they were said.
+  // The user's words not on the thread yet, at the end: what T3 has queued in the order it will go, then
+  // what is still on its way there, in the order it was said.
+  const steers = (messageId: string) => turn !== null && turn !== messageId;
+  if (queued.length > 0) {
+    const mine = new Map(input.held.map((words) => [words.messageId, words]));
+    for (const message of queued) {
+      const words = mine.get(message.messageId);
+      const steer = steers(message.messageId);
+      // This page's own copy has the pictures at once; T3's have to load first.
+      entries.push(words !== undefined && words.restored !== true ? getHeldEntry(words, "queued", steer) : getQueuedEntry(message, steer));
+    }
+  }
   if (input.held.length > 0 && onThread !== null) {
     for (let i = 0; i < input.held.length; i += 1) {
       const words = input.held[i]!;
-      if (onThread.has(words.messageId)) continue;
+      if (onThread.has(words.messageId) || inQueue.has(words.messageId)) continue;
       const restored = words.restored === true && words.sent !== true;
       if (!restored && words.text.trim() === "" && words.images.length === 0) continue;
       const pending = restored
         ? "restored"
         : !words.sent && (input.heldLong || words.recording !== null)
           ? "held"
-          : "sending";
-      entries.push(getHeldEntry(words, pending));
+          : "queued";
+      entries.push(getHeldEntry(words, pending, pending === "queued" && steers(words.messageId)));
     }
   }
   if (input.compacting) {

@@ -50,6 +50,11 @@ export type HarnessAdapter = {
   topics?(change: TopicChange): Promise<void>;
   /** Settles the active T3 brain thread (same as T3 Code's thread.settle). */
   settle?(): Promise<void>;
+  /**
+   * Puts one of the user's waiting messages (the events' `queue`) into the running turn now, with
+   * T3's own promote-to-steer. Rejects when it still waits; it keeps its place then.
+   */
+  steer?(messageId: string): Promise<void>;
   /** The paired T3 Code's address, null while unpaired. */
   origin?(): string | null;
   /** Whether this browser is paired with a T3 Code and follows a brain thread there. */

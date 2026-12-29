@@ -121,7 +121,7 @@ function rebuildSnapshot(): ReadonlyArray<PendingWords> {
   return next;
 }
 
-/** Words just delivered: kept on show (as sending) until T3's copy is in the chat, or for 30 s at most. */
+/** Words just delivered: kept on show (as queued) until T3's copy is in the chat, or for 30 s at most. */
 function onReleased(event: Event) {
   const id = (event as CustomEvent<unknown>).detail;
   const words = snapshot.find((entry) => entry.id === id);
