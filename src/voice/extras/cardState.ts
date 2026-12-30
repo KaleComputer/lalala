@@ -1,5 +1,5 @@
 import { type SetStateAction, useCallback, useState, useSyncExternalStore } from "react";
-import { type CardState, linkCardState, scrollTops } from "./canvasStore";
+import { type CardState, linkCardState, schedulePush as sendSoon, scrollTops } from "./canvasStore";
 
 /**
  * What each card had open (tab, round, version, sections) and how far its body was scrolled, kept
@@ -97,7 +97,10 @@ const notify = (card: string) => {
   for (const listener of memory.listeners.get(card) ?? []) listener();
 };
 
-const sendSoon = linkCardState({
+// Calls `adopt` at once when the shared layout was read before this module ran: everything it uses
+// has to exist by here (sendSoon once came out of this very call, and a device with something unsent
+// got a black canvas, 30 Dec).
+linkCardState({
   unsent: () =>
     Object.fromEntries(
       [...memory.unsent].flatMap(([card, keys]) => {

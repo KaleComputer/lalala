@@ -729,11 +729,10 @@ export type CardStateLink = {
 };
 let cardStateLink: CardStateLink | null = null;
 let sharedState: CardState | null = null;
-/** cardState.ts hands over its side: it gets the state already read and calls the returned send. */
+/** cardState.ts hands over its side: it gets the state already read, at once, and sends with schedulePush. */
 export function linkCardState(link: CardStateLink) {
   cardStateLink = link;
   if (sharedState !== null) link.adopt(sharedState);
-  return schedulePush;
 }
 /** Cards changed here that the shared layout doesn't have yet. */
 const unsynced = new Set<string>();
@@ -813,7 +812,7 @@ function applyShared(shared: Shared) {
   }
 }
 
-function schedulePush() {
+export function schedulePush() {
   window.clearTimeout(pushTimer);
   pushTimer = window.setTimeout(() => void push(), 400);
 }
