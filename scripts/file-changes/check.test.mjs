@@ -164,10 +164,11 @@ test("a restart that fails leaves nothing running, and the server that stays hea
   let starts = 0;
   const failing = {
     name: "fails-the-second-time",
-    configureServer(server) {
+    async configureServer(server) {
       if (++starts === 1) return;
       candidate = server;
       looks = looksAt(server);
+      await server.environments.client.transformRequest("/card.js"); // a file loaded before it failed
       throw new Error("a plugin that can't start");
     },
   };

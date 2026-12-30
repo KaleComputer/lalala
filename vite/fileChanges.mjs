@@ -80,14 +80,10 @@ export function fileChangesPlugin({ every = 1000 } = {}) {
 
       const part = {
         loading(file) {
-          if (closed) return;
           // Never for a file known here: an edit not passed on yet would then count as told.
-          if (ours(file) && !known.has(file)) {
-            const now = lookAt(file);
-            if (now) known.set(file, now.version);
-          }
-          // Only a server that serves looks at files, not one whose start failed halfway.
-          timer ??= setTimeout(look, every);
+          if (!ours(file) || known.has(file)) return;
+          const now = lookAt(file);
+          if (now) known.set(file, now.version);
         },
       };
       for (const environment of Object.values(environments)) parts.set(environment, part);
@@ -98,6 +94,12 @@ export function fileChangesPlugin({ every = 1000 } = {}) {
         closed = true;
         clearTimeout(timer);
         return close.apply(this, args);
+      };
+
+      // Vite calls this once every plugin has started: a server whose start failed halfway, which nobody
+      // closes, never looks.
+      return () => {
+        if (!closed) timer = setTimeout(look, every);
       };
     },
   };
