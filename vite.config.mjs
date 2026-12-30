@@ -10,6 +10,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 import { cardsDir, cardsPlugin } from "./vite/cards.mjs";
+import { fileChangesPlugin } from "./vite/fileChanges.mjs";
 import { imageLodPlugin } from "./vite/imageLod.mjs";
 import { isolationPlugin } from "./vite/isolation.mjs";
 import { leakGuardPlugin } from "./vite/leakGuard.mjs";
@@ -105,6 +106,8 @@ export default defineConfig(({ mode }) => {
             }),
             // Before lalalaPlugin, whose /__lalala routes answer every other path.
             uiBridgePlugin(),
+            // An edit shows up in about a second, also when macOS reports file changes late or never.
+            fileChangesPlugin(),
             lalalaPlugin(),
             isolationPlugin(),
           ]),
