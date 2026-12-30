@@ -25,6 +25,8 @@ export function devVersionPlugin() {
         if ((file.startsWith(src) || file === html) && !file.endsWith(".mirror-tmp")) seq += 1;
       };
       for (const event of ["add", "change", "unlink"]) server.watcher.on(event, bump);
+      // Through the page's live connection itself: no answer, and the page connects again.
+      server.ws.on("lalala:still-here", (_data, client) => client.send("lalala:still-here"));
       server.middlewares.use((req, res, next) => {
         if ((req.url ?? "").split("?")[0] !== ROUTE) return next();
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });

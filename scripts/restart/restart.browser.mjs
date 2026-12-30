@@ -4,7 +4,7 @@
 // card or a running call; a tab brought back from the browser's cache, whose first connect the server
 // refuses, recovers the same way; a shown card the page doesn't know yet is fetched, then jumped to.
 // Starts its own lalala (temp cards and layout, its own port) and a headless, muted Chrome each.
-// Run: node scripts/restart/restart.browser.mjs [typed|call|restored|show|idle|blocked|repacked …] (none: all, side by side)
+// Run: node scripts/restart/restart.browser.mjs [typed|call|restored|show|idle|blocked|repacked|silent …] (none: all, side by side)
 import { spawn } from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -16,7 +16,7 @@ import { launchChrome, sleep, startServer } from "../v3/lib.mjs";
 const root = NodePath.resolve(import.meta.dirname, "../..");
 const FIELD = `document.querySelector("[data-v3-composer] textarea")`;
 /** "Within seconds", with room for a busy computer. */
-const SOON = 15_000;
+const SOON = 20_000;
 
 const cards = (...more) => `import { CanvasCard } from "./CanvasCard";
 import { Note } from "./Note";
@@ -163,6 +163,19 @@ const SCENES = {
     await clear(chrome, "[data-note]");
     check(await came(`window.__same === undefined && ${has("fresh")}`), "then it reloads and has the new card");
   },
+  /** A connection that died without a word (sleep, a tunnel): the page finds out by itself. */
+  async silent({ chrome, check, write, came }) {
+    await openCanvas(chrome);
+    await type(chrome, "[data-note]", "do not lose me");
+    await chrome.page(`window.__same = true; window.__mute = true`);
+    write("index.tsx", cards("fresh"));
+    await sleep(1500);
+    check(!(await chrome.page(has("fresh"))), "the dead connection brings nothing");
+    // New connections work again; the old one stays silent.
+    await chrome.page(`window.__mute = false; for (const s of window.__sockets) s.dead = true`);
+    check(await came(has("fresh")), "the page notices, connects again and gets the card it missed");
+    check((await chrome.page(`window.__same === true && document.querySelector("[data-note]").value`)) === "do not lose me", "without a reload, the note still there");
+  },
   /** A proxy that lets no live connection through: the page works on, and never reloads for it. */
   async blocked({ chrome, check }) {
     await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", {
@@ -220,6 +233,15 @@ async function scene(name) {
     await chrome.size(1280, 900, false);
     await chrome.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
     await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", { source: beforeLoadSource() });
+    if (name === "silent")
+      await chrome.cdp("Page.addScriptToEvaluateOnNewDocument", {
+        source: `const Real = WebSocket; window.__sockets = []; globalThis.WebSocket = class extends Real {
+          constructor(url, p) { super(url, p); if (p === "vite-hmr") window.__sockets.push(this); }
+          addEventListener(type, listener, o) {
+            super.addEventListener(type, type === "message" ? (e) => { if (!this.dead && !window.__mute) listener(e); } : listener, o);
+          }
+        };`,
+      });
     await chrome.navigate(server.url);
     await chrome.until(`!!document.querySelector('[data-v3-tab="canvas"]') && !document.getElementById("lala-boot")`, "the tabs");
     await sleep(500);

@@ -72,6 +72,8 @@ const remember = () =>
   });
 
 let connected = false;
+/** The socket this page holds itself; null while it is still Vite's own. An older one's words no longer count. */
+let live: WebSocket | null = null;
 let refresh: number | undefined;
 let queue = Promise.resolve();
 /** The connect code of the socket this page last had, null until one is known. */
@@ -100,6 +102,8 @@ export function keepHmrAcrossDisconnects(
   if (!client?.transport) return false;
   connected = true;
   hot.on("vite:ws:disconnect", ({ webSocket }) => {
+    // Vite's own socket can end long after this page moved on from it.
+    if (live !== null && webSocket !== live) return new Promise<never>(() => {});
     connected = false;
     token = tokenOf(webSocket.url) ?? token;
     void reconnect(client, guard);
@@ -112,12 +116,25 @@ export function keepHmrAcrossDisconnects(
     connected = false;
     void reconnect(client, guard);
   });
+  hot.on(STILL_HERE, () => {
+    for (const heard of waiting.splice(0)) heard(true);
+  });
   const check = () => void stillCurrent(client, guard);
   window.setInterval(check, CHECK_MS);
   document.addEventListener("visibilitychange", check);
   globalThis.__lalalaCatchUp = () => catchUpNow(client, guard);
   return true;
 }
+
+const STILL_HERE = "lalala:still-here";
+const waiting: ((heard: boolean) => void)[] = [];
+/** Whether the server answers through the live connection itself (vite/devVersion.mjs). */
+const answers = (client: HmrClient) =>
+  new Promise<boolean>((resolve) => {
+    waiting.push(resolve);
+    window.setTimeout(() => resolve(false), ANSWER_MS);
+    client.transport.send({ type: "custom", event: STILL_HERE, data: null }).catch(() => resolve(false));
+  });
 
 /** Finds out about a restart the socket never told of (a socket can die without a word). */
 async function stillCurrent(client: HmrClient, guard?: HmrReconnectGuard): Promise<void> {
@@ -126,6 +143,9 @@ async function stillCurrent(client: HmrClient, guard?: HmrReconnectGuard): Promi
   const version = await devVersion();
   if (version === null || reconnecting !== null) return;
   if (!connected || (seen !== null && seen.boot !== version.boot)) return reconnect(client, guard);
+  const heard = version.token === undefined || (await answers(client));
+  if (reconnecting !== null) return;
+  if (!heard) return reconnect(client, guard);
   seen ??= version;
   currentUntil = asked;
 }
@@ -231,17 +251,21 @@ function openSocket(client: HmrClient, code: string, guard?: HmrReconnectGuard):
           if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
         },
       };
+      const before = live;
+      live = socket;
+      before?.close();
       connected = true;
       token = code;
       void client.notifyListeners("vite:ws:connect", { webSocket: socket });
       resolve(true);
     });
-    socket.addEventListener("message", ({ data }) => handle(client, JSON.parse(String(data)) as HotPayload, guard));
+    socket.addEventListener("message", ({ data }) => {
+      if (socket === live) handle(client, JSON.parse(String(data)) as HotPayload, guard);
+    });
     socket.addEventListener("close", () => {
       window.clearTimeout(tooLong);
       window.clearInterval(ping);
-      // An older socket's end says nothing about the one in use.
-      if (opened && token === code) {
+      if (opened && socket === live) {
         connected = false;
         void client.notifyListeners("vite:ws:disconnect", { webSocket: socket });
       }
