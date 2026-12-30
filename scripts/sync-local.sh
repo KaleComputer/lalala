@@ -48,7 +48,9 @@ restart() {
 [ "$(git -C "$root" symbolic-ref -q --short HEAD)" = main ] || { log "the checkout is not on main, left alone"; exit 0; }
 before=$(git -C "$root" rev-parse HEAD)
 target=$(git -C "$root" rev-parse -q --verify refs/remotes/origin/main) || exit 0
-[ "$before" = "$target" ] && exit 0
+# Nothing new there: the same commit, or local commits not pushed yet. Those counted as a change to load
+# once, and the server restarted every minute (30 Dec).
+git -C "$root" merge-base --is-ancestor "$target" "$before" && exit 0
 if ! out=$(git -C "$root" merge --ff-only -q "$target" 2>&1); then
   log "could not fast-forward ${before%"${before#???????}"} to ${target%"${target#???????}"}: $(echo "$out" | tr '\n' ' ')"
   exit 0
