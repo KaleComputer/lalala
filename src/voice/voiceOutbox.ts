@@ -43,6 +43,8 @@ export type HeldWords = {
   readonly session?: string;
   /** When a tap on Send made restored words this page's own (they keep `at`, when they were said). */
   readonly adoptedAt?: number;
+  /** Said, not typed: T3 puts it into the running turn (a typed one waits for its end). */
+  readonly spoken?: boolean;
 };
 
 export type HeldRecording = {
@@ -129,6 +131,7 @@ function parseOutbox(raw: string | null): ReadonlyArray<Stored> {
               merged: strings(entry.merged),
               ...(typeof entry.session === "string" ? { session: entry.session } : {}),
               ...(typeof entry.adoptedAt === "number" ? { adoptedAt: entry.adoptedAt } : {}),
+              ...(entry.spoken === true ? { spoken: true } : {}),
             },
           ]
         : [],
@@ -335,6 +338,7 @@ export function holdWords(
   images: ReadonlyArray<File>,
   files: ReadonlyArray<VoiceFileRef>,
   unheard: ReadonlyArray<string>,
+  spoken = false,
 ): HeldWords {
   const words: HeldWords = {
     id: randomUUID(),
@@ -348,6 +352,7 @@ export function holdWords(
     pictures: images.length,
     recording: null,
     session: pageSession(),
+    ...(spoken ? { spoken: true } : {}),
   };
   if (images.length > 0) {
     pictures.set(words.id, images);
@@ -440,6 +445,7 @@ export function holdRecording(audio: Int16Array, info: HeldAudioInfo, sampleRate
     pictures: 0,
     recording: { ms: Math.round((audio.length / sampleRate) * 1000), info, tries: 0 },
     session: pageSession(),
+    spoken: true,
   };
   // A copy of just this utterance: the view's buffer is the whole growing recording buffer.
   const sound = audio.slice();

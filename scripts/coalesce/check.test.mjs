@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 import {
   COALESCE_MAX_MS,
-  COALESCE_QUIET_MS,
   coalescibleRun,
   joinedText,
   supersededReply,
@@ -43,10 +42,9 @@ test("the run is the head's spoken, untried, plain words, and stops at the first
   );
 });
 
-test("words wait while the user talks or just stopped, never past the cap", () => {
+test("words wait only while the user talks on, never past the cap; once they stopped, no pause", () => {
   const run = [words("a", "x", 1_000), words("b", "y", 2_000)];
-  assert.equal(waitForMore(run, 2_000 + COALESCE_QUIET_MS - 1, false), true, "fresh words wait a moment");
-  assert.equal(waitForMore(run, 2_000 + COALESCE_QUIET_MS, false), false, "quiet long enough: they go");
+  assert.equal(waitForMore(run, 2_000, false), false, "the user stopped: they go at once (Tim, 30 Dec)");
   assert.equal(waitForMore(run, 5_000, true), true, "still talking: they wait");
   assert.equal(waitForMore(run, 1_000 + COALESCE_MAX_MS, true), false, "the first words never wait past the cap");
   assert.equal(waitForMore([], 0, true), false);

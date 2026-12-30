@@ -117,6 +117,7 @@ export const Chat = memo(function Chat({
     text: string,
     images: ReadonlyArray<File>,
     files: ReadonlyArray<VoiceFileRef>,
+    spoken?: boolean,
   ) => boolean;
   readonly onRetryHeld: () => void;
   /** A tap on Send under restored words (outbox id): they go now. */

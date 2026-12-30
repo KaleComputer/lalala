@@ -254,6 +254,7 @@ async function sendOne(words: HeldWords): Promise<{ sent: true } | { sent: false
         role: "user" as const,
         attachments: [...attachments, ...words.files],
         ...turnMessage,
+        ...(words.spoken === true ? { spoken: true } : {}),
       },
       runtimeMode: shell.runtimeMode ?? "full-access",
       interactionMode: shell.interactionMode ?? "default",

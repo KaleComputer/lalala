@@ -28,6 +28,8 @@ type StoredWord = {
   readonly recording: unknown;
   /** The page load that held them (heldSession); voiceOutbox's fields this page doesn't read ride along. */
   readonly session?: string;
+  /** Said into the composer's mic and sent from there (HeldWords.spoken). */
+  readonly spoken?: boolean;
 };
 
 type JournalShape = {
@@ -203,6 +205,7 @@ export function holdTypedWords(
   text: string,
   images: ReadonlyArray<File>,
   files: ReadonlyArray<VoiceFileRef>,
+  spoken = false,
 ): void {
   const id = randomUUID();
   const messageId = newMessageId();
@@ -219,6 +222,7 @@ export function holdTypedWords(
     pictures: images.length,
     recording: null,
     session: pageSession(),
+    ...(spoken ? { spoken: true } : {}),
   };
   if (images.length > 0) pendingPictures().set(id, images);
 

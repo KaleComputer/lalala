@@ -246,11 +246,12 @@ export type VoiceBarDrive = Omit<Parameters<typeof VoiceBar>[0], "settings" | "p
 export type VoiceEngine = {
   /** The bar's props (VoiceHost renders VoiceBar with them). */
   readonly bar: VoiceBarDrive;
-  /** The user's typed words (with pictures and uploaded files) into the outbox, without starting a call. */
+  /** The user's typed words (with pictures and uploaded files) into the outbox, without starting a call; `spoken`: sent from the composer's mic. */
   readonly sendWords: (
     text: string,
     images?: ReadonlyArray<File>,
     files?: ReadonlyArray<VoiceFileRef>,
+    spoken?: boolean,
   ) => boolean;
   /** Starts the call, or ends it (what the bar's main button does). */
   readonly toggleCall: () => void;
@@ -629,7 +630,8 @@ export function useVoiceEngine({
 
   /**
    * The user's words join the outbox, which sends them in order; true once they are held. Spoken
-   * words wait while the user talks on, and go with what they say next as one message.
+   * words wait only while the user talks on (then they go with what they say next as one message), and
+   * go into the brain's running turn; typed ones wait for its end.
    */
   const send = (
     text: string,
@@ -640,7 +642,7 @@ export function useVoiceEngine({
     const unheard = sessionRef.current?.timSpoke(text) ?? [];
     reportPresent();
     sentHereRef.current = true;
-    const words = holdWords(text, images, files, unheard);
+    const words = holdWords(text, images, files, unheard, spoken);
     awaitedMessageRef.current = words.messageId;
     if (!isBackchannelOnly(text)) newestWordsRef.current = { messageId: words.messageId, sentAt: null };
     if (spoken && images.length === 0 && files.length === 0) mergeableRef.current.add(words.id);
@@ -721,7 +723,7 @@ export function useVoiceEngine({
   });
 
   /**
-   * Spoken words at the head of the outbox wait while the user talks on (or just stopped), then go
+   * Spoken words at the head of the outbox wait while the user talks on, then go
    * with everything they said meanwhile as one message (1 Dec: several messages in a row each got
    * their own answer). Words already tried never join others: T3 may have taken them.
    */
@@ -818,6 +820,7 @@ export function useVoiceEngine({
       messageId,
       commandId,
       unheard,
+      spoken,
     }: HeldWords): Promise<SendOutcome> => {
       if (openThreadNow() !== null) return sendToThread({ text, images, files, messageId });
       if (environmentId === null || project === undefined) {
@@ -846,6 +849,7 @@ export function useVoiceEngine({
         messageId,
         role: "user" as const,
         attachments: [...attachments, ...files],
+        ...(spoken === true ? { spoken: true } : {}),
       };
       const existingThreadId = voiceThread?.id ?? pendingThreadIdRef.current;
       if (existingThreadId === null && modelSelection === null) {
@@ -1746,7 +1750,7 @@ export function useVoiceEngine({
   };
   return {
     bar,
-    sendWords: (text, images, files) => send(text, images, files),
+    sendWords: (text, images, files, spoken) => send(text, images, files, spoken),
     toggleCall: () => void toggle(),
     startCall: () => {
       if (!sessionRef.current?.active && !startingRef.current) void toggle();

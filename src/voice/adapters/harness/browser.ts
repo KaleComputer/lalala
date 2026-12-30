@@ -65,6 +65,12 @@ const MAX_ROWS = 400;
 // T3 starts immediately when idle. Leave deliveryIntent unset: "auto" overrides this
 // mode and can steer the provider mid-reply, truncating the written message.
 const CHAT_DISPATCH = { type: "queue_after_active" } as const;
+// Words the user said go into the running turn at once (Tim, 30 Dec: queued since 28 Dec, they waited
+// for it to end). "auto" is T3's own choice under its lock: steer a turn that runs, start when idle, and
+// queue behind one that is only just starting or compacting (steerMessage takes it from there).
+const SPOKEN_DISPATCH = { deliveryIntent: "auto", dispatchMode: { type: "start_immediately" } } as const;
+/** How long spoken words that T3 queued wait for their turn to be steerable; then they stay queued. */
+const SPOKEN_STEER_WAIT_MS = 60_000;
 // A chat picture's thumbnail width: the phone's column (v3's chat).
 const THUMB_WIDTH = 640;
 // A message's words may ride only on its message (`textOmitted`): this many recent texts are kept.
@@ -964,6 +970,41 @@ export function browserHarness(): HarnessAdapter {
       sub.done.then(() => resolve(null), reject);
     });
 
+  /** One waiting message into the running turn: a tap on its hand, or words the user said. */
+  function steerMessage(messageId: string, spoken = false): Promise<void> {
+    const already = steering.get(messageId);
+    if (already !== undefined) return already;
+    if (brain === null) return Promise.reject(new Error("Not paired with T3 Code yet"));
+    const { threadId } = brain;
+    const going = steerQueued(messageId, {
+      runs: () => state.queueRuns.values(),
+      ...(spoken
+        ? {
+            waitMs: SPOKEN_STEER_WAIT_MS,
+            // Steering into a compaction makes T3 stop it: spoken words wait for its end instead.
+            hold: () => context()?.compacting === true,
+          }
+        : {}),
+      onThread: (id) => {
+        for (const { item } of state.rows.values()) if (item.messageId === id) return true;
+        return false;
+      },
+      async promote(command) {
+        // No link at all is the same as one that drops: nothing is known yet, it is asked again.
+        const link = await linked().catch(() => {
+          throw new Error(SOCKET_CLOSED);
+        });
+        await link.dispatch({ type: "queued-message.promote-to-steer", threadId, ...command });
+      },
+      linkLost: (error) => (error as Error)?.message === SOCKET_CLOSED,
+      newId: uuid,
+    })
+      .then(() => undefined)
+      .finally(() => steering.delete(messageId));
+    steering.set(messageId, going);
+    return going;
+  }
+
   async function readBrainNow() {
     const link = await linked();
     const config = await link.request<{
@@ -1240,30 +1281,7 @@ export function browserHarness(): HarnessAdapter {
       });
     },
     steer(messageId) {
-      const already = steering.get(messageId);
-      if (already !== undefined) return already;
-      if (brain === null) return Promise.reject(new Error("Not paired with T3 Code yet"));
-      const { threadId } = brain;
-      const going = steerQueued(messageId, {
-        runs: () => state.queueRuns.values(),
-        onThread: (id) => {
-          for (const { item } of state.rows.values()) if (item.messageId === id) return true;
-          return false;
-        },
-        async promote(command) {
-          // No link at all is the same as one that drops: nothing is known yet, it is asked again.
-          const link = await linked().catch(() => {
-            throw new Error(SOCKET_CLOSED);
-          });
-          await link.dispatch({ type: "queued-message.promote-to-steer", threadId, ...command });
-        },
-        linkLost: (error) => (error as Error)?.message === SOCKET_CLOSED,
-        newId: uuid,
-      })
-        .then(() => undefined)
-        .finally(() => steering.delete(messageId));
-      steering.set(messageId, going);
-      return going;
+      return steerMessage(messageId);
     },
     async run(command) {
       if (brain === null) throw new Error("Not paired with T3 Code yet");
@@ -1307,6 +1325,8 @@ export function browserHarness(): HarnessAdapter {
           context?: unknown;
           attachments?: { dataUrl?: string }[];
           idleCompaction?: string;
+          /** Said, not typed: it goes into the running turn instead of waiting for its end. */
+          spoken?: boolean;
         };
       };
       if (brain === null || threadId !== brain.threadId) throw new Error("Not the brain thread");
@@ -1339,14 +1359,18 @@ export function browserHarness(): HarnessAdapter {
           ...(message.context === undefined ? {} : { context: message.context }),
           attachments,
           ...(message.idleCompaction === undefined ? {} : { idleCompaction: message.idleCompaction }),
-          dispatchMode: CHAT_DISPATCH,
+          ...(message.spoken === true ? SPOKEN_DISPATCH : { dispatchMode: CHAT_DISPATCH }),
         });
       };
       // The link dropped under this turn: once it is back, send it again.
-      return deliver().catch((error: Error) => {
+      const taken = await deliver().catch((error: Error) => {
         if (error.message !== SOCKET_CLOSED) throw error;
         return deliver();
       });
+      // T3 has the words now. Only if it queued them (the turn was just starting) is there more to do;
+      // a promote that fails leaves them in the queue, where they go next: nothing is lost.
+      if (message.spoken === true) void steerMessage(message.messageId, true).catch(() => {});
+      return taken;
     },
   };
 }

@@ -80,7 +80,13 @@ export type AddFiles = (files: ReadonlyArray<File>) => void;
  * lives in composerDraft, so it outlasts this component, a reload and a crash until it is sent.
  */
 export const Composer = memo(function Composer(props: {
-  readonly onSend: (text: string, images: ReadonlyArray<File>, files: ReadonlyArray<VoiceFileRef>) => boolean;
+  /** `spoken`: sent straight from the mic, so it goes into a running turn instead of behind it. */
+  readonly onSend: (
+    text: string,
+    images: ReadonlyArray<File>,
+    files: ReadonlyArray<VoiceFileRef>,
+    spoken?: boolean,
+  ) => boolean;
   /** T3 takes files (the app); without it, pictures only. */
   readonly canUpload: boolean;
   readonly addRef: (add: AddFiles | null) => void;
@@ -507,7 +513,7 @@ export const Composer = memo(function Composer(props: {
   const sendSpoken = async () => {
     if (mic !== "listening") return;
     setProblem(null);
-    if (await finishMic()) submit();
+    if (await finishMic()) submit(true);
   };
   const keyDuringMic = useEffectEvent((key: "Enter" | "Escape") => {
     if (key === "Enter") void sendSpoken();
@@ -522,7 +528,7 @@ export const Composer = memo(function Composer(props: {
     [],
   );
 
-  const submit = useEffectEvent(() => {
+  const submit = useEffectEvent((spoken = false) => {
     const { uploading: busy, hasReadyAttachment: hasAtt } = attachmentStateRef.current;
     if (busy || (!hasTextRef.current && !hasAtt)) return;
     const field = fieldRef.current;
@@ -532,7 +538,7 @@ export const Composer = memo(function Composer(props: {
     const curFiles = curPicked.flatMap((item) => (item.kind === "file" && item.ref !== null ? [item.ref] : []));
     // Keep decoded blob URLs warm across the pending -> confirmed server message transition.
     if (curImages.length > 0) rememberSentImages(curImages);
-    const ok = props.onSend(withReply(text, getReplyTo()), curImages, curFiles);
+    const ok = props.onSend(withReply(text, getReplyTo()), curImages, curFiles, spoken);
     if (!ok) {
       setProblem("Not sent");
       return;
@@ -798,7 +804,7 @@ export const Composer = memo(function Composer(props: {
           data-cut=""
           aria-label="Send"
           title="Send"
-          onClick={mic === "listening" ? () => void sendSpoken() : submit}
+          onClick={mic === "listening" ? () => void sendSpoken() : () => submit()}
         >
           <Icon name="arrow-up" />
         </button>

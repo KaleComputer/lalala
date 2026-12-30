@@ -78,6 +78,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("a reply cut off by an outside message and written again shows and plays once (scripts/cut-reply)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/cut-reply/check.test.mjs"]);
 
+step("spoken words go into the running turn at once, typed and worker words wait, nothing twice (scripts/voice-preempt)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/voice-preempt/check.test.mjs"]);
+
 step("a waiting message steers into the running turn once, the rest stay queued in order (scripts/steer)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/steer/check.test.mjs"]);
 

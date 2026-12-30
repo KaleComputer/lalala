@@ -275,7 +275,7 @@ export function V3App() {
   }, [callLoaded]);
 
   const sendWords = useCallback(
-    (text: string, images: ReadonlyArray<File> = [], files: ReadonlyArray<VoiceFileRef> = []) => {
+    (text: string, images: ReadonlyArray<File> = [], files: ReadonlyArray<VoiceFileRef> = [], spoken = false) => {
       // A thread open instead of the brain, no call: typed words go straight to it ("back to brain" closes it).
       if (openThreadNow() !== null && callActionsRef.current === null) {
         if (isBackToBrain(text)) {
@@ -287,9 +287,9 @@ export function V3App() {
         return true;
       }
       if (callActionsRef.current !== null) {
-        return callActionsRef.current.sendWords(text, images, files);
+        return callActionsRef.current.sendWords(text, images, files, spoken);
       }
-      holdTypedWords(text, images, files);
+      holdTypedWords(text, images, files, spoken);
       void ensureSendDriver().then((mod) => mod.drainTypedOutbox());
       return true;
     },

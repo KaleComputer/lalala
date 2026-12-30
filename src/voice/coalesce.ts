@@ -5,8 +5,6 @@
  * scripts/coalesce tests it; VoiceHost and the outbox use it.
  */
 
-// After their last utterance, this much quiet before the words go: more words in it join them.
-export const COALESCE_QUIET_MS = 600;
 // The first words never wait longer than this for more (they talk on and on, or noise holds the floor).
 export const COALESCE_MAX_MS = 6_000;
 // Earlier messages still waiting for an answer: no more than this many, none older than this.
@@ -41,17 +39,20 @@ export function coalescibleRun<T extends Coalescible>(
   return run;
 }
 
-/** Whether the head's words wait for more: the user still talks, or their last words are too fresh. */
+/**
+ * Whether the head's words wait for more: only while the user still talks. No pause of its own after
+ * that (Tim, 30 Dec: "you don't wait for anything"): the turn's end already took 1.5 s of quiet, and
+ * words said later go into the running turn.
+ */
 export function waitForMore(
   run: ReadonlyArray<{ readonly at: number }>,
   now: number,
   userTalking: boolean,
 ): boolean {
   const first = run[0];
-  const last = run.at(-1);
-  if (first === undefined || last === undefined) return false;
+  if (first === undefined) return false;
   if (now - first.at >= COALESCE_MAX_MS) return false;
-  return userTalking || now - last.at < COALESCE_QUIET_MS;
+  return userTalking;
 }
 
 /** Utterances joined into one message, in the order they were said. */

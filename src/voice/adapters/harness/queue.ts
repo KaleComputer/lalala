@@ -102,6 +102,10 @@ export type SteerDeps = {
   /** The link dropped under the command: whether T3 ran it is not known. */
   readonly linkLost: (error: unknown) => boolean;
   readonly newId: () => string;
+  /** How long to wait for the moment, when not STEER_WAIT_MS. */
+  readonly waitMs?: number;
+  /** True while the running turn is not to be touched (it compacts): the message keeps its place. */
+  readonly hold?: () => boolean;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
 };
@@ -115,7 +119,7 @@ export type SteerDeps = {
 export async function steerQueued(messageId: string, deps: SteerDeps): Promise<"steered" | "started"> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const until = now() + STEER_WAIT_MS;
+  const until = now() + (deps.waitMs ?? STEER_WAIT_MS);
   let refusals = 0;
   let refusal: unknown = null;
   // The command whose answer the link swallowed: asked again under the same id.
@@ -128,7 +132,7 @@ export async function steerQueued(messageId: string, deps: SteerDeps): Promise<"
       if (mine !== undefined && mine.status !== "cancelled") return "started";
     }
     const turn = runningTurn(runs);
-    if (mine?.status === "queued" && turn?.status === "running") {
+    if (mine?.status === "queued" && turn?.status === "running" && deps.hold?.() !== true) {
       const command: SteerCommand =
         open !== null && open.queuedRunId === mine.id && open.targetRunId === turn.id
           ? open
