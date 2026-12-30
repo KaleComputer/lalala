@@ -10,6 +10,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 import { cardsDir, cardsPlugin } from "./vite/cards.mjs";
+import { catchUpPlugin } from "./vite/catchUp.mjs";
 import { fileChangesPlugin } from "./vite/fileChanges.mjs";
 import { imageLodPlugin } from "./vite/imageLod.mjs";
 import { isolationPlugin } from "./vite/isolation.mjs";
@@ -108,6 +109,8 @@ export default defineConfig(({ mode }) => {
             uiBridgePlugin(),
             // An edit shows up in about a second, also when macOS reports file changes late or never.
             fileChangesPlugin(),
+            // A page that was cut off (a restart, a sleeping phone) gets the cards it missed in place.
+            catchUpPlugin({ dir: cardsDir(brainRoot) }),
             lalalaPlugin(),
             isolationPlugin(),
           ]),

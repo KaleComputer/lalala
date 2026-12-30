@@ -1,9 +1,16 @@
-// GET /__lalala/dev-version → { boot, seq }: seq counts source changes since this server started.
+// GET /__lalala/dev-version → { boot, seq, token, now }: seq counts source changes since this server
+// started, now is its clock, and token is the code Vite's socket asks for (new with every start; the
+// same one /@vite/client carries), so a page from before a restart can connect again. react is the
+// version of the bundled packages: a page that runs another one has to reload.
 // A page that reconnects its HMR socket after the phone was locked (src/voice/hmrReconnect.ts)
 // compares it with what it saw before, so it knows whether hot updates went by while it slept.
 import * as NodePath from "node:path";
 
 const ROUTE = "/__lalala/dev-version";
+
+/** The ?v= this server serves React under; null until its packages are bundled. */
+export const reactVersion = (server) =>
+  server.environments?.client?.depsOptimizer?.metadata.optimized.react?.browserHash ?? null;
 
 export function devVersionPlugin() {
   const boot = `${process.pid}-${Date.now()}`;
@@ -21,7 +28,7 @@ export function devVersionPlugin() {
       server.middlewares.use((req, res, next) => {
         if ((req.url ?? "").split("?")[0] !== ROUTE) return next();
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-        res.end(JSON.stringify({ boot, seq }));
+        res.end(JSON.stringify({ boot, seq, token: server.config.webSocketToken, now: Date.now(), react: reactVersion(server) }));
       });
     },
   };

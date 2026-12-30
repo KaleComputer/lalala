@@ -59,7 +59,7 @@ export function lazyCardImports(code, dir, from, lazyCardFile) {
     return [
       `const ${load} = () => import(${JSON.stringify(spec)});`,
       ...bindings.map(
-        ({ imported, local }) => `const ${local} = __lalalaLazyCard(${load}, ${JSON.stringify(imported)});`,
+        ({ imported, local }) => `const ${local} = __lalalaLazyCard(${load}, ${JSON.stringify(imported)}, ${JSON.stringify(`${spec} ${imported}`)});`,
       ),
     ].join(" ");
   });

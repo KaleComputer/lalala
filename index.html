@@ -224,7 +224,16 @@
         let lastArrival = Date.now();
         let imported = false;
         try {
-          new PerformanceObserver(() => (lastArrival = Date.now())).observe({ type: "resource", buffered: true });
+          // Which React this page runs (dev names it by ?v=): after the server re-bundled its packages an
+          // open page can't take new cards in place, they would bring a second one (src/voice/hmrReconnect.ts).
+          const reacts = (window.__lalalaReacts = new Set());
+          new PerformanceObserver((list) => {
+            lastArrival = Date.now();
+            for (const { name } of list.getEntries()) {
+              const version = /\/deps\/react\.js\?v=(\w+)/.exec(name)?.[1];
+              if (version) reacts.add(version);
+            }
+          }).observe({ type: "resource", buffered: true });
         } catch {}
         const failWith = (message, error) => fail(new ErrorEvent("error", { message, error }));
         const watch = setInterval(() => {

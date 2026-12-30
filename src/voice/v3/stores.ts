@@ -134,8 +134,32 @@ type PendingFocus = {
   readonly back: { readonly tab: Tab; readonly call: CallView } | null;
 };
 let pendingFocus: PendingFocus | null = null;
+// A card asked for just before the page reloads (an update, a restarted server) is shown after it.
+const SHOW_KEY = "lalala:v3:show-after-reload";
+const SHOW_FRESH_MS = 12_000;
+type LastShow = { readonly id: string; readonly go: boolean; readonly at: number };
+let lastShow: LastShow | null = null;
+if (typeof window !== "undefined") {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SHOW_KEY) ?? "null") as LastShow | null;
+    sessionStorage.removeItem(SHOW_KEY);
+    if (saved !== null && tab.get() === "canvas" && Date.now() - saved.at < 2 * SHOW_FRESH_MS)
+      pendingFocus = { id: saved.id, go: saved.go, back: null };
+  } catch {
+    // No session storage: nothing to bring back.
+  }
+  window.addEventListener("pagehide", () => {
+    if (lastShow === null || tab.get() !== "canvas" || Date.now() - lastShow.at > SHOW_FRESH_MS) return;
+    try {
+      sessionStorage.setItem(SHOW_KEY, JSON.stringify(lastShow));
+    } catch {
+      // No session storage: the reload opens the canvas where it was.
+    }
+  });
+}
 export function showCard(id: string, go = true, back: PendingFocus["back"] = null) {
   pendingFocus = { id, go, back };
+  lastShow = { id, go, at: Date.now() };
   openTab("canvas");
   window.dispatchEvent(new Event("lalala:v3-focus"));
 }

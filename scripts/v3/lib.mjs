@@ -59,24 +59,37 @@ export async function startServer(root, { cards = CARD, env: extra = {} } = {}) 
     LALALA_T3_ORIGIN: "http://127.0.0.1:9",
     ...extra,
   };
-  const server = spawn(process.execPath, ["server.mjs"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
-  let output = "";
-  server.stdout.on("data", (chunk) => (output += chunk));
-  server.stderr.on("data", (chunk) => (output += chunk));
-  await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`lalala didn't start:\n${output}`)), 60_000);
-    server.stdout.on("data", (chunk) => {
-      if (String(chunk).includes("lalala on")) {
-        clearTimeout(timer);
-        resolve();
-      }
+  let server;
+  const start = async () => {
+    const mine = spawn(process.execPath, ["server.mjs"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    server = mine;
+    let output = "";
+    mine.stdout.on("data", (chunk) => (output += chunk));
+    mine.stderr.on("data", (chunk) => (output += chunk));
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`lalala didn't start:\n${output}`)), 60_000);
+      mine.stdout.on("data", (chunk) => {
+        if (String(chunk).includes("lalala on")) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      mine.on("exit", () => reject(new Error(`lalala exited:\n${output}`)));
     });
-    server.on("exit", () => reject(new Error(`lalala exited:\n${output}`)));
-  });
+  };
+  await start();
   return {
     port,
     url: `http://127.0.0.1:${port}/`,
     temp,
+    /** Stops the server as a restart of the live one does, runs `meanwhile`, and starts it again on the same port. */
+    restart: async (meanwhile = () => {}) => {
+      const gone = new Promise((resolve) => server.once("exit", resolve));
+      server.kill("SIGKILL");
+      await gone;
+      await meanwhile();
+      await start();
+    },
     stop: () => {
       server.kill();
       // Its own speech service, if a check picked "on the computer": ~2 GB that would stay loaded.

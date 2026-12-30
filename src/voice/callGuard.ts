@@ -44,21 +44,59 @@ if (typeof window !== "undefined") {
 const PAUSE_MS = 20_000;
 const FULL_MS = 10 * 60_000;
 
-/** Reloading is only safe with the call off, no card on the whole screen and nothing typed in a field. */
+/** The fields he typed in on this page, also after he left them. */
+const typedIn = new Set<Element>();
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "input",
+    (event) => {
+      if (event.isTrusted && event.target instanceof Element) typedIn.add(event.target);
+    },
+    { capture: true, passive: true },
+  );
+}
+const textOf = (field: Element | null): string =>
+  (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
+    ? field.value
+    : field instanceof HTMLElement && field.isContentEditable
+      ? (field.textContent ?? "")
+      : ""
+  ).trim();
+
+/** What a card keeps of itself (extras/cardState.ts) is still there after a reload. */
+function keptOnDisk(text: string): boolean {
+  const written = JSON.stringify(text).slice(1, -1);
+  try {
+    return Object.keys(localStorage).some(
+      (key) => key.startsWith("lalala:card:") && localStorage.getItem(key)?.includes(written) === true,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** A field still holds words he typed that a reload would lose. The chat's composer keeps its own draft. */
+function unsentNote(): boolean {
+  for (const field of typedIn) {
+    const text = field.isConnected ? textOf(field) : "";
+    if (text === "") {
+      typedIn.delete(field);
+      continue;
+    }
+    if (field instanceof HTMLInputElement && !/^(text|email|url|tel|number|password)$/.test(field.type)) continue;
+    if (field.closest("[data-v3-composer]") === null && !keptOnDisk(text)) return true;
+  }
+  return false;
+}
+
+/** Reloading is only safe with the call off, no card on the whole screen and nothing typed that would be lost. */
 export function voiceIdle(): boolean {
   if (cardOnFullScreen()) return false;
   const now = performance.now();
   if (!document.hidden && now - fullAt < FULL_MS && now - actedAt < PAUSE_MS) return false;
-  const active = document.activeElement;
   // The composer is focused on load; only a field with text in it means someone is typing.
-  const typing =
-    (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
-      ? active.value
-      : active instanceof HTMLElement && active.isContentEditable
-        ? active.textContent
-        : ""
-    )?.trim() !== "";
-  return !callActive() && !typing;
+  const typing = textOf(document.activeElement) !== "";
+  return !callActive() && !typing && !unsentNote();
 }
 
 function clearErrorOverlays(): void {

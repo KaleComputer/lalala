@@ -105,6 +105,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("card and data edits never count as app updates (scripts/live-update)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/live-update/check.test.mjs"]);
 
+step("an open page gets the cards it missed through a server restart (scripts/restart)");
+run(process.execPath, ["--test", "scripts/restart/check.test.mjs"]);
+
 step("TTS pronunciation regressions stay fixed (scripts/pron)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/pron/check.test.mjs"]);
 

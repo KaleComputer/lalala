@@ -18,6 +18,12 @@ import { CanvasPage } from "../CanvasPage";
 import { CanvasTabs } from "../CanvasSwitcher";
 import { focusAimedElsewhere, keepPendingFocus, takePendingFocus, useCanvasPanelHost, useCanvasTabHost } from "./stores";
 
+declare global {
+  // As hmrReconnect.ts and callGuard.ts declare them; both are the app's alone, never lalala.talk's.
+  var __lalalaCatchUp: (() => Promise<void>) | undefined;
+  var __lalalaCardsUrl: string | undefined;
+}
+
 const LOADED_EVENT = "lalala:canvas-loaded";
 /** The canvas's map (extras/CanvasMap) draws into a `[data-lalala-map]` slot; this wakes it. */
 const MAP_EVENT = "lalala:bar";
@@ -27,6 +33,8 @@ const WAIT_EVERY_MS = 100;
  * first open of a big canvas in development took longer than 10 s (16 Dec: the focus did nothing).
  */
 const FOCUS_FOR_MS = 30_000;
+/** A card still not declared this long after the cards are here is one this page doesn't know. */
+const UNKNOWN_AFTER_MS = 600;
 
 export default function CanvasTab() {
   const tabHost = useCanvasTabHost();
@@ -48,6 +56,9 @@ export default function CanvasTab() {
       trying = next;
       window.clearTimeout(focusTimer);
       const until = Date.now() + FOCUS_FOR_MS;
+      /** When the canvas and its cards were first here without this card. */
+      let missingSince: number | null = null;
+      let asked = false;
       // The card may not be declared yet on a first open (its code loads with the canvas): try
       // again until it is; canvasStore then waits for its box itself.
       const tryFocus = () => {
@@ -58,6 +69,14 @@ export default function CanvasTab() {
           // A brain focus on another canvas's card only aimed that canvas: the tab gives way.
           if (!next.go && !where.open) focusAimedElsewhere(next.back);
           return;
+        }
+        // The canvas and its cards are here, but not this one: the page may have missed it (hmrReconnect.ts).
+        if (where === null && canvases !== undefined && globalThis.__lalalaCardsUrl !== undefined) {
+          missingSince ??= Date.now();
+          if (!asked && Date.now() - missingSince >= UNKNOWN_AFTER_MS) {
+            asked = true;
+            void globalThis.__lalalaCatchUp?.();
+          }
         }
         if (Date.now() < until) focusTimer = window.setTimeout(tryFocus, WAIT_EVERY_MS * 2);
         else trying = null;
