@@ -18,7 +18,19 @@ after(async () => {
   }
 });
 
-async function page({ plugin = true, every = 100, settle = 300 } = {}) {
+/** How often a server's files are looked at from now on. */
+function looksAt(server) {
+  const { fileToModulesMap } = server.environments.client.moduleGraph;
+  const count = { looks: 0 };
+  const keys = fileToModulesMap.keys;
+  fileToModulesMap.keys = function () {
+    count.looks += 1;
+    return keys.call(this);
+  };
+  return count;
+}
+
+async function page({ plugin = true, every = 100, settle = 300, more = [] } = {}) {
   const dir = NodeFS.realpathSync(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lalala-file-changes-")));
   const card = NodePath.join(dir, "card.js");
   NodeFS.writeFileSync(card, "export const text = 'old';\nimport.meta.hot.accept();\n");
@@ -27,7 +39,7 @@ async function page({ plugin = true, every = 100, settle = 300 } = {}) {
     configFile: false,
     logLevel: "silent",
     server: { middlewareMode: true, ws: false, hmr: false, watch: { ignored: () => true } },
-    plugins: plugin ? [fileChangesPlugin({ every })] : [],
+    plugins: plugin ? [fileChangesPlugin({ every }), ...more] : [],
   });
   open.push({ server, dir });
   const heard = [];
@@ -124,7 +136,9 @@ test("a listener that throws doesn't end the looking", async () => {
 
 test("after a restart an edit is passed on once, after a close not at all", async () => {
   const { card, server, served, heard: before } = await page();
+  const old = looksAt(server);
   await server.restart();
+  old.looks = 0;
   const heard = [];
   server.watcher.on("change", (file) => heard.push(file));
   assert.match(await served(), /old/);
@@ -133,6 +147,7 @@ test("after a restart an edit is passed on once, after a close not at all", asyn
   await wait(600);
   assert.deepEqual(heard, [card]);
   assert.equal(before.length, 0);
+  assert.equal(old.looks, 0, "the server before the restart looks no more");
   assert.match(await served(), /new/);
   const { watcher } = server;
   await server.close();
@@ -141,4 +156,70 @@ test("after a restart an edit is passed on once, after a close not at all", asyn
   NodeFS.writeFileSync(card, "export const text = 'newer';\n");
   await wait(400);
   assert.equal(late.length, 0);
+});
+
+test("a restart that fails leaves nothing running, and the server that stays hears the next edit", async () => {
+  let candidate;
+  let looks;
+  let starts = 0;
+  const failing = {
+    name: "fails-the-second-time",
+    configureServer(server) {
+      if (++starts === 1) return;
+      candidate = server;
+      looks = looksAt(server);
+      throw new Error("a plugin that can't start");
+    },
+  };
+  const { dir, server, heard } = await page({ more: [failing] });
+  await server.restart();
+  assert.ok(candidate && candidate.watcher !== server.watcher);
+  const second = NodePath.join(dir, "second.js");
+  NodeFS.writeFileSync(second, "export const text = 'old';\n");
+  await server.environments.client.transformRequest("/second.js");
+  NodeFS.writeFileSync(second, "export const text = 'newer';\n");
+  await wait(400);
+  const { looks: count } = looks;
+  await candidate.watcher.close();
+  assert.equal(count, 0);
+  assert.deepEqual(heard, [second]);
+});
+
+test("a report of another edit that kept size and time is not taken for a late one", async () => {
+  const { card, server, heard } = await page();
+  NodeFS.writeFileSync(card, "export const text = 'one';\n");
+  const time = new Date("2026-01-01T00:00:00Z");
+  NodeFS.utimesSync(card, time, time);
+  await wait(400);
+  assert.ok(heard.length > 0);
+  heard.length = 0;
+  NodeFS.writeFileSync(card, "export const text = 'two';\n");
+  NodeFS.utimesSync(card, time, time);
+  server.watcher.emit("change", card);
+  assert.equal(heard.length, 1);
+});
+
+test("deleted and made again, both reported: no change on top", async () => {
+  const { card, server, heard } = await page();
+  NodeFS.rmSync(card);
+  server.watcher.emit("unlink", card);
+  await wait(250);
+  NodeFS.writeFileSync(card, "export const text = 'again';\n");
+  server.watcher.emit("add", card);
+  await wait(400);
+  assert.equal(heard.length, 0);
+});
+
+test("a longer or shorter text with the old time, in the same file, counts", async () => {
+  const { card, heard } = await page();
+  const time = new Date("2026-01-01T00:00:00Z");
+  NodeFS.utimesSync(card, time, time);
+  await wait(400);
+  heard.length = 0;
+  const file = NodeFS.openSync(card, "r+");
+  NodeFS.writeSync(file, "export const text = 'a longer one than before';\nimport.meta.hot.accept();\n");
+  NodeFS.futimesSync(file, time, time);
+  NodeFS.closeSync(file);
+  await wait(400);
+  assert.deepEqual(heard, [card]);
 });
