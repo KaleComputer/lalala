@@ -45,6 +45,7 @@ export function Board() {
 `;
 /** Exports more than its component: React can't swap it in place, the entry has to take the new version. */
 const MIXED = (words) => `export const words = ${JSON.stringify(words)};
+import "./mixed.css";
 export function Mixed() {
   return <p data-mixed="">{words}</p>;
 }
@@ -58,15 +59,19 @@ const SCENES = {
     await type(chrome, "[data-note]", "do not lose me");
     await chrome.page(`document.activeElement.blur()`);
     await chrome.page(`window.__same = true`);
+    // Another card keeps the same words: that saves nothing of this note.
+    await chrome.page(`localStorage.setItem("lalala:card:board", JSON.stringify({ note: "do not lose me" }))`);
     // A card edited while it is open has another address than the restarted server gives it.
     write("Note.tsx", NOTE.replace("<textarea", '<textarea data-edited=""'));
     check(await came(`document.querySelector("[data-note][data-edited]")?.value === "do not lose me"`), "an edit of the note's own card keeps the note");
     await server.restart(() => {
       write("index.tsx", cards("fresh"));
       write("boardData.json", JSON.stringify({ words: "after" }));
+      write("mixed.css", "[data-mixed] { color: rgb(4, 5, 6); }");
     });
     check(await came(has("fresh")), "a card added during the restart is on the open canvas");
     check(await came(`document.querySelector("[data-board]")?.textContent === "after"`), "a card changed during the restart shows the change");
+    check(await came(`getComputedStyle(document.querySelector("[data-mixed]")).color === "rgb(4, 5, 6)"`), "and a stylesheet changed during it");
     write("index.tsx", cards("fresh", "later"));
     check(await came(has("later")), "a card added after the restart comes too");
     write("boardData.json", JSON.stringify({ words: "after that" }));
@@ -174,6 +179,7 @@ const SCENES = {
     // New connections work again; the old one stays silent.
     await chrome.page(`window.__mute = false; for (const s of window.__sockets) s.dead = true`);
     check(await came(has("fresh")), "the page notices, connects again and gets the card it missed");
+    check(await chrome.page(`window.__sockets.length > 1 && window.__sockets.slice(0, -1).every((s) => s.readyState >= 2)`), "only the new connection is left open");
     check((await chrome.page(`window.__same === true && document.querySelector("[data-note]").value`)) === "do not lose me", "without a reload, the note still there");
   },
   /** A proxy that lets no live connection through: the page works on, and never reloads for it. */
@@ -221,6 +227,7 @@ async function scene(name) {
     write("Note.tsx", NOTE);
     write("Board.tsx", BOARD);
     write("Mixed.tsx", MIXED("one"));
+    write("mixed.css", "[data-mixed] { color: rgb(1, 2, 3); }");
     write("boardData.json", JSON.stringify({ words: "before" }));
     const came = (expression) =>
       chrome.until(expression, name, SOON).then(

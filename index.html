@@ -226,12 +226,12 @@
         try {
           // Which React this page runs (dev names it by ?v=): after the server re-bundled its packages an
           // open page can't take new cards in place, they would bring a second one (src/voice/hmrReconnect.ts).
-          const reacts = (window.__lalalaReacts = new Set());
+          const reacts = "%MODE%" === "site" ? null : (window.__lalalaReacts = new Set());
           new PerformanceObserver((list) => {
             lastArrival = Date.now();
-            for (const { name } of list.getEntries()) {
+            for (const { name } of reacts ? list.getEntries() : []) {
               const version = /\/deps\/react\.js\?v=(\w+)/.exec(name)?.[1];
-              if (version) reacts.add(version);
+              if (version) reacts?.add(version);
             }
           }).observe({ type: "resource", buffered: true });
         } catch {}

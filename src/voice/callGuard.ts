@@ -63,13 +63,18 @@ const textOf = (field: Element | null): string =>
       : ""
   ).trim();
 
-/** What a card keeps of itself (extras/cardState.ts) is still there after a reload. */
-function keptOnDisk(text: string): boolean {
-  const written = JSON.stringify(text).slice(1, -1);
+const holds = (value: unknown, text: string): boolean =>
+  typeof value === "string"
+    ? value.trim() === text
+    : typeof value === "object" && value !== null && Object.values(value).some((part) => holds(part, text));
+
+/** What a card keeps of itself (extras/cardState.ts) is still there after a reload: these very words, in this card. */
+function keptByCard(field: Element, text: string): boolean {
+  // The card's id, after its canvas's on every canvas but the main one.
+  const card = field.closest("[data-lalala-card]")?.getAttribute("data-lalala-card")?.split("/").at(-1);
+  if (card === undefined) return false;
   try {
-    return Object.keys(localStorage).some(
-      (key) => key.startsWith("lalala:card:") && localStorage.getItem(key)?.includes(written) === true,
-    );
+    return holds(JSON.parse(localStorage.getItem(`lalala:card:${card}`) ?? "null"), text);
   } catch {
     return false;
   }
@@ -84,7 +89,7 @@ function unsentNote(): boolean {
       continue;
     }
     if (field instanceof HTMLInputElement && !/^(text|email|url|tel|number|password)$/.test(field.type)) continue;
-    if (field.closest("[data-v3-composer]") === null && !keptOnDisk(text)) return true;
+    if (field.closest("[data-v3-composer]") === null && !keptByCard(field, text)) return true;
   }
   return false;
 }

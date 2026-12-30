@@ -19,7 +19,7 @@ import { voiceLog } from "./voiceLog";
 
 // The parts of Vite's HMR client a reconnect drives (vite/dist/client/client.mjs, Vite 8).
 interface HmrClient {
-  transport: { send(payload: unknown): Promise<void> };
+  transport: { send(payload: unknown): Promise<void>; disconnect?(): Promise<void> };
   readonly hotModulesMap: ReadonlyMap<string, unknown>;
   notifyListeners(event: string, data: unknown): Promise<void>;
   queueUpdate(update: Update): Promise<void>;
@@ -74,6 +74,7 @@ const remember = () =>
 let connected = false;
 /** The socket this page holds itself; null while it is still Vite's own. An older one's words no longer count. */
 let live: WebSocket | null = null;
+let viteTransport: HmrClient["transport"] | null = null;
 let refresh: number | undefined;
 let queue = Promise.resolve();
 /** The connect code of the socket this page last had, null until one is known. */
@@ -100,6 +101,7 @@ export function keepHmrAcrossDisconnects(
 ): boolean {
   const client = (hot as unknown as { hmrClient?: HmrClient }).hmrClient;
   if (!client?.transport) return false;
+  viteTransport = client.transport;
   connected = true;
   hot.on("vite:ws:disconnect", ({ webSocket }) => {
     // Vite's own socket can end long after this page moved on from it.
@@ -254,6 +256,8 @@ function openSocket(client: HmrClient, code: string, guard?: HmrReconnectGuard):
       const before = live;
       live = socket;
       before?.close();
+      // Vite's own one, if it is still open but silent: a late word from it would apply on top.
+      void viteTransport?.disconnect?.().catch(() => {});
       connected = true;
       token = code;
       void client.notifyListeners("vite:ws:connect", { webSocket: socket });

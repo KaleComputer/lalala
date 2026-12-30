@@ -36,9 +36,20 @@ export function lazyCard(load: Load, name: string, key: string) {
     Content = module[name] as ComponentType<Props>;
     for (const listener of listeners) listener();
   };
+  /** Takes the card once it is in; if its file changed meanwhile, the newer one. */
+  const newest = async (): Promise<void> => {
+    const asked = current;
+    try {
+      const module = await asked();
+      if (asked === current) return take(module);
+    } catch (cause) {
+      if (asked === current) throw cause;
+    }
+    return newest();
+  };
   const fetched = () => {
     if (coming === null) {
-      coming = current().then(take);
+      coming = newest();
       coming.catch(() => window.setTimeout(() => (coming = null), FAILED_MS));
     }
     return coming;
@@ -59,7 +70,7 @@ export function lazyCard(load: Load, name: string, key: string) {
       const same = String(next) === String(current);
       current = next;
       // A version that doesn't load leaves the card as it is.
-      if (!same && Content !== null) void next().then(take, () => {});
+      if (!same && Content !== null) void newest().catch(() => {});
     },
   });
   return LazyCard;
