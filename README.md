@@ -226,6 +226,7 @@ Set in `.env` (see `.env.example`).
 | `T3CODE_CLI_PATH` | `~/.t3/bin/t3`, then `t3`, then `npx t3` | The `t3` command used for pairing |
 | `LALALA_DIGEST_COMMAND` | none | Labs' away digest: a command that gets one summary message as its argument |
 | `LALALA_MEDIA_COMMAND` | none | Media follows the user: a command that gets a picture's file and caption, for the brain's pictures while the user last wrote from Telegram (else they show inline in the chat) |
+| `LALALA_MEDIA_ALBUM_COMMAND` | none | Several pictures in one reply as one album: a command that gets file and caption, file and caption, … (2 to 10 pictures; more are split). Unset, they go one by one, in order |
 
 ## Labs
 

@@ -81,6 +81,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("a reply cut off by an outside message and written again shows and plays once (scripts/cut-reply)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/cut-reply/check.test.mjs"]);
 
+step("several pictures in one reply go to Telegram as one album, in order, none lost (scripts/media-album)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/media-album/check.test.mjs"]);
+
 step("spoken words go into the running turn at once, typed and worker words wait, nothing twice (scripts/voice-preempt)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/voice-preempt/check.test.mjs"]);
 

@@ -932,7 +932,9 @@ test("media follows the user: the server sends a reply's pictures to Telegram on
     item: { id, type: "assistant_message", text, streaming, parentItemId: null, startedAt: t(at), updatedAt: t(at + 500) },
   });
   const runs = [];
-  const media = createMediaSend({ command: ["/opt/bin/send-me", "--photo"], workspaceRoot: "/w", startedAt: 10_000, run: (file, args) => runs.push([file, ...args]) });
+  // Pictures go one after the other (albums: scripts/media-album).
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const media = createMediaSend({ command: ["/opt/bin/send-me", "--photo"], album: null, workspaceRoot: "/w", startedAt: 10_000, run: (file, args) => runs.push([file, ...args]) });
   assert.equal(media.configured, true);
 
   const rows = [
@@ -950,6 +952,7 @@ test("media follows the user: the server sends a reply's pictures to Telegram on
   rows.push(user("wake", null, 15_000), reply("r3", "Results are in, nothing to show.", 15_500));
   media.take(rows);
   media.take(rows);
+  await settled();
   assert.deepEqual(runs, [
     ["/opt/bin/send-me", "--photo", "/tmp/home2.png", "Home v2"],
     ["/opt/bin/send-me", "--photo", "/tmp/menu.jpg", "Menu"],
@@ -958,6 +961,7 @@ test("media follows the user: the server sends a reply's pictures to Telegram on
 
   rows.push(user("u3", "app", 16_000), reply("r4", "![Back](/tmp/back.png)", 17_000));
   media.take(rows);
+  await settled();
   assert.equal(runs.length, 2, "back in the app: stays in the chat");
 
   const unset = createMediaSend({ command: null, startedAt: 0, run: () => assert.fail("no command, nothing runs") });
