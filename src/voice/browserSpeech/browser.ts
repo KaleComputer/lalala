@@ -17,6 +17,7 @@ import {
   sttModel,
 } from "../settingsStore";
 import { voiceLog } from "../voiceLog";
+import { HEARING_MEMORY_TEXT, VOICE_MEMORY_TEXT } from "../voiceErrors";
 import { gpuTrial } from "./gpuTrial";
 import { MAX_IDS, PHONE_MAX_IDS } from "./ipaPieces";
 import type { LoadMessage, WorkerMeter } from "./readout";
@@ -39,7 +40,8 @@ type Reply =
 const MODEL_FAILED = "The voice models didn't load.";
 /** iOS refusing a model's memory ("RangeError: Out of memory"): it often grants it seconds later. */
 const OUT_OF_MEMORY = /out of memory/i;
-export const MEMORY_TEXT = "Not enough memory for this voice on this phone right now. Still trying.";
+/** After it, each try waits twice as long as the one before, up to this many times the interval. */
+const MEMORY_BACKOFF_MAX = 16;
 /** The worker's words when a model can't fit this browser's storage (parakeet.worker's NO_ROOM). */
 const NO_ROOM = /Not enough storage for the voice models/;
 const NO_ROOM_RETRY_S = 180;
@@ -142,6 +144,8 @@ export type ModelStatus = {
   readonly loaded: number;
   readonly total: number;
   readonly error: string | null;
+  /** Why it isn't there yet, through every retry, until it loads (`error` goes as each try starts). */
+  readonly trouble: string | null;
   /** When a failed load tries again on its own (Date.now() ms), or 0. */
   readonly retryAt: number;
 };
@@ -204,6 +208,8 @@ function modelWorker(
   let retryTimer = 0;
   let retryAt = 0;
   let failure: string | null = null;
+  let trouble: string | null = null;
+  let outOfMemory = false;
   const cancelRetry = () => {
     window.removeEventListener("focus", retryOnFocus);
     window.clearTimeout(retryTimer);
@@ -221,7 +227,12 @@ function modelWorker(
     // "connecting", so no thinking pulse played for the rest of the call (20 Nov, after a phone call).
     if (failed && watch.wanted?.() === false) return release();
     const noRoom = NO_ROOM.test(failure ?? "");
-    const every = noRoom ? NO_ROOM_RETRY_S : autoRetrySeconds();
+    const interval = noRoom ? NO_ROOM_RETRY_S : autoRetrySeconds();
+    // Memory the page doesn't get comes back slowly, and every try takes some more of it for a moment.
+    const every =
+      interval !== null && outOfMemory
+        ? interval * Math.min(MEMORY_BACKOFF_MAX, 2 ** Math.max(0, retries - 1))
+        : interval;
     // Retrying can't give a browser WebGPU.
     if (!failed || every === null || failure?.includes(NEEDS_WEBGPU)) return;
     if (noRoom) window.addEventListener("focus", retryOnFocus, { once: true });
@@ -244,13 +255,15 @@ function modelWorker(
     failed = true;
     retries += 1;
     // A browser without what the model needs says so; anything else is the general line.
-    const smaller = OUT_OF_MEMORY.test(cause) ? watch.smaller?.() : null;
+    outOfMemory = OUT_OF_MEMORY.test(cause);
+    const smaller = outOfMemory ? watch.smaller?.() : null;
     failure =
       cause.includes(NEEDS_WEBGPU) || NO_ROOM.test(cause)
         ? cause.replace(/^\w*Error:\s*/, "")
-        : OUT_OF_MEMORY.test(cause)
-          ? `${MEMORY_TEXT}${smaller ? ` ${smaller} is smaller: pick it in Settings.` : ""}`
+        : outOfMemory
+          ? `${key === "parakeet" ? HEARING_MEMORY_TEXT : VOICE_MEMORY_TEXT}${smaller ? ` ${smaller} is smaller: pick it in Settings.` : ""}`
           : MODEL_FAILED;
+    trouble = failure;
     markFailed(new Error(failure));
     scheduleRetry();
     notify();
@@ -377,6 +390,8 @@ function modelWorker(
         });
         isReady = true;
         retries = 0;
+        trouble = null;
+        outOfMemory = false;
         settle();
         markReady();
         notify();
@@ -412,6 +427,7 @@ function modelWorker(
         loaded: download?.loaded ?? 0,
         total: download?.total ?? 0,
         error: failed ? failure : null,
+        trouble,
         retryAt,
       };
     },
@@ -524,7 +540,11 @@ const warm = modelWorker(
         voiceLog("system", "webgpu.failed", { message: data.message.slice(0, 300) });
         queueMicrotask(() => warm.start());
       }
-      if (data.type === "failed" && OUT_OF_MEMORY.test(data.message)) memoryTight = true;
+      if (data.type === "failed" && OUT_OF_MEMORY.test(data.message)) {
+        memoryTight = true;
+        // The computer hears him: its stand-in here (the biggest of all) makes room for the voice.
+        if (onComputer.stt() && ears.started()) ears.releaseWhenIdle();
+      }
       if (data.type === "audio") gpu.passed();
       if (data.type === "stage" && data.stage === "backend" && data.device !== "webgpu") gpu.passed();
     },
@@ -849,7 +869,9 @@ function startVad() {
     vadMeter = null;
     vadReady = false;
     vadFailures += 1;
-    if (vadFailures <= VAD_RETRIES) window.setTimeout(startVad, 2_000 * vadFailures);
+    // Without it he can't cut a reply off: out of memory, it goes on trying, more and more slowly.
+    if (vadFailures <= VAD_RETRIES || OUT_OF_MEMORY.test(message))
+      window.setTimeout(startVad, Math.min(60_000, 2_000 * vadFailures));
   };
   worker.onmessage = ({
     data,

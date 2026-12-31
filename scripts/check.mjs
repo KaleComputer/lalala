@@ -120,6 +120,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("streaming sentence splitting never strands a trailing word (scripts/speech-text)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/speech-text/check.test.mjs"]);
 
+step("a call's voice models fit into an iPhone page, and a missing voice is said on the screen (scripts/phone-memory)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/phone-memory/check.test.mjs"]);
+
 step("audio route changes rebuild the AudioContext cleanly (scripts/audio-route)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/audio-route/check.test.mjs"]);
 

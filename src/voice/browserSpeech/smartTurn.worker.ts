@@ -3,8 +3,10 @@
 // (turnDetector.ts); anything failing here leaves the old fixed wait in charge.
 // WebGPU with the fp32 model first (~4 ms a verdict on Apple silicon, 15 Dec); without WebGPU, the
 // int8 model on WASM (~220-270 ms, still well inside the old wait).
-import "./wasmMeter";
+import { capWasmMemory } from "./wasmMeter";
 import { SMART_TURN_FRAMES, SMART_TURN_MELS, smartTurnFeatures } from "../whisperFeatures";
+
+capWasmMemory(256); // It uses 89 MB.
 
 const ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/ort.webgpu.min.mjs";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/";

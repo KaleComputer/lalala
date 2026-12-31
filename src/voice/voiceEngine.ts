@@ -75,6 +75,7 @@ import {
   HELD_TEXT,
   OFFLINE_TEXT,
   SIGNED_OUT_TEXT,
+  VOICE_SLOW_TEXT,
   REQUEST_TIMEOUT_MS,
   UNREACHABLE_TEXT,
   voiceErrorText,
@@ -163,6 +164,8 @@ const TALK_ITEMS = new Set([
 // No thread rows yet (an open thread before its first snapshot).
 const NO_ROWS: ReturnType<typeof useThreadVisibleTurnItems> = [];
 const MODELS_READ_EVERY_MS = 250;
+/** In a call this long without a voice: the screen says it. A phone's normal load takes 5 to 13 s. */
+const VOICE_SLOW_MS = 20_000;
 const RECONNECT_EVERY_MS = 2_000;
 /** The brain puts this before outside material, at the start or after its answer to the user (brain.md). */
 const NEW_TOPIC_TAG = /\s*\[new topic\]\s*/gi;
@@ -499,27 +502,42 @@ export function useVoiceEngine({
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the in-browser models' load state (workers outside React) while a call loads them, and stops once they are ready
+  const live = phase !== "off" || starting;
+  // When this call began to wait for the voice.
+  const voiceWaitRef = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the in-browser models' load state (workers outside React) while a call loads them, and whenever it changes after that
   useEffect(() => {
-    if (phase === "off" && !starting) return;
+    if (!live) return;
+    voiceWaitRef.current = Date.now();
     let timer = 0;
     let stopped = false;
-    void loadBrowserSpeech().then(({ speechProgress, speechStatus }) => {
+    let unsubscribe = () => {};
+    void loadBrowserSpeech().then(({ speechProgress, speechStatus, subscribeSpeechState }) => {
       if (stopped) return;
       const read = () => {
         const models = speechProgress();
         setLoading(models);
-        setVoiceLoadError(models === null ? null : (speechStatus("voice")?.error ?? null));
-        if (models === null) window.clearInterval(timer);
+        // A voice that isn't there says so on the screen, also between its tries and later in the call
+        // (31 Dec: two calls in silence, "VOICE LOADING" all along).
+        const voice = speechStatus("voice");
+        const slow = voice?.phase !== "ready" && Date.now() - voiceWaitRef.current > VOICE_SLOW_MS;
+        const trouble = voice?.trouble ?? (slow ? VOICE_SLOW_TEXT : null);
+        setVoiceLoadError((before) => {
+          if (trouble !== null && trouble !== before) voiceLog("system", "voice.missing", { message: trouble });
+          return trouble;
+        });
+        window.clearTimeout(timer);
+        if (models !== null || voice?.phase !== "ready") timer = window.setTimeout(read, MODELS_READ_EVERY_MS);
       };
-      timer = window.setInterval(read, MODELS_READ_EVERY_MS);
+      unsubscribe = subscribeSpeechState(read);
       read();
     });
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
+      unsubscribe();
     };
-  }, [phase, starting]);
+  }, [live]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls lalala while the bar says it is unreachable, and clears that once it answers again
   useEffect(() => {
@@ -1716,7 +1734,6 @@ export function useVoiceEngine({
     };
   }, [harness]);
 
-  const live = phase !== "off" || starting;
   const heldRecordings = held.filter((words) => words.recording !== null).length;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors call-live state to callGuard outside React so HMR never reloads mid-call
   useEffect(() => {

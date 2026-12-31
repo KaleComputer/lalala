@@ -1,7 +1,7 @@
 // Kale's standalone 4-action full-duplex turn-policy ONNX model (`p2b_standalone_d160_sup`,
 // 1.73 MB INT8) on WASM in its own worker. Runs only when `labs.duplexTurnPolicy` is enabled
 // (default OFF), keeping zero memory/CPU cost when off.
-import "./wasmMeter";
+import { capWasmMemory } from "./wasmMeter";
 import {
   DUPLEX_ENC_SUBSAMPLE,
   DUPLEX_FRAME_SAMPLES,
@@ -13,6 +13,8 @@ import {
   extractCausalProsody,
 } from "../duplexFeatures";
 import { applyDuplexDecision, type DuplexSystemState } from "../duplexTurn";
+
+capWasmMemory(128); // It uses 17 MB.
 
 const ORT = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/ort.wasm.min.mjs";
 const ORT_DIST = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.24.1/dist/";

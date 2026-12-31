@@ -67,6 +67,15 @@ export function voiceErrorText(cause: unknown): string {
   return UNKNOWN_TEXT;
 }
 
+/** The voice doesn't fit in the phone's memory: replies come without sound. */
+export const VOICE_MEMORY_TEXT =
+  "No voice: not enough memory on this phone. Close lalala completely and open it again. Replies are in the chat.";
+/** The same for hearing him in this browser. */
+export const HEARING_MEMORY_TEXT =
+  "Not enough memory to hear you on this phone right now. Still trying. You can type.";
+/** Long into a call and the voice still isn't there, whatever the cause. */
+export const VOICE_SLOW_TEXT = "The voice is still loading. Replies are in the chat.";
+
 /** What the bar shows for an error: a short tag, an optional hint, and the plain sentence a reader hears. */
 export type ErrorTag = { readonly tag: string; readonly hint: string | null; readonly said: string };
 
@@ -90,6 +99,12 @@ export function errorTag(message: string, live: boolean): ErrorTag {
       hint: "Still trying · tap to retry",
       said: "Your words aren't sent yet. They're held and it keeps trying. Tap to try now.",
     };
+  if (message.startsWith(VOICE_MEMORY_TEXT))
+    return { tag: "No voice", hint: "Close lalala fully and reopen it", said: message };
+  if (message === HEARING_MEMORY_TEXT)
+    return { tag: "Can't hear you", hint: "Still trying · you can type", said: message };
+  if (message === VOICE_SLOW_TEXT)
+    return { tag: "No voice yet", hint: "Still loading · replies are in the chat", said: message };
   if (/timed out|socket closed|didn.t answer/i.test(message))
     return {
       tag: "Speech didn't answer",
