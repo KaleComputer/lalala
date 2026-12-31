@@ -5,9 +5,12 @@
  * the brain writes. Pure, so scripts/one-thing tests them; VoiceHost and speech.ts use them.
  */
 
-// After the brain's answer, an outside result waits until the talk has been quiet this long
-// (instead of topicHold's 1.2 s gap), unless the user asks for what's waiting.
-export const QUIET_TALK_MS = 60_000;
+// An outside result follows the brain's answer after topicHold's short gap. After a question the user
+// gets this long to start answering, and between two results there is a pause to say something, unless
+// they ask for what's waiting. It was a quiet minute in every case until 31 Dec: in a running talk that
+// never comes, and hardly any result was heard.
+export const QUESTION_PAUSE_MS = 5_000;
+export const RESULT_PAUSE_MS = 3_000;
 
 const COUNT_WORDS =
   "two|three|four|five|six|seven|eight|nine|ten|several|a few|a couple of|a couple|\\d+";
@@ -87,6 +90,3 @@ export function outsideRuns(rows: Iterable<RunRow>): Set<string> {
   for (const run of theirs) woken.delete(run);
   return woken;
 }
-
-/** `[held: 2]\n` for the message's tags while results wait in the app, "" when none do. */
-export const heldTag = (count: number) => (count > 0 ? `[held: ${count}]\n` : "");

@@ -7,7 +7,7 @@ import inboxBrief from "./brain-inbox.md?raw";
 import topicsBrief from "./brain-topics.md?raw";
 import brainBrief from "./brain.md?raw";
 import { unansweredTag } from "./coalesce";
-import { heldTag } from "./oneThing";
+import { heldTag, tagLine } from "./results";
 import { isFollowing } from "./follow";
 import { inboxTag } from "./inbox/store";
 import { topicsCardOn } from "./topics/store";
@@ -111,16 +111,17 @@ export function withBrief(text: string): {
 /**
  * the user's open canvas, follow mode and the settings for new threads, for the brain:
  * `[canvas: Ideas (id c1x) · follow on · delegates: default effort=high fastMode=false]`.
- * Before it, what the brain wrote that he didn't hear, if anything (topicHold's unheardLines):
- * `[unheard: "Kokoro: done. It took ten…" · "Step two: open…"]`. Then their earlier messages the brain
- * hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the docs…"]`.
+ * Before it, what the brain wrote that he didn't hear, if anything (results.ts, topicHold's unheardLines):
+ * `[unheard: the user has NOT heard result "Kokoro: done. It took ten…" · "Step two: open…"]`. Then their
+ * earlier messages the brain hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the
+ * docs…"]`, and the results that still wait in the call (results.ts's heldTag).
  */
 export function withCanvas(
   text: string,
   unheard: ReadonlyArray<string> = [],
   unanswered: ReadonlyArray<string> = [],
-  /** Outside results the app holds back (labs "One thing at a time", oneThing.ts). */
-  held = 0,
+  /** Outside results that wait in the call, as results.ts writes them. */
+  held: ReadonlyArray<string> = [],
 ): string {
   const canvases = globalThis.__lalalaCanvases?.snapshot();
   const open = canvases?.list.find((canvas) => canvas.id === canvases.active);
@@ -129,7 +130,7 @@ export function withCanvas(
   const missed =
     unheard.length === 0
       ? ""
-      : `[unheard: ${unheard.map((line) => `"${line.replace(/[[\]]/g, "")}"`).join(" · ")}]\n`;
+      : `[unheard: the user has NOT heard ${unheard.map(tagLine).join(" · ")}]\n`;
   return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
 }
 

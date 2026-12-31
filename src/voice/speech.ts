@@ -39,7 +39,8 @@ import {
   speakableText,
   stripEcho,
 } from "./speechText";
-import { asksForUpdates, QUIET_TALK_MS } from "./oneThing";
+import { asksForUpdates, QUESTION_PAUSE_MS, RESULT_PAUSE_MS } from "./oneThing";
+import { keepTails } from "./results";
 import { heldReply, TOPIC_GAP_MS, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
 import { VoiceComb } from "./voiceComb";
 import { micDeviceId, subscribeSettings, syncedSettings } from "./settingsStore";
@@ -1047,6 +1048,11 @@ export class VoiceSession {
 
   stop(): void {
     this.callGeneration += 1;
+    if (this.stream !== null) {
+      // What the end of the call cuts is still told to the brain with his next words.
+      this.stopSpeaking("call ended");
+      keepTails(unheardLines(this.unheard));
+    }
     this.micTrackLabel = null;
     this.micTrackRate = null;
     this.waiting = [];
@@ -1116,7 +1122,7 @@ export class VoiceSession {
    * the `[new topic]` part it belongs to, held while Tim's own turn is open (topicHold). Returns
    * the text as the player will say it ("" when nothing will).
    */
-  speak(text: string, opensReply = false, switching = false, part?: string, at?: number): string {
+  speak(text: string, opensReply = false, switching = false, part?: string): string {
     const spoken = speakableText(text);
     if (spoken === "") return "";
     // Replies bringing in something from outside open with a label ("Kokoro: ...", a thread title): brain.md.
@@ -1126,15 +1132,9 @@ export class VoiceSession {
     const now = performance.now();
     if (part !== undefined) {
       if (this.cutParts.has(part)) return "";
-      const sentence = { text: spoken, topic, switching, part, at };
-      // An update from before a reply he has since heard never plays: his next words list it.
-      if (this.topics.outdated(sentence)) {
-        this.cutParts.add(part);
-        this.unheard.push([spoken]);
-        voiceLog("voice", "topic.outdated", { text: spoken });
-        return "";
-      }
-      if (opensReply && at !== undefined) this.dropStale(at, topic, true);
+      const sentence = { text: spoken, topic, switching, part };
+      // He talks over it while it is still being written: the rest waits with what he cuts.
+      if (this.timHasTheFloor() || this.waiting.length > 0) this.topics.pause();
       const wasHeld = this.topics.count;
       if (this.topics.hold(sentence, this.topicBusy(now), now)) {
         if (this.topics.count > wasHeld)
@@ -1143,8 +1143,6 @@ export class VoiceSession {
       }
       this.onAir = [...this.onAir.slice(-40), sentence];
     }
-    // A newer reply is heard: held updates from before it (or on its topic) never play (topicHold).
-    if (opensReply && at !== undefined) this.dropStale(at, topic);
     // Never over Tim: a reply that arrives while he talks (or his words are still being written
     // down) waits until his turn is over (2 Nov: a reply woken by another thread talked over him).
     if (this.timHasTheFloor() || this.waiting.length > 0) {
@@ -1154,8 +1152,18 @@ export class VoiceSession {
     }
     if (this.inSpeech) this.dropNoiseTurn("a reply is ready");
     this.sounds?.silence();
-    this.player?.speak(spoken, topic, switching);
+    if (this.player !== null) this.say(this.player, { text: spoken, topic, switching }, part !== undefined);
     return spoken;
+  }
+
+  /** Gives the player a sentence of the brain's; after a question, held results leave time to answer. */
+  private say(
+    player: SpeechPlayer,
+    sentence: Pick<TopicSentence, "text" | "topic" | "switching">,
+    result = false,
+  ): void {
+    this.topics.said(sentence.text, result);
+    player.speak(sentence.text, sentence.topic, sentence.switching);
   }
 
   /**
@@ -1163,8 +1171,9 @@ export class VoiceSession {
    * plays now: it answered what he has since followed up (Tim, 1 Dec: "you have to also look at all
    * of them together"), so it goes back with his message as `[unheard: …]` and the brain answers all
    * of it in one reply (14 Nov's "you don't answer me" came from dropping it with no answer after).
-   * Only a bare backchannel ("okay") lets it play. Held `[new topic]` parts stay and follow the answer,
-   * unless his words replace them ("stop", "never mind"). What he cut off mid-play is returned too.
+   * Only a bare backchannel ("okay") lets it play. What he cut off of an answer is returned too. Held
+   * `[new topic]` parts stay and follow the answer, unless his words turn them away ("stop", "never
+   * mind"): what of them hasn't reached him is results.ts's to say.
    */
   timSpoke(text = ""): string[] {
     const replaces = REPLACES_WAITING.test(text.trim());
@@ -1175,16 +1184,41 @@ export class VoiceSession {
       });
     const waiting = dropWaiting ? this.waiting.map(({ text: line }) => line) : [];
     if (dropWaiting) this.waiting = [];
-    const held = this.topics.awaitAnswer(performance.now(), replaces, asksForUpdates(text));
-    const lines = unheardLines([...this.unheard, waiting, ...held]);
+    const dropped = this.topics.awaitAnswer(performance.now(), replaces, asksForUpdates(text));
+    for (const part of dropped) this.cutParts.add(part);
+    if (dropped.length > 0) voiceLog("voice", "topic.dropped", { parts: dropped.length, by: text });
+    const lines = unheardLines([...this.unheard, waiting]);
     this.unheard = [];
     if (lines.length > 0) voiceLog("voice", "unheard", { lines });
     return lines;
   }
 
-  /** Tim cut this `[new topic]` part off: nothing more of it plays, a restart of its reply either. */
-  wasCut(part: string): boolean {
-    return this.cutParts.has(part);
+  /**
+   * This `[new topic]` part waits, or was cut off for good: what a restart of its reply adds goes to it.
+   */
+  knows(part: string): boolean {
+    return this.cutParts.has(part) || this.topics.parts.includes(part);
+  }
+
+  /** The `[new topic]` parts that wait to play, in order: Tim has not heard them (or only their start). */
+  get waitingTopics(): string[] {
+    return this.topics.parts;
+  }
+
+  /** The parts that still reach him by themselves: those that wait, and the ones playing now. */
+  get comingTopics(): string[] {
+    const player = this.player;
+    const playing =
+      player !== null && (player.speaking || player.holding || performance.now() < player.audibleUntil);
+    return [...new Set([...this.topics.parts, ...(playing ? this.onAir.map(({ part }) => part) : [])])];
+  }
+
+  /** Tim read these parts in the chat: they don't play any more. */
+  dropTopics(parts: ReadonlyArray<string>): void {
+    for (const part of parts) {
+      this.cutParts.add(part);
+      this.topics.drop(part);
+    }
   }
 
   /** The brain's answer to Tim's words is complete; held topics follow once it has played. */
@@ -1193,16 +1227,12 @@ export class VoiceSession {
   }
 
   /**
-   * Labs "One thing at a time" (oneThing.ts): held `[new topic]` parts wait for a quiet talk, not
-   * just the end of the answer, unless Tim asks for what's waiting.
+   * Labs "One thing at a time" (oneThing.ts): held `[new topic]` parts leave Tim time to answer a
+   * question, and to say something between two of them, unless he asks for what's waiting.
    */
   setOneThing(on: boolean): void {
-    this.topics.setQuiet(on ? QUIET_TALK_MS : TOPIC_GAP_MS);
-  }
-
-  /** How many `[new topic]` parts wait to play, for the next message's `[held: …]` tag. */
-  get heldTopics(): number {
-    return this.topics.count;
+    if (on) this.topics.setPauses(QUESTION_PAUSE_MS, RESULT_PAUSE_MS);
+    else this.topics.setPauses(TOPIC_GAP_MS, TOPIC_GAP_MS);
   }
 
   /** Sentences the app kept from playing (a reply's second item on): his next words report them. */
@@ -1210,18 +1240,6 @@ export class VoiceSession {
     if (texts.length === 0) return;
     voiceLog("voice", "say.withheld", { text: texts[0], sentences: texts.length });
     this.unheard.push([...texts]);
-  }
-
-  /** Held updates a newer brain reply replaced go to his next message's `[unheard: …]`, never aloud. */
-  private dropStale(at: number, topic: string | undefined, held = false): void {
-    const stale = this.topics.supersede(at, topic, held);
-    if (stale.length === 0) return;
-    for (const sentences of stale) this.unheard.push(sentences);
-    voiceLog("voice", "topic.superseded", {
-      text: stale[0]?.[0],
-      parts: stale.length,
-      held: this.topics.count,
-    });
   }
 
   /** Tim has the floor, or a reply is still waiting, playing or echoing: no held topic starts. */
@@ -1239,24 +1257,25 @@ export class VoiceSession {
     const topic = this.topics.next(this.topicBusy(now), now);
     if (topic.length === 0) return;
     voiceLog("voice", "topic.released", { text: topic[0]?.text, held: this.topics.count });
-    const first = topic[0];
-    if (first?.at !== undefined) this.dropStale(first.at, first.topic);
     if (this.inSpeech) this.dropNoiseTurn("a topic is ready");
     this.sounds?.silence();
     this.onAir = [...this.onAir.slice(-40), ...topic];
-    for (const sentence of topic) player.speak(sentence.text, sentence.topic, sentence.switching);
+    for (const sentence of topic) this.say(player, sentence, true);
   }
 
   /**
-   * Stops the reply for Tim. What he cut off never comes back by itself (10 Nov: one cut update
-   * played five times, over "no new topic"): his next message reports it and the brain decides.
+   * Stops the reply for Tim. What he cut off of an answer never comes back by itself: his next message
+   * reports it and the brain decides. A result he talked over does, from the sentence he cut, at the
+   * next pause (31 Dec), though not again and again (10 Nov: one cut update played five times, over
+   * "no new topic"; topicHold's giveBack).
    */
   private stopForTim(reason: string): void {
+    const heardMs = this.player?.heardMs() ?? 0;
     const unsaid = this.player?.stop(`barge-in: ${reason}`) ?? [];
     // The call's own line he cut says itself again once his voice stops: it is never lost.
     for (const text of unsaid)
       if (this.ownLines.has(text) && !this.ownWaiting.includes(text)) this.ownWaiting.push(text);
-    this.noteUnheard(unsaid);
+    this.noteUnheard(unsaid, heardMs);
     this.events.onStopped?.(reason);
   }
 
@@ -1303,8 +1322,12 @@ export class VoiceSession {
     this.ownWaiting = [];
   }
 
-  /** Keeps what a stop left unsaid for Tim's next message: the answer's rest, a cut topic whole. */
-  private noteUnheard(spoken: ReadonlyArray<string>): void {
+  /**
+   * What a stop left unsaid: an answer's rest is kept for Tim's next message, a topic's rest waits for
+   * the next pause (`heardMs` is how long its cut sentence was heard; null when he tapped stop: it
+   * doesn't come back).
+   */
+  private noteUnheard(spoken: ReadonlyArray<string>, heardMs: number | null = null): void {
     const texts = spoken.filter((text) => !this.ownLines.has(text));
     const left = new Set(texts);
     const cut = new Set(this.onAir.filter(({ text }) => left.has(text)).map(({ part }) => part));
@@ -1312,13 +1335,22 @@ export class VoiceSession {
     this.onAir = [];
     const answer = texts.filter((text) => !topics.some((sentence) => sentence.text === text));
     if (answer.length > 0) this.unheard.push(answer);
-    for (const part of cut) {
-      this.cutParts.add(part);
-      this.unheard.push(
-        topics.filter((sentence) => sentence.part === part).map(({ text }) => text),
-      );
+    // The last one first, so that they wait in the order they were in.
+    for (const part of [...cut].reverse()) {
+      const whole = topics.filter((sentence) => sentence.part === part);
+      const from = whole.findIndex(({ text }) => left.has(text));
+      const rest = whole
+        .slice(from)
+        // Its sound plays again, so he knows it is the update going on.
+        .map((sentence, index) =>
+          index === 0 ? { ...sentence, switching: whole.some(({ switching }) => switching) } : sentence,
+        );
+      // Something of it played before the sentence he cut: that was heard.
+      const heard = from > 0 ? Number.POSITIVE_INFINITY : rest[0]?.text === spoken[0] ? (heardMs ?? 0) : 0;
+      const back = heardMs !== null && this.topics.giveBack(rest, heard);
+      if (!back) this.cutParts.add(part);
+      voiceLog("voice", back ? "topic.back" : "topic.cut", { text: rest[0]?.text, held: this.topics.count });
     }
-    if (cut.size > 0) voiceLog("voice", "topic.cut", { text: topics[0]?.text });
   }
 
   /**
@@ -1413,8 +1445,7 @@ export class VoiceSession {
     if (player === null) return;
     const now = performance.now();
     if (this.muted) {
-      for (const sentence of this.waiting)
-        player.speak(sentence.text, sentence.topic, sentence.switching);
+      for (const sentence of this.waiting) this.say(player, sentence);
       this.waiting = [];
       this.releaseOwn(player);
       this.releaseTopic(player, now);
@@ -1432,8 +1463,7 @@ export class VoiceSession {
       this.dropNoiseTurn("a reply is ready");
       voiceLog("voice", "say.released", { sentences: this.waiting.length });
       this.sounds?.silence();
-      for (const sentence of this.waiting)
-        player.speak(sentence.text, sentence.topic, sentence.switching);
+      for (const sentence of this.waiting) this.say(player, sentence);
       this.waiting = [];
     }
     this.releaseOwn(player);

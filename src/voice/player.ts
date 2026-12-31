@@ -442,6 +442,23 @@ export class SpeechPlayer {
   }
 
   /**
+   * The sentence not heard to its end: the first on hold, else the first whose sound isn't over. (Under a
+   * hold the clock runs on, so by the clock it was the one before: heard in full, and reported as cut.)
+   */
+  private cutAt(): number {
+    const now = this.context.currentTime;
+    return this.timeline.findIndex(({ startAt, endAt }) => startAt === Infinity || endAt > now);
+  }
+
+  /** How long the sentence playing (or on hold) has been heard. */
+  heardMs(): number {
+    const span = this.timeline[this.cutAt()];
+    if (span === undefined) return 0;
+    const seconds = span.startAt === Infinity ? span.playedS : this.context.currentTime - span.startAt;
+    return Math.max(0, seconds) * 1000;
+  }
+
+  /**
    * Stops the reply now; `reason` goes to the session log (tap, barge-in, end of call). Returns the
    * sentences that were cut or not yet heard.
    */
@@ -454,17 +471,10 @@ export class SpeechPlayer {
       });
     }
     const wasRunning = this.running;
-    const hit = activeCaptionAt(this.timeline, this.context.currentTime);
-    if (hit !== null) this.current = hit.state.current;
-    const cut = this.current;
-    const timelineRest =
-      hit !== null
-        ? this.timeline.slice(hit.index + 1).map((span) => span.text)
-        : this.timeline.filter((span) => span.endAt > this.context.currentTime).map((span) => span.text);
-    // What had already played out before the stop was heard; the rest wasn't.
-    const now = performance.now();
-    reportHeard(this.airing.filter(({ text, until }) => until <= now && text !== cut).map(({ text }) => text));
-    this.airing = [];
+    const at = this.cutAt();
+    // Nothing on the timeline yet: the sentence just begun. All of it over: nothing was cut there.
+    const cut = this.timeline.length === 0 ? this.current : (this.timeline[at]?.text ?? null);
+    const timelineRest = at < 0 ? [] : this.timeline.slice(at + 1).map((span) => span.text);
     this.stopCaptionSync();
     this.timeline = [];
     finishOnAir();
@@ -473,12 +483,24 @@ export class SpeechPlayer {
     for (const text of [
       ...(cut === null ? [] : [cut]),
       ...timelineRest,
+      // Came in while the reply was on hold: never on the timeline.
+      ...(this.held ?? []).map(({ sentence }) => sentence.text),
       ...this.queue.map((sentence) => sentence.text),
     ]) {
       if (seen.has(text)) continue;
       seen.add(text);
       unheard.push(text);
     }
+    // What had already played out before the stop was heard; the rest wasn't (the times in `airing` run on
+    // while the reply is on hold, so they alone don't tell).
+    const now = performance.now();
+    const cutOff = new Set(unheard.map((text) => text.trim()));
+    reportHeard(
+      this.airing
+        .filter(({ text, until }) => until <= now && !cutOff.has(text.trim()))
+        .map(({ text }) => text),
+    );
+    this.airing = [];
     this.current = null;
     this.endsAt = 0;
     this.generation += 1;

@@ -127,6 +127,14 @@ import {
   trackSpoken,
 } from "./inbox/store";
 import { ANY_TOPIC_TAG } from "./topics/model";
+import {
+  noteResult,
+  RESULT_READ_EVENT,
+  resultsCall,
+  resultWritten,
+  unheardResults,
+  waitingLines,
+} from "./results";
 import { topicReplyFinished, topicsCall, trackTopicSpoken } from "./topics/store";
 
 // A LALALA_MODEL test run gets its own thread, so it never becomes the user's voice thread.
@@ -160,6 +168,7 @@ const TOPIC_MARK = "\u2063";
 const QUIET_TOPIC_MARK = "\u2064";
 const ABOUT_TOPIC_TAG = /\s*\[new topic\]\s*\[about:\s*([^\]]*)\]\s*/gi;
 const ABOUT_TAG = /\s*\[about:[^\]]*\]\s*/gi;
+const ANY_TOPIC_MARK = /[\u2063\u2064]/;
 const opensTopic = (text: string) => /^\s*[\u2063\u2064]/.test(text);
 // `[tidy]` repacks the open canvas, `[tidy: <group name>]` only that group.
 const TIDY_TAG = /\[tidy(?::\s*([^\]]*))?\]\s*/gi;
@@ -323,6 +332,8 @@ export function useVoiceEngine({
   const startingRef = useRef(false);
   const endedWhileLoadingRef = useRef(false);
   const sessionStartedAtRef = useRef(0);
+  /** Replies to words the user has since followed up: only a result behind the answer plays. */
+  const staleRef = useRef(new Set<string>());
   // When the user's last words went to the thread (performance time), for the log's reply timings.
   const sentAtRef = useRef(0);
   /** The send's wall time, to tell this turn's items from the previous turn's. */
@@ -639,7 +650,10 @@ export function useVoiceEngine({
     files: ReadonlyArray<VoiceFileRef> = [],
     spoken = false,
   ) => {
-    const unheard = sessionRef.current?.timSpoke(text) ?? [];
+    const session = sessionRef.current;
+    const answers = session?.timSpoke(text) ?? [];
+    const unheard = [...unheardResults(session?.comingTopics ?? null), ...answers];
+    if (unheard.length > answers.length) voiceLog("voice", "results.unheard", { lines: unheard });
     reportPresent();
     sentHereRef.current = true;
     const words = holdWords(text, images, files, unheard, spoken);
@@ -867,7 +881,8 @@ export function useVoiceEngine({
         sessionRef.current === null
           ? []
           : unansweredLines(unansweredRef.current, messageId, Date.now());
-      const tagged = withCanvas(text, unheard, unanswered, sessionRef.current?.heldTopics ?? 0);
+      const waiting = waitingLines(sessionRef.current?.waitingTopics ?? []);
+      const tagged = withCanvas(text, unheard, unanswered, waiting);
       const turnMessage = briefed ? withBrief(tagged) : { text: tagged };
       // A send queued on a dead connection never fails on its own; it counts as failed after this.
       let timer = 0;
@@ -941,6 +956,7 @@ export function useVoiceEngine({
         text,
         unheard: unheard.length,
         unanswered: unanswered.length,
+        waiting: waiting.length,
         briefed,
         threadId,
         images: images.length,
@@ -970,7 +986,7 @@ export function useVoiceEngine({
       if (isBackToBrain(text)) {
         closeThread("voice");
         unansweredRef.current = [];
-        sessionRef.current?.speak("Back with lalala.", true, false, undefined, Date.now());
+        sessionRef.current?.speak("Back with lalala.", true);
         return { sent: true };
       }
       if (images.length > 0 || files.length > 0) {
@@ -1068,6 +1084,7 @@ export function useVoiceEngine({
     sessionRef.current = null;
     setMuted(false);
     forgetSpoken();
+    resultsCall(false);
     topicsCall("end");
     endVoiceLogSession(why);
   });
@@ -1161,6 +1178,7 @@ export function useVoiceEngine({
     });
     startVoiceLogSession({ voice: replyVoice(), thread: voiceThread?.id ?? null });
     inboxCallStarted();
+    resultsCall(true);
     topicsCall("start");
     sessionRef.current = session;
     sessionStartedAtRef.current = Date.now();
@@ -1176,6 +1194,7 @@ export function useVoiceEngine({
       // Whatever the start opened (the audio context, a mic it did get) is let go at once.
       session.stop();
       sessionRef.current = null;
+      resultsCall(false);
       const message = voiceErrorText(cause);
       setError(message);
       // The mic is busy elsewhere: try again quietly until it's free, no tap needed.
@@ -1373,17 +1392,34 @@ export function useVoiceEngine({
       if (supersedes) {
         // Wait for the reply's first words (past a tag still coming in) to tell an answer from a `[new topic]`.
         if (item.streaming && !/[\p{L}\p{N}]/u.test(text.replace(/\[[^\]]*$/, ""))) continue;
-        if (supersededReply(startedAt, opensTopic(text), newestAt)) {
-          finishedRef.current.add(item.id);
-          replyFinished(item.id, item.text);
-          topicReplyFinished(item.id, item.text);
+        // Past its answer, in a `[new topic]` part: that brings something from outside, whatever came before it.
+        const inTopic = (topicPartsRef.current.get(item.id) ?? 0) > 0;
+        if (
+          !inTopic &&
+          !staleRef.current.has(item.id) &&
+          supersededReply(startedAt, opensTopic(text), newestAt)
+        ) {
+          staleRef.current.add(item.id);
           voiceLog("brain", "reply.superseded", {
             text: text.slice(queued, queued + 140),
             spokenBefore: queued,
             streaming: item.streaming,
           });
+        }
+      }
+      if (staleRef.current.has(item.id)) {
+        // The answer never plays; a result the brain put behind it in the same reply still does.
+        const result = text.slice(queued).search(ANY_TOPIC_MARK);
+        if (result < 0) {
+          if (item.streaming) continue;
+          finishedRef.current.add(item.id);
+          replyFinished(item.id, item.text);
+          topicReplyFinished(item.id, item.text);
           continue;
         }
+        staleRef.current.delete(item.id);
+        queued += result;
+        spokenRef.current.set(item.id, queued);
       }
       if (queued === 0 && !resumedRef.current.has(item.id)) {
         // A cut reply written again: it goes on after the sentences the half already gave the call.
@@ -1411,7 +1447,7 @@ export function useVoiceEngine({
                   parts: from.parts,
                   at: row ? DateTime.toEpochMillis(row.startedAt ?? row.updatedAt) : startedAt,
                 };
-          const goesOn = lastSpokenRef.current === half || session.wasCut(`${part.id}#${part.parts}`);
+          const goesOn = lastSpokenRef.current === half || session.knows(`${part.id}#${part.parts}`);
           resumedRef.current.set(item.id, goesOn ? part : { id: item.id, parts: 0, at: startedAt });
           voiceLog("brain", "reply.resumed", { from: queued, goesOn, text: text.slice(queued, queued + 140) });
         }
@@ -1464,6 +1500,11 @@ export function useVoiceEngine({
           itemStatesRef.current.set(key, listed.state);
           if (!listed.speak) {
             const kept = sentence.replaceAll(TOPIC_MARK, "").replaceAll(QUIET_TOPIC_MARK, "").trim();
+            // The rest of a result he won't hear: it stays marked in the chat, and the brain is told.
+            if (part !== undefined) {
+              if (/[\p{L}\p{N}]/u.test(kept)) noteResult(part, item.id, kept, startedAt);
+              continue;
+            }
             withheldRef.current.set(item.id, [...(withheldRef.current.get(item.id) ?? []), kept]);
             continue;
           }
@@ -1473,8 +1514,8 @@ export function useVoiceEngine({
           opensReply,
           switching && !quiet,
           part,
-          goesOn ? resumed.at : startedAt,
         );
+        if (part !== undefined && spoken !== "") noteResult(part, item.id, spoken, startedAt);
         trackSpoken(item.id, spoken);
         trackTopicSpoken(item.id, spoken);
       }
@@ -1482,6 +1523,7 @@ export function useVoiceEngine({
       finishedRef.current.add(item.id);
       replyFinished(item.id, item.text);
       topicReplyFinished(item.id, item.text);
+      resultWritten(item.id);
       const withheld = withheldRef.current.get(item.id);
       if (withheld !== undefined) {
         withheldRef.current.delete(item.id);
@@ -1608,9 +1650,14 @@ export function useVoiceEngine({
         void toggle();
       }
     };
+    // Read in the chat: the call doesn't say it any more.
+    const onRead = (event: Event) =>
+      sessionRef.current?.dropTopics((event as CustomEvent<string[]>).detail);
     window.addEventListener("keydown", onKeyDown);
+    document.addEventListener(RESULT_READ_EVENT, onRead);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener(RESULT_READ_EVENT, onRead);
       sessionRef.current?.stop();
       sessionRef.current = null;
     };

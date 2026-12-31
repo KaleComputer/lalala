@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import type { AgentThreadRef, ChatAttachmentRef } from "../../t3/contracts";
@@ -46,6 +47,7 @@ import {
   warmImageUrl,
 } from "./imageCache";
 import Lightbox, { type LightboxPictures } from "./Lightbox";
+import { isUnread, readResult, resultsLive, subscribeResults } from "../results";
 import { steerNow, useSteer } from "./steer";
 import { setReplyTo, showAgent, showCard, splitReply, useCalls, useFrameBridge, useSince } from "./stores";
 import {
@@ -1215,9 +1217,65 @@ function AssistantMessage({ entry }: { readonly entry: Extract<ChatEntry, { kind
       {entry.agents.length > 0 ? <AgentLinks agents={entry.agents} /> : null}
       <span className="v3-meta">
         {clock(entry.at)}
+        <Unread reply={entry.id} />
         <MessageActions entry={entry} />
       </span>
     </div>
+  );
+}
+
+/** Reading takes at least this long, once the user is there (moves, scrolls, types). */
+const READ_MS = 3_000;
+const PRESENT_EVENTS = ["pointermove", "pointerdown", "touchmove", "wheel", "keydown"] as const;
+
+/**
+ * Under a result the call hasn't said to its end (results.ts). In a call a tap marks it as read, and it
+ * isn't said any more; after the call also reading it does: on screen, with the user there.
+ */
+function Unread({ reply }: { readonly reply: string }) {
+  const unread = useSyncExternalStore(subscribeResults, () => isUnread(reply));
+  const live = useSyncExternalStore(subscribeResults, resultsLive);
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const mark = ref.current;
+    if (!unread || live || mark === null) return;
+    let timer: number | null = null;
+    let seen = false;
+    const stop = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+    };
+    const watch = new IntersectionObserver(([hit]) => {
+      seen = hit?.isIntersecting === true;
+      if (!seen) stop();
+    });
+    const present = () => {
+      if (!seen || timer !== null || document.visibilityState !== "visible") return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (seen && document.visibilityState === "visible") readResult(reply);
+      }, READ_MS);
+    };
+    watch.observe(mark);
+    for (const type of PRESENT_EVENTS) document.addEventListener(type, present, { passive: true });
+    return () => {
+      stop();
+      watch.disconnect();
+      for (const type of PRESENT_EVENTS) document.removeEventListener(type, present);
+    };
+  }, [unread, live, reply]);
+  if (!unread) return null;
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="v3-unread"
+      data-v3-unread=""
+      title="Mark as read"
+      onClick={() => readResult(reply)}
+    >
+      Not heard yet
+    </button>
   );
 }
 

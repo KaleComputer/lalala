@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 import { newCommandId, newMessageId, randomUUID } from "~/lib/ids";
 import type { VoiceFileRef } from "../VoiceInput";
 import { ownHeld, pageSession, restoredHeld } from "../heldSession";
+import { unheardResults } from "../results";
 import type { PendingWords } from "./chatModel";
 
 const KEY = "lalala:outbox";
@@ -218,7 +219,8 @@ export function holdTypedWords(
     text,
     at,
     files,
-    unheard: [],
+    // A call that ended can have left results unheard (results.ts).
+    unheard: unheardResults(null),
     pictures: images.length,
     recording: null,
     session: pageSession(),

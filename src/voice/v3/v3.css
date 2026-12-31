@@ -655,6 +655,30 @@
   opacity: 0.5;
   cursor: default;
 }
+/* Under a result the call hasn't said to its end: a tap marks it as read. 44 px to tap that take no room. */
+.v3-unread {
+  margin: -16px 0 -17px;
+  padding: 16px 8px 17px;
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--v3-yellow);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.v3-unread::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: 1px;
+  background: currentColor;
+}
+.v3-unread:focus-visible {
+  outline: 2px solid var(--v3-cyan);
+  outline-offset: -12px;
+}
 /* Pictures whole, at their own size and shape (the column at 4:3 until one has loaded), one under the
    other, never cropped or blown up;
    a very tall one stops at 75% of the screen and shows whole inside it. The full one opens on a tap. */

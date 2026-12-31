@@ -243,7 +243,7 @@ async function sendOne(words: HeldWords): Promise<{ sent: true } | { sent: false
   const follow = followCommand(words.text);
   if (follow === false || (follow === true && isFollowLabEnabled())) setFollowing(follow);
   const briefed = needsBrief(shell.id, state.rows, state.context?.compactedAt ?? null);
-  const tagged = withCanvas(words.text, words.unheard, [], 0);
+  const tagged = withCanvas(words.text, words.unheard);
   const turnMessage = briefed ? withBrief(tagged) : { text: tagged };
   const result = await dispatchTurn(
     {
