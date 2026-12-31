@@ -19,6 +19,7 @@ import {
   topicSoundUrl,
 } from "./settingsStore";
 import { HEARD_EVENT, HEARD_SAID_EVENT, type Said } from "./heardEvent";
+import { FALSE_START_MS } from "./topicHold";
 import {
   activeCaptionAt,
   finishOnAir,
@@ -103,8 +104,13 @@ const CAPTION_SYNC_MS = 40;
 export const TOPIC_EVENT = "lalala:topic";
 /** Sentences whose audio played to the end (`detail`: their texts), for the away inbox's heard marks. */
 export { HEARD_EVENT };
+// The `[new topic]` parts the user has begun to hear, in any call or player of this page: a sentence said
+// again after a voice switch or a new audio route counts from its first time.
+const begun = new Set<string>();
+export const hasBegun = (part: string) => begun.has(part);
 const reportHeard = (said: ReadonlyArray<Said>) => {
   if (said.length === 0) return;
+  for (const { part } of said) if (part !== undefined) begun.add(part);
   document.dispatchEvent(new CustomEvent(HEARD_EVENT, { detail: said.map(({ text }) => text) }));
   document.dispatchEvent(new CustomEvent(HEARD_SAID_EVENT, { detail: said.map(saidOf) }));
 };
@@ -460,6 +466,8 @@ export class SpeechPlayer {
     if (held === null) return;
     this.held = null;
     for (const piece of held) this.schedule(piece.samples, piece.sentence, piece.index);
+    for (const part of [...this.dropOnRelease]) this.dropPart(part);
+    this.dropOnRelease.clear();
     voiceLog("voice", "playback.release", { current: this.current });
     this.wakeSettled();
   }
@@ -489,9 +497,15 @@ export class SpeechPlayer {
     return new Set([...this.unsaid()].flatMap(({ part }) => (part === undefined ? [] : [part])));
   }
 
-  /** Nothing more of this part plays, also the sentence it is at; what comes after it does. On hold his voice decides. */
+  /** Parts dropped while the reply was on hold: gone when it goes on (a cough). */
+  private readonly dropOnRelease = new Set<string>();
+  /** Nothing more of this part plays, also the sentence it is at; what comes after it does. */
   dropPart(part: string): void {
-    if (this.held !== null || !this.partsLeft.has(part)) return;
+    if (!this.partsLeft.has(part)) return;
+    if (this.held !== null) {
+      this.dropOnRelease.add(part);
+      return;
+    }
     const rest = this.stop("outdated").filter((said) => said.part !== part);
     for (const said of rest) this.speak(said.text, undefined, false, said.part);
   }
@@ -521,6 +535,9 @@ export class SpeechPlayer {
     // Nothing on the timeline yet: the sentence just begun. All of it over: nothing was cut there.
     const cut = this.timeline.length === 0 ? this.current : (this.timeline[at]?.text ?? null);
     const unsaid = this.unsaid();
+    const cutPart = this.timeline[at]?.sentence.part;
+    if (cutPart !== undefined && this.heardMs() >= FALSE_START_MS) begun.add(cutPart);
+    this.dropOnRelease.clear();
     const unheard = [...unsaid].map(saidOf);
     this.stopCaptionSync();
     this.timeline = [];

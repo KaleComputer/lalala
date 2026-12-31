@@ -19,7 +19,7 @@ import {
   safeTurnDetectorWait,
   type TurnVerdicts,
 } from "./turnDetector";
-import { SpeechPlayer } from "./player";
+import { hasBegun, SpeechPlayer } from "./player";
 import { type CloseTalkMode, createCloseTalk } from "./presence/closetalk";
 import { RealtimeStt, STT_SAMPLE_RATE, SttFailed } from "./realtimeStt";
 import {
@@ -41,7 +41,7 @@ import {
 } from "./speechText";
 import { asksForUpdates, QUESTION_PAUSE_MS, RESULT_PAUSE_MS } from "./oneThing";
 import type { Said } from "./heardEvent";
-import { expireResults, keepTails } from "./results";
+import { expireResults, keepTails, resultBegun } from "./results";
 import { heldReply, TOPIC_GAP_MS, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
 import { VoiceComb } from "./voiceComb";
 import { micDeviceId, subscribeSettings, syncedSettings } from "./settingsStore";
@@ -1360,9 +1360,18 @@ export class VoiceSession {
       }));
       // Something of it played before the sentence he cut: that was heard.
       const heard =
-        whole.length > left.length ? Number.POSITIVE_INFINITY : left[0] === spoken[0] ? (heardMs ?? 0) : 0;
+        whole.length > left.length || hasBegun(part)
+          ? Number.POSITIVE_INFINITY
+          : left[0] === spoken[0]
+            ? (heardMs ?? 0)
+            : 0;
+      if (whole.length > left.length || hasBegun(part)) resultBegun(part);
       const back = heardMs !== null && !this.cutParts.has(part) && this.topics.giveBack(rest, heard);
-      if (!back) this.cutParts.add(part);
+      if (!back) {
+        this.cutParts.add(part);
+        // Also its sentences that came in while he talked: they wait, and would play as if they were new.
+        this.topics.drop(part);
+      }
       voiceLog("voice", back ? "topic.back" : "topic.cut", { text: rest[0]?.text, held: this.topics.count });
     }
   }

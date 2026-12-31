@@ -12,6 +12,7 @@ import { chatReplyText } from "../chatText";
 import { restartedReplies } from "../cutReply";
 import { type BrainQueue, type QueuedMessage, EMPTY_QUEUE } from "../adapters/harness/queue";
 import { restoredText } from "../heldSession";
+import { hideResultTags } from "../results";
 
 export type CardRef = { readonly id: string; readonly title: string };
 
@@ -324,7 +325,7 @@ function parseRow(row: OrchestrationV2ProjectedTurnItem): ParsedRow {
     }
   } else if (item.type === "assistant_message") {
     if (item.parentItemId === null) {
-      const text = chatReplyText(item.text, item.streaming);
+      const text = chatReplyText(hideResultTags(item.text), item.streaming);
       const cards = item.streaming ? EMPTY_CARDS : replyCards(item.text);
       const audio = item.streaming ? EMPTY_AUDIO : replyAudio(item.text);
       if (

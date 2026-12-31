@@ -16,7 +16,7 @@ const { TopicHold, unheardLines, MAX_FALSE_STARTS } = await import(
 const { QUESTION_PAUSE_MS, RESULT_PAUSE_MS } = await import("../../src/voice/oneThing.ts");
 const results = await import("../../src/voice/results.ts");
 const { heldTag, tagLine, takeUnheard, heldLines, withHeard, withSentence, withWhole, NO_RESULTS } = results;
-const { ANY_RESULT_TAG, OPEN_RESULT_TAG, outdatedNames, resultMarks, withExpired, withOpened, withOutdated } = results;
+const { ANY_RESULT_TAG, hideResultTags, OPEN_RESULT_TAG, outdatedNames, resultMarks, withExpired, withOpened, withOutdated } = results;
 const { shortId } = await import("../../src/voice/inbox/capture.ts");
 const { chatReplyText } = await import("../../src/voice/chatText.ts");
 const { withCanvas } = await import("../../src/voice/brief.ts");
@@ -271,6 +271,11 @@ test("a result counts as told only once all of it has played", () => {
   assert.equal(state.results.length, 0);
 });
 
+test("one cut in the middle of its first sentence counts as begun: the brain doesn't tell it again as if it were new", () => {
+  const state = results.withBegun(written(NO_RESULTS, "r1#1", "Sarah: one decision."), "r1#1");
+  assert.match(takeUnheard(state, [], 1).lines[0], /^result \S+, only its start was heard: Sarah: one decision\./);
+});
+
 test("two results that end on the same words are never taken for each other", () => {
   let state = written(NO_RESULTS, "r1#1", "Sarah: one decision.", "Is that okay?");
   state = written(state, "r2#1", "Mira: a new time.", "Is that okay?");
@@ -418,7 +423,7 @@ test("each result of a reply has its own mark; none is shown, or said while stil
   const two = "[new topic] [result: one] Sarah: a. [new topic] [about: card] [result: two] Mira: b.";
   assert.deepEqual([...resultMarks(two, false, 0)], [[1, { key: "one" }], [2, { key: "two" }]]);
   assert.deepEqual([...resultMarks("[result: one] Sarah: a.", true, 0)], [[1, { key: "one" }]]);
-  assert.equal(chatReplyText("[outdated: one] [new topic] [result: two until=11:30] Mira: b."), "Mira: b.");
+  assert.equal(chatReplyText(hideResultTags("[outdated: one] [new topic] [result: two until=11:30] Mira: b.")), "Mira: b.");
   assert.equal("Okay. [outdated: one] Next.".replace(ANY_RESULT_TAG, " "), "Okay. Next.");
   assert.equal("Okay. [outdated: Mira: it is done. An".replace(OPEN_RESULT_TAG, ""), "Okay.");
 });

@@ -3,7 +3,7 @@
 // he sends names what he hasn't heard; and hanging up loses nothing.
 // Its own lalala (temp state, its own port, no T3) and a headless, muted Chrome with a silent microphone.
 // The player and its audio clock are the real ones; only the voice is a plain sound of a set length.
-// Run: node scripts/results-reach/page.browser.mjs   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
+// Run: node scripts/results-reach/page.browser.mjs [main|cut]   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -14,6 +14,8 @@ import { launchChrome, sleep, startServer } from "../v3/lib.mjs";
 const root = NodePath.resolve(import.meta.dirname, "../..");
 const SHOTS = process.env.LALALA_V3_SHOTS ?? "/tmp/lalala-v3-shots";
 const SENTENCE_S = 1.6;
+// "main" or "cut" runs half of it (a minute each), nothing all of it.
+const only = process.argv[2];
 const failures = [];
 const check = (ok, what) => {
   if (!ok) failures.push(what);
@@ -109,6 +111,7 @@ try {
   await until(`globalThis.__session?.active === true`, "the call", 30_000);
   await sleep(500);
 
+  if (only !== "cut") {
   console.log("\na result comes in before the answer to his words");
   await says("How is the harness?");
   await result("r1", "Sarah: one decision. It waits for the listener. Is that okay?");
@@ -264,6 +267,71 @@ try {
   await sleep(2_500);
   check(!(await heard()).includes("The rest is outdated by now.") && (await marks()).length === 0, "it never plays, and nothing stays marked");
 
+  }
+  if (only !== "main") {
+  console.log("\nonce he has begun to hear one, no way back into the talk (final review)");
+  // Every start of a sentence, also of one that is said again.
+  await page(`(() => { globalThis.__starts = []; const P = Object.getPrototypeOf(__session.player); const schedule = P.schedule;
+    P.schedule = function (samples, sentence, index) { if (index === 0) __starts.push(sentence.text); return schedule.call(this, samples, sentence, index); }; })()`);
+  const BARGE = `(() => { const s = __session; s.bargeIn("Tim kept talking", ""); s.inSpeech = false; s.turnVoiced = false; })()`;
+  const hears = (text, ms) =>
+    until(`__session.player.timeline[__session.player.cutAt()]?.text === ${JSON.stringify(text)} && __session.player.heardMs() > ${ms}`, text, 12_000);
+  /** He talks on after the cut: what starts from then on, the answer first. */
+  const afterCut = async (question, answer) => {
+    await page(`__starts.length = 0`);
+    const message = await says(question);
+    await answers(answer);
+    await until(`__heard.includes(${JSON.stringify(answer)})`, answer, 8_000);
+    await sleep(2_500);
+    return [await page(`__starts`), message];
+  };
+
+  await says("Go on one.");
+  await answers("Okay one.");
+  await row("alpha", "assistant_message", "[new topic] Alpha: first part. Second part of it. ", { streaming: true });
+  await hears("Alpha: first part.", 1_100);
+  await page(`(() => { const s = __session; s.holdAt = s.heldVoiceAt = performance.now(); s.player.hold(); s.timHasTheFloor = () => true; })()`);
+  await row("alpha", "assistant_message", "[new topic] Alpha: first part. Second part of it. Third part of alpha.");
+  await sleep(150);
+  await page(BARGE);
+  await page(`delete __session.timHasTheFloor`);
+  const [alpha, tag] = await afterCut("What about lunch?", "Lunch is at one.");
+  check(JSON.stringify(alpha) === JSON.stringify(["Lunch is at one."]), `a sentence that came in while he talked over it stays away too (${JSON.stringify(alpha)})`);
+  check(/only its start was heard "Alpha: first part\./.test(tag) && !tag.includes("[held:"), "and the brain is told its start was heard");
+
+  for (const [name, change] of [
+    ["Bravo", `__session.reopenMic(true)`],
+    ["Charlie", `(() => { __session.player.heardVoice = "other"; __session.player.switchVoice(); })()`],
+  ]) {
+    await says(`Go on ${name}.`);
+    await answers(`Okay ${name}.`);
+    await result(name, `${name}: first part. Then more.`);
+    await hears(`${name}: first part.`, 1_100);
+    await page(change);
+    await sleep(200);
+    await hears(`${name}: first part.`, 300);
+    await page(HOLD);
+    await page(BARGE);
+    const [starts] = await afterCut(`And after ${name}?`, `Nothing after ${name}.`);
+    check(JSON.stringify(starts) === JSON.stringify([`Nothing after ${name}.`]), `${name === "Bravo" ? "a new audio route" : "a voice switch"} doesn't make a heard start unheard (${JSON.stringify(starts)})`);
+  }
+
+  await says("Go on echo.");
+  await answers("Okay echo.");
+  await result("Echo", "[result: echo] Echo: first part. Echo goes on. Echo ends.");
+  await hears("Echo: first part.", 1_100);
+  await page(HOLD);
+  await row("echo-out", "assistant_message", "[outdated: echo]");
+  await sleep(100);
+  check(await page(`__session.player.holding`), "a cough has it on hold as the brain takes it back");
+  await sleep(3_500);
+  check(!(await heard()).includes("Echo goes on."), "it doesn't go on after the cough");
+  while ((await marks()).length > 0) {
+    await page(`document.querySelector("[data-v3-unread]").click()`);
+    await sleep(100);
+  }
+
+  }
   console.log("\nhanging up while one waits");
   await says("One more question.");
   await result("r3", "Sarah: the last test passed.");

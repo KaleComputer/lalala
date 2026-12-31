@@ -24,7 +24,7 @@ export type Result = {
   readonly at: number;
   /** Its sentences that haven't played. */
   readonly left: ReadonlyArray<string>;
-  /** Some of it played. */
+  /** He has begun to hear it: some of it played, if only half its first sentence. */
   readonly started: boolean;
   /** The brain finished writing it. */
   readonly whole: boolean;
@@ -55,6 +55,9 @@ const TAIL_KEPT_MS = 60 * 60_000;
 export const ANY_RESULT_TAG = /\s*\[(?:result|outdated|drop):[^\]]*\]\s*/gi;
 /** One still coming in at the end of a reply being written. */
 export const OPEN_RESULT_TAG = /\s*\[(?:result|outdated|drop):[^\]]*$/i;
+/** For the chat: they go as `[heard]` does (chatText.ts, which the server loads too, takes that one out). */
+export const hideResultTags = (text: string): string =>
+  text.replace(/\[(?:result|outdated|drop):[^\]]*\]/gi, "[heard]");
 const RESULT_TAG = /\[result:\s*([^\]]*)\]/i;
 const OUTDATED_TAG = /\[(?:outdated|drop):\s*([^\]]*)\]/gi;
 const UNTIL = /\buntil\s*=\s*"?(\d{1,2}):(\d{2})"?/i;
@@ -377,6 +380,12 @@ export function readOutdated(rows: Iterable<ReplyRow>): void {
 
 export const noteResult = (id: string, reply: string, text: string, at: number, mark: ResultMark = {}) =>
   set(withSentence(state, { id, reply, text, at, ...mark }));
+/** He cut it off after he had begun to hear it. */
+export const withBegun = (state: Results, id: string): Results =>
+  state.results.some((result) => result.id === id && !result.started)
+    ? { ...state, results: state.results.map((r) => (r.id === id ? { ...r, started: true } : r)) }
+    : state;
+export const resultBegun = (id: string) => set(withBegun(state, id));
 export const resultWritten = (reply: string) => set(withWhole(state, reply));
 export const waitingLines = (waiting: ReadonlyArray<string>) => heldLines(state, waiting);
 
