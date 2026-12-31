@@ -473,6 +473,29 @@ export class SpeechPlayer {
     return this.timeline.findIndex(({ startAt, endAt }) => startAt === Infinity || endAt > now);
   }
 
+  /** What hasn't been heard to its end: by sentence, never by its words (two replies can end on the same question). */
+  private unsaid(): Set<QueuedSentence> {
+    const at = this.cutAt();
+    return new Set([
+      ...(at < 0 ? [] : this.timeline.slice(at).map(({ sentence }) => sentence)),
+      // Came in while the reply was on hold: never on the timeline.
+      ...(this.held ?? []).map(({ sentence }) => sentence),
+      ...this.queue,
+    ]);
+  }
+
+  /** The `[new topic]` parts it still has something to say of. */
+  get partsLeft(): ReadonlySet<string> {
+    return new Set([...this.unsaid()].flatMap(({ part }) => (part === undefined ? [] : [part])));
+  }
+
+  /** Nothing more of this part plays, also the sentence it is at; what comes after it does. On hold his voice decides. */
+  dropPart(part: string): void {
+    if (this.held !== null || !this.partsLeft.has(part)) return;
+    const rest = this.stop("outdated").filter((said) => said.part !== part);
+    for (const said of rest) this.speak(said.text, undefined, false, said.part);
+  }
+
   /** How long the sentence playing (or on hold) has been heard. */
   heardMs(): number {
     const span = this.timeline[this.cutAt()];
@@ -497,13 +520,7 @@ export class SpeechPlayer {
     const at = this.cutAt();
     // Nothing on the timeline yet: the sentence just begun. All of it over: nothing was cut there.
     const cut = this.timeline.length === 0 ? this.current : (this.timeline[at]?.text ?? null);
-    // By sentence, never by its words: two replies can end on the same question.
-    const unsaid = new Set<QueuedSentence>([
-      ...(at < 0 ? [] : this.timeline.slice(at).map(({ sentence }) => sentence)),
-      // Came in while the reply was on hold: never on the timeline.
-      ...(this.held ?? []).map(({ sentence }) => sentence),
-      ...this.queue,
-    ]);
+    const unsaid = this.unsaid();
     const unheard = [...unsaid].map(saidOf);
     this.stopCaptionSync();
     this.timeline = [];

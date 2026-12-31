@@ -47,7 +47,7 @@ import {
   warmImageUrl,
 } from "./imageCache";
 import Lightbox, { type LightboxPictures } from "./Lightbox";
-import { readResult, resultsLive, subscribeResults, unreadKind } from "../results";
+import { readOutdated, readResult, resultsLive, subscribeResults, unreadKind } from "../results";
 import { steerNow, useSteer } from "./steer";
 import { setReplyTo, showAgent, showCard, splitReply, useCalls, useFrameBridge, useSince } from "./stores";
 import {
@@ -147,6 +147,8 @@ export const Chat = memo(function Chat({
     [everyAsk, thread],
   );
   const since = useSince();
+  // Also outside a call: what the brain calls outdated isn't marked any more.
+  useEffect(() => readOutdated(brainRows), [brainRows]);
   const heldLong = heldMessage !== null && held.some((words) => !words.sent && !words.restored);
   const restoredActions = useMemo<RestoredActions>(
     () =>

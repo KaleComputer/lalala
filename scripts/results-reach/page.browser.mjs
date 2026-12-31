@@ -125,13 +125,14 @@ try {
   await sleep(300);
   await page(HOLD);
   await sleep(300);
-  await page(`(() => { const s = __session; s.bargeIn("Tim kept talking", ""); s.inSpeech = false; s.turnVoiced = false; })()`);
+  // His words are on their way from here on, so nothing plays before them (a busy computer sends them late).
+  await page(`(() => { const s = __session; s.bargeIn("Tim kept talking", ""); s.inSpeech = false; s.turnVoiced = false; s.topics.awaitAnswer(performance.now()); })()`);
   await sleep(100);
   check(times(await heard(), "Sarah: one decision.") === 1 && !(await heard()).includes("Is that okay?"), "only its first sentence counts as heard");
   check((await marks()).length === 1, "it stays marked");
   check((await page(`document.querySelector("[data-v3-unread]")?.textContent`)) === "Cut off", 'the chat says "Cut off"');
   const second = await says("Yeah, of course, that is fine. And what do Max and Karel need?");
-  check(/\[unheard: [^\]]*result, only its start was heard "Sarah: one decision\./.test(second) && !second.includes("[held:"), `the brain gets it back once, it waits no more (${JSON.stringify(second.slice(second.indexOf("[unheard"), second.indexOf("[canvas")))})`);
+  check(/\[unheard: [^\]]*result \S+, only its start was heard "Sarah: one decision\.[^\]]*NOT heard from here on: It waits for the listener\./.test(second) && !second.includes("[held:"), `the brain gets it back once, it waits no more (${JSON.stringify(second.slice(second.indexOf("[unheard"), second.indexOf("[canvas")))})`);
 
   console.log("\nthe next result comes in while he waits for that answer");
   await result("r2", "The email: it is due today.");
@@ -146,6 +147,19 @@ try {
   );
   await page(`document.querySelector("[data-v3-unread]")?.click()`);
   await until(`document.querySelectorAll("[data-v3-unread]").length === 0`, "a tap taking the mark off", 3_000);
+
+  console.log("\none the brain takes back while it plays");
+  await says("What else?");
+  await answers("One came in.");
+  await result("long", "[result: long-one] Tom: the first part. The second part. The third part.");
+  await until(`__session.player.timeline[__session.player.cutAt()]?.text === "The second part."`, "its second sentence", 12_000);
+  await says("That is settled already.");
+  await answers("[drop: long-one] Okay, settled.");
+  await until(`__heard.includes("Okay, settled.")`, "the answer", 8_000);
+  await sleep(2_500);
+  const taken = await heard();
+  check(taken.includes("Tom: the first part.") && !taken.includes("The third part."), `it stops at once and stays away (${JSON.stringify(taken.slice(-3))})`);
+  check((await marks()).length === 0, "and isn't marked");
 
   console.log("\na result behind an answer he has since followed up, in the same reply");
   await says("And the shares?");
@@ -202,6 +216,54 @@ try {
   await until(`__heard.includes("Then the third.")`, "the rest after the cough", 12_000);
   check(times(await heard(), "Mira: the first.") === 1 && times(await heard(), "Then the second.") === 1, "a cough holds it, and it goes on; nothing twice");
 
+  console.log("\nresults that are outdated by the time he could hear them");
+  await sleep(100);
+  await says("What is new?");
+  const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+  await result("old", "[result: ready-time] Mira: ready at eleven.");
+  await result("colour", "[result: button-colour] Sarah: should the button be blue?");
+  await result("true", "[result: posters] Mira: the posters are better.");
+  await result("past", `[result: call-karel until=${clock(Date.now() - 120_000)}] Tom: call Karel now.`);
+  await result("new", "[result: ready-time] Mira: ready at twelve.");
+  await sleep(300);
+  const waiting = await marks();
+  check(waiting.length === 3 && !waiting.includes("Mira: ready at eleven.") && !waiting.includes("Tom: call Karel now."), `the replaced one and the one whose time passed don't wait (${JSON.stringify(waiting)})`);
+  // He decided it on Telegram: no tag of the page rides on that message, the brain's reply says it.
+  await row("telegram", "user_message", "[telegram] make the button blue");
+  await answers("[outdated: button-colour] Blue it is.");
+  await until(`__heard.includes("Mira: ready at twelve.")`, "the newest result", 20_000);
+  await sleep(1_500);
+  const after = await heard();
+  const said4 = after.slice(after.indexOf("Blue it is."));
+  check(JSON.stringify(said4) === JSON.stringify(["Blue it is.", "Mira: the posters are better.", "Mira: ready at twelve."]), `only what is still true plays, in order: ${JSON.stringify(said4)}`);
+  check((await marks()).length === 0, "nothing stays marked");
+  check(!/\[(result|outdated)/.test(await page(`document.querySelector("[data-v3-chat]").innerText`)), "the chat shows no tag");
+  const told = await says("Thanks, what else?");
+  check(/\[unheard: [^\]]*result call-karel, its time passed "Tom: call Karel now\."/.test(told), "the brain is told whose time passed");
+  await answers("Nothing else.");
+
+  console.log("\nthe rest of a result cut off by an outside message, outdated before it plays");
+  await says("And then?");
+  await answers("Wait.");
+  await until(`__heard.includes("Wait.")`, "the answer", 8_000);
+  run += 1;
+  const half = `run${run}`;
+  await row("half", "assistant_message", "[new topic] [result: rest] Mira: the start is here. The rest is", { runId: half, cut: true });
+  await until(`__heard.includes("Mira: the start is here.")`, "its first sentence", 8_000);
+  await row("note", "notification", "", { runId: half, trigger: { kind: "delegated", threadId: "t", outcome: "completed", lead: "x" } });
+  await page(`__session.speak("Something else.", true)`);
+  await page(`__session.topics.awaitAnswer(performance.now())`);
+  await page(`import("/src/voice/results.ts").then((r) => globalThis.__results = r)`);
+  await row("again", "assistant_message", "[new topic] [result: rest] Mira: the start is here. The rest is outdated by now.", { runId: half });
+  await sleep(300);
+  const rest = await page(`__results.waitingLines(__session.waitingTopics)`);
+  check(rest.length === 1 && rest[0].startsWith("result rest"), `the rest waits for the answer and keeps its name (${JSON.stringify(rest)})`);
+  await says("I know the rest.");
+  await answers("[outdated: rest] Good.");
+  await until(`__heard.includes("Good.")`, "the answer", 8_000);
+  await sleep(2_500);
+  check(!(await heard()).includes("The rest is outdated by now.") && (await marks()).length === 0, "it never plays, and nothing stays marked");
+
   console.log("\nhanging up while one waits");
   await says("One more question.");
   await result("r3", "Sarah: the last test passed.");
@@ -221,7 +283,7 @@ try {
   await chrome.click("[data-v3-composer] .v3-send");
   await until(`__sent.length > ${count}`, "the typed words");
   const typed = (await page(`__sent`)).at(-1).text;
-  check(/\[unheard: the user has NOT heard [^\]]*result "Sarah: the last test passed\."/.test(typed), `the typed message names it (${JSON.stringify(typed.slice(typed.indexOf("[unheard"), typed.indexOf("[canvas")))})`);
+  check(/\[unheard: the user has NOT heard [^\]]*result \S+ "Sarah: the last test passed\."/.test(typed), `the typed message names it (${JSON.stringify(typed.slice(typed.indexOf("[unheard"), typed.indexOf("[canvas")))})`);
   if ((await marks()).length > 0) await chrome.click("[data-v3-unread]");
   await sleep(200);
   check((await marks()).length === 0, "a tap marks it as read");

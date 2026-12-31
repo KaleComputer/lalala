@@ -16,6 +16,9 @@ const { TopicHold, unheardLines, MAX_FALSE_STARTS } = await import(
 const { QUESTION_PAUSE_MS, RESULT_PAUSE_MS } = await import("../../src/voice/oneThing.ts");
 const results = await import("../../src/voice/results.ts");
 const { heldTag, tagLine, takeUnheard, heldLines, withHeard, withSentence, withWhole, NO_RESULTS } = results;
+const { ANY_RESULT_TAG, OPEN_RESULT_TAG, outdatedNames, resultMarks, withExpired, withOpened, withOutdated } = results;
+const { shortId } = await import("../../src/voice/inbox/capture.ts");
+const { chatReplyText } = await import("../../src/voice/chatText.ts");
 const { withCanvas } = await import("../../src/voice/brief.ts");
 const { chatUserText } = await import("../../src/voice/chatText.ts");
 
@@ -208,6 +211,27 @@ test("what he cut plays before the results after it, and its later sentences sta
   assert.deepEqual(hold.next(false, 10_000).map(({ text }) => text), ["a2", "a3"]);
 });
 
+test("what still comes of a result after his next words waits for the answer to them", () => {
+  const hold = new TopicHold();
+  assert.equal(hold.hold(part("a", "a1"), false, 0), false);
+  hold.awaitAnswer(5_000);
+  assert.equal(hold.hold(part("a", "a2"), false, 6_000), true);
+  hold.answered();
+  assert.deepEqual(hold.next(false, 20_000).map(({ text }) => text), ["a2"]);
+});
+
+test("what still comes of the result he was hearing goes before the next one", () => {
+  const hold = new TopicHold();
+  hold.hold(part("a", "a1"), false, 0);
+  hold.hold(part("b", "b1"), true, 100);
+  hold.awaitAnswer(5_000);
+  hold.hold(part("a", "a2"), true, 6_000);
+  hold.hold(part("a", "a3"), true, 6_100);
+  assert.deepEqual(hold.parts, ["a", "b"]);
+  hold.answered();
+  assert.deepEqual(hold.next(false, 20_000).map(({ text }) => text), ["a2", "a3"]);
+});
+
 test("\"stop\" or \"not now\" turns held results away and says which; reading one in the chat does too", () => {
   const hold = new TopicHold();
   hold.hold(part("a"), true, 0);
@@ -242,7 +266,7 @@ test("a result counts as told only once all of it has played", () => {
   let state = written(NO_RESULTS, "r1#1", "Sarah: it works.", "Do you want it?");
   state = withHeard(state, [{ text: "Sarah: it works.", part: "r1#1" }]);
   assert.equal(state.results.length, 1);
-  assert.deepEqual(heldLines(state, ["r1#1"]), ["result, only its start was heard: Sarah: it works. Do you want it?"]);
+  assert.deepEqual(heldLines(state, ["r1#1"]), [`result ${shortId("r1#1")}, only its start was heard: Sarah: it works. Do you want it? NOT heard from here on: Do you want it?`]);
   state = withHeard(state, [{ text: "Do you want it?", part: "r1#1" }]);
   assert.equal(state.results.length, 0);
 });
@@ -262,9 +286,9 @@ test("the message names every result that hasn't reached him, waiting or lost, a
   state = written(state, "r3#1", "The email is due today.");
   const first = takeUnheard(state, ["r1#1", "r2#1"], 1_000);
   const text = withCanvas("Okay, next.", first.lines, [], heldLines(first.state, ["r1#1", "r2#1"]));
-  assert.ok(text.includes('[unheard: the user has NOT heard result "The email is due today."]\n'), text);
+  assert.ok(text.includes(`[unheard: the user has NOT heard result ${shortId("r3#1")} "The email is due today."]\n`), text);
   assert.ok(
-    text.includes('[held: 2 results the user has NOT heard yet, the app plays them at the next pause: result "Sarah: one decision." · result "Mira: done really."]\n'),
+    text.includes(`[held: 2 results the user has NOT heard yet, the app plays them at the next pause: result ${shortId("r1#1")} "Sarah: one decision." · result ${shortId("r2#1")} "Mira: done really."]\n`),
     text,
   );
   assert.equal(chatUserText(text), "Okay, next.", "the chat shows only his words");
@@ -274,13 +298,127 @@ test("the message names every result that hasn't reached him, waiting or lost, a
 
 test("after a hang-up the next message, typed too, names what was left", () => {
   const state = { ...written(NO_RESULTS, "r1#1", "Sarah: one decision."), tails: [{ line: "The rest of an answer.", at: 500 }] };
-  assert.deepEqual(takeUnheard(state, null, 1_000).lines, ["The rest of an answer.", "result: Sarah: one decision."]);
+  assert.deepEqual(takeUnheard(state, null, 1_000).lines, ["The rest of an answer.", `result ${shortId("r1#1")}: Sarah: one decision.`]);
   assert.deepEqual(takeUnheard({ ...state, results: [] }, null, 500 + 2 * 3_600_000).lines, [], "an old answer's rest is no news");
 });
 
 test("nothing is left out without a word", () => {
   assert.equal(heldTag([]), "");
-  assert.match(heldTag(Array.from({ length: 8 }, (_, i) => `result: r${i}`)), /^\[held: 8 results .* · and 2 more\]\n$/);
+  assert.match(heldTag(Array.from({ length: 8 }, (_, i) => `result r${i}: text`)), /^\[held: 8 results .* · and 2 more\]\n$/);
   assert.deepEqual(unheardLines([["a"], ["b"], ["c"], ["d"], ["e"], ["f"]]), ["(2 more before these)", "c", "d", "e", "f"]);
   assert.equal(tagLine("Step two: open [it]."), '"Step two: open it."');
+});
+
+// Outdated results never play (Tim, 14 Dec and again 31 Dec), and only a given reason makes one outdated:
+// from 14 to 31 Dec any newer answer did, and results that were still true were lost with the old ones.
+/** A result written at `at` (minutes), as the engine takes it in. */
+const waits = (state, id, minute, text, mark = {}) => {
+  const reply = id.split("#")[0];
+  const opened = withOpened(state, { id, reply, at: minute * 60_000, ...mark });
+  if (opened.gone.includes(id)) return opened;
+  return { ...opened, state: withWhole(withSentence(opened.state, { id, reply, text, at: minute * 60_000 }), reply) };
+};
+const ids = (state) => state.results.map(({ id }) => id);
+
+test("a newer result of the same name replaces the waiting one; another one of the same person stays", () => {
+  let { state } = waits(NO_RESULTS, "a#1", 1, "Mira: ready by 11:30.", { key: "ready-time" });
+  ({ state } = waits(state, "b#1", 2, "Mira: the pictures are serverless.", { key: "pictures" }));
+  ({ state } = waits(state, "c#1", 3, "Mira: a third thing without a name."));
+  const newer = waits(state, "d#1", 4, "Mira: ready by 12:30.", { key: "ready-time" });
+  assert.deepEqual(newer.gone, ["a#1"]);
+  assert.deepEqual(ids(newer.state), ["b#1", "c#1", "d#1"]);
+  // The older one arriving late doesn't push the newer out.
+  assert.deepEqual(waits(newer.state, "late#1", 3.5, "Mira: ready by noon.", { key: "ready-time" }).gone, ["late#1"]);
+  // One cut off and written again is the same result.
+  assert.deepEqual(withOpened(newer.state, { id: "d#1", reply: "again", at: 5 * 60_000, key: "ready-time" }).gone, []);
+});
+
+test("a newer answer alone never makes a result outdated", () => {
+  const { state } = waits(NO_RESULTS, "a#1", 1, "Sarah: one decision.", { key: "wait-half-second" });
+  assert.deepEqual(withOutdated(state, { id: "answer", at: 9e9, names: outdatedNames("Good, Sarah: one decision was made elsewhere.") }).gone, []);
+});
+
+test("the brain says a result is settled: by its name, the name the tag shows, or its first words", () => {
+  let { state } = waits(NO_RESULTS, "a#1", 1, "Sarah: may Kale wait half a second?", { key: "wait-half-second" });
+  ({ state } = waits(state, "b#1", 2, "Mira: the next version, checked by noon."));
+  ({ state } = waits(state, "c#1", 3, "Mira: the pictures are serverless."));
+  const said = (text, at = 5 * 60_000, id = "x") => withOutdated(state, { id, at, names: outdatedNames(text) }).gone;
+  assert.deepEqual(said("[outdated: wait-half-second] Okay, half a second it is."), ["a#1"]);
+  assert.deepEqual(said("[outdated: Wait half second] ..."), ["a#1"]);
+  assert.deepEqual(said(`[outdated: ${shortId("b#1")}]`), ["b#1"]);
+  assert.deepEqual(said('[drop: "Mira: the next version"]'), ["b#1"]);
+  assert.deepEqual(said('[outdated: "Mira: the next version, checked…"]'), ["b#1"]);
+  assert.deepEqual(said(`[outdated: wait-half-second, ${shortId("c#1")}]`), ["a#1", "c#1"]);
+  assert.deepEqual(said("[outdated: Mira:] [outdated: something-else]"), [], "a person's name fits several: nothing is dropped");
+  assert.deepEqual(said("[outdated: wait-half-second]", 30_000), [], "written before the result: about an older one");
+  assert.deepEqual(said("[outdated: wait-half-second]", 60_000, "a"), [], "never the result of the same reply");
+});
+
+test("first words that fit two results drop neither, and a comma in them splits nothing", () => {
+  let { state } = waits(NO_RESULTS, "a#1", 1, "Sarah: the tests passed, the build is green.");
+  ({ state } = waits(state, "b#1", 2, "Sarah: the tests passed on the phone."));
+  const said = (name) => withOutdated(state, { id: "x", at: 9e9, names: [name] }).gone;
+  assert.deepEqual(said("Sarah: the tests passed, the build is green."), ["a#1"]);
+  assert.deepEqual(said("Sarah: the tests passed"), []);
+  // The tag stays in the thread and is read again and again: once the first has played, it means the other no more.
+  const tag = { id: "x", at: 9e9, names: ["Sarah: the tests passed"] };
+  let read = withOutdated(state, tag).state;
+  read = withHeard(read, [{ text: "Sarah: the tests passed, the build is green.", part: "a#1" }]);
+  assert.deepEqual(withOutdated(read, tag).gone, []);
+  assert.deepEqual(ids(read), ["b#1"]);
+});
+
+test("a word in quoted first words is never taken for another result's name", () => {
+  let { state } = waits(NO_RESULTS, "a#1", 1, "Karel wrote back.", { key: "email" });
+  ({ state } = waits(state, "b#1", 2, "Tom: three things are open, email, contract and shares."));
+  const tag = { id: "x", at: 9e9, names: ['"Tom: three things are open, email, contract"'] };
+  const first = withOutdated(state, tag);
+  assert.deepEqual(first.gone, ["b#1"]);
+  assert.deepEqual(withOutdated(first.state, tag).gone, []);
+  assert.deepEqual(withOutdated(state, { ...tag, names: ["Tom: three things are open, email"] }).gone, ["b#1"]);
+  assert.deepEqual(withOutdated(state, { ...tag, names: ["email, contract"] }).gone, ["a#1"], "unquoted single words are a list");
+});
+
+test("a reply written again never replaces the half it goes on from", () => {
+  const { state } = waits(NO_RESULTS, "half#1", 1, "Mira: one. Two.", { key: "c" });
+  const again = { id: "again#1", reply: "again", at: 120_000, key: "c" };
+  assert.deepEqual(withOpened(state, again, ["half"]).gone, []);
+  assert.deepEqual(withOpened(state, again).gone, ["half#1"], "a newer result of that name does");
+});
+
+test("a name works however it is written, and an older result is outdated also once the newer was heard", () => {
+  let { state } = waits(NO_RESULTS, "a#1", 2, "Mira: ready by noon.", resultMarks("[new topic] [result: ready, time] x", false, 0).get(1));
+  assert.match(tagLine(heldLines(state, ["a#1"])[0]), /^result ready-time "/);
+  assert.deepEqual(withOutdated(state, { id: "x", at: 9e9, names: ["ready-time"] }).gone, ["a#1"]);
+  state = withHeard(state, [{ text: "Mira: ready by noon.", part: "a#1" }]);
+  assert.deepEqual(ids(state), []);
+  assert.deepEqual(waits(state, "late#1", 1, "Mira: ready by eleven.", { key: "ready-time" }).gone, ["late#1"]);
+  assert.deepEqual(ids(waits(state, "b#1", 3, "Mira: ready by one.", { key: "ready-time" }).state), ["b#1"]);
+});
+
+test("a result with a time goes once it has passed, and the brain is told", () => {
+  const at = new Date(2026, 11, 31, 11, 5).getTime();
+  const marks = resultMarks("[new topic] [result: call-karel until=11:30] Tom: call Karel before 11:30.", false, at);
+  const until = new Date(2026, 11, 31, 11, 30).getTime();
+  assert.deepEqual(marks.get(1), { key: "call-karel", until });
+  const { state } = waits(NO_RESULTS, "a#1", at / 60_000, "Tom: call Karel before 11:30.", marks.get(1));
+  assert.deepEqual(withExpired(state, until - 1).gone, []);
+  const late = withExpired(state, until);
+  assert.deepEqual(late.gone, ["a#1"]);
+  assert.deepEqual(takeUnheard(late.state, [], until + 1).lines.map(tagLine), ['result call-karel, its time passed "Tom: call Karel before 11:30."']);
+  const night = new Date(2026, 11, 31, 23, 50).getTime();
+  assert.equal(resultMarks("[new topic] [result: x until=0:10] Hi.", false, night).get(1).until, night + 20 * 60_000);
+  const morning = new Date(2026, 11, 31, 10, 0).getTime();
+  assert.equal(resultMarks("[new topic] [result: x until=23:30] Hi.", false, morning).get(1).until, morning + 13.5 * 3_600_000, "tonight, not yesterday");
+  assert.equal(resultMarks("[new topic] [result: x until=0:43] Hi.", false, morning).get(1).until, morning + (14 * 60 + 43) * 60_000, "the coming night");
+  assert.equal(resultMarks("[new topic] [result: x until=9:58] Hi.", false, morning).get(1).until, morning - 2 * 60_000, "just passed");
+});
+
+test("each result of a reply has its own mark; none is shown, or said while still coming in", () => {
+  const two = "[new topic] [result: one] Sarah: a. [new topic] [about: card] [result: two] Mira: b.";
+  assert.deepEqual([...resultMarks(two, false, 0)], [[1, { key: "one" }], [2, { key: "two" }]]);
+  assert.deepEqual([...resultMarks("[result: one] Sarah: a.", true, 0)], [[1, { key: "one" }]]);
+  assert.equal(chatReplyText("[outdated: one] [new topic] [result: two until=11:30] Mira: b."), "Mira: b.");
+  assert.equal("Okay. [outdated: one] Next.".replace(ANY_RESULT_TAG, " "), "Okay. Next.");
+  assert.equal("Okay. [outdated: Mira: it is done. An".replace(OPEN_RESULT_TAG, ""), "Okay.");
 });

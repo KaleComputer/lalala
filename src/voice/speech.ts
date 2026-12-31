@@ -41,7 +41,7 @@ import {
 } from "./speechText";
 import { asksForUpdates, QUESTION_PAUSE_MS, RESULT_PAUSE_MS } from "./oneThing";
 import type { Said } from "./heardEvent";
-import { keepTails } from "./results";
+import { expireResults, keepTails } from "./results";
 import { heldReply, TOPIC_GAP_MS, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
 import { VoiceComb } from "./voiceComb";
 import { micDeviceId, subscribeSettings, syncedSettings } from "./settingsStore";
@@ -1195,10 +1195,15 @@ export class VoiceSession {
   }
 
   /**
-   * This `[new topic]` part waits, or was cut off for good: what a restart of its reply adds goes to it.
+   * This `[new topic]` part waits, still plays, or was cut off for good: what a restart of its reply adds
+   * goes to it.
    */
   knows(part: string): boolean {
-    return this.cutParts.has(part) || this.topics.parts.includes(part);
+    return (
+      this.cutParts.has(part) ||
+      this.topics.parts.includes(part) ||
+      this.player?.partsLeft.has(part) === true
+    );
   }
 
   /** The `[new topic]` parts that wait to play, in order: Tim has not heard them (or only their start). */
@@ -1214,11 +1219,17 @@ export class VoiceSession {
     return [...new Set([...this.topics.parts, ...(playing ? this.onAir.map(({ part }) => part) : [])])];
   }
 
-  /** Tim read these parts in the chat: they don't play any more. */
-  dropTopics(parts: ReadonlyArray<string>): void {
+  /** This part stays unsaid from here on. */
+  wasDropped(part: string): boolean {
+    return this.cutParts.has(part);
+  }
+
+  /** Tim read these parts in the chat, or they are outdated: they don't play any more. */
+  dropTopics(parts: ReadonlyArray<string>, stopPlaying = false): void {
     for (const part of parts) {
       this.cutParts.add(part);
       this.topics.drop(part);
+      if (stopPlaying) this.player?.dropPart(part);
     }
   }
 
@@ -1255,6 +1266,8 @@ export class VoiceSession {
 
   /** Plays the next held topic when its time has come (every frame). */
   private releaseTopic(player: SpeechPlayer, now: number): void {
+    // One whose time has passed is dropped (results.ts tells the engine, and that this session).
+    if (this.topics.count > 0) expireResults();
     const topic = this.topics.next(this.topicBusy(now), now);
     if (topic.length === 0) return;
     voiceLog("voice", "topic.released", { text: topic[0]?.text, held: this.topics.count });
@@ -1348,7 +1361,7 @@ export class VoiceSession {
       // Something of it played before the sentence he cut: that was heard.
       const heard =
         whole.length > left.length ? Number.POSITIVE_INFINITY : left[0] === spoken[0] ? (heardMs ?? 0) : 0;
-      const back = heardMs !== null && this.topics.giveBack(rest, heard);
+      const back = heardMs !== null && !this.cutParts.has(part) && this.topics.giveBack(rest, heard);
       if (!back) this.cutParts.add(part);
       voiceLog("voice", back ? "topic.back" : "topic.cut", { text: rest[0]?.text, held: this.topics.count });
     }

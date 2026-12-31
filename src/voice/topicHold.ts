@@ -39,6 +39,8 @@ export class TopicHold {
   private busyAt = Number.NEGATIVE_INFINITY;
   /** The part playing now: its later sentences follow it straight away. */
   private playing: string | null = null;
+  /** The part that played before the user's words: what still comes of it goes before the others held. */
+  private halfway: string | null = null;
   /** Quiet needed after a question and after another topic (labs "One thing at a time": oneThing.ts). */
   private pauses = { question: TOPIC_GAP_MS, result: TOPIC_GAP_MS };
   /** What was said last: after a question the user gets time to answer it. */
@@ -63,10 +65,11 @@ export class TopicHold {
     this.awaitingSince = now;
     this.wanted = asksForWaiting;
     this.last = "answer";
+    // What still comes of the topic before their words waits too: the answer goes first.
+    this.pause();
     if (!drop) return [];
     const dropped = this.parts;
     this.held = [];
-    this.playing = null;
     return dropped;
   }
 
@@ -79,6 +82,7 @@ export class TopicHold {
 
   /** The part playing now doesn't go straight on: what else of it comes waits. */
   pause(): void {
+    this.halfway = this.playing ?? this.halfway;
     this.playing = null;
   }
 
@@ -118,7 +122,8 @@ export class TopicHold {
     if (this.held.length > 0 || busy || this.awaiting(now) || !this.quiet(sentence.part, now)) {
       // With the rest of its part: another result may have come in since (a part still being written).
       const last = this.held.findLastIndex(({ part }) => part === sentence.part);
-      this.held.splice(last < 0 ? this.held.length : last + 1, 0, sentence);
+      const end = sentence.part === this.halfway ? 0 : this.held.length;
+      this.held.splice(last < 0 ? end : last + 1, 0, sentence);
       return true;
     }
     this.playing = sentence.part;
@@ -167,6 +172,7 @@ export class TopicHold {
     this.held = [];
     this.awaitingSince = null;
     this.playing = null;
+    this.halfway = null;
     this.last = "answer";
     this.wanted = false;
     this.returns.clear();

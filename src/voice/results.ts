@@ -1,11 +1,17 @@
 /**
  * Which results from outside (`[new topic]` parts the brain wrote during a call) have NOT reached the
  * user: the one place that knows (Tim, 31 Dec: "then you say you told me, you did not tell me").
- * A result leaves when every sentence of it played to the end (player.ts's HEARD_SAID_EVENT) or the user
- * read it in the chat; never because it was written, held, cut off, or because the call ended. The
- * chat marks what is here (v3/Chat.tsx), and the messages' tags name it to the brain (brief.ts).
- * Kept in localStorage, so a reload or a hang-up loses nothing.
+ * A result leaves when every sentence of it played to the end (player.ts's HEARD_SAID_EVENT), the user
+ * read it in the chat, or it is outdated; never because it was written, held, cut off, or because the
+ * call ended. The chat marks what is here (v3/Chat.tsx), and the messages' tags name it to the brain
+ * (brief.ts). Kept in localStorage, so a reload or a hang-up loses nothing.
+ *
+ * Outdated takes a reason somebody gave (Tim, 14 and 31 Dec), never just that something newer was written:
+ * - `[new topic] [result: harness-time] …`: a newer result with the same name replaces the waiting one;
+ * - `[outdated: harness-time]` in any later reply: the brain says it is settled, answered or not wanted;
+ * - `[result: harness-time until=11:30]`: that time has passed.
  */
+import { shortId } from "./inbox/capture";
 import { HEARD_SAID_EVENT, type Said } from "./heardEvent";
 import { opening } from "./topicHold";
 
@@ -24,6 +30,10 @@ export type Result = {
   readonly whole: boolean;
   /** The brain was told it won't play by itself any more. */
   readonly told: boolean;
+  /** What the brain calls it: a newer result of that name replaces it. */
+  readonly key?: string;
+  /** From then on it is outdated. */
+  readonly until?: number;
 };
 
 type Tail = { readonly line: string; readonly at: number };
@@ -31,23 +41,156 @@ export type Results = {
   readonly results: ReadonlyArray<Result>;
   /** What a call that ended left unheard of the brain's answers. */
   readonly tails: ReadonlyArray<Tail>;
+  /** When the newest result of each name was written, heard or not. */
+  readonly names?: Readonly<Record<string, number>>;
+  /** The `[outdated: …]` tags read so far (reply id and number). */
+  readonly read?: ReadonlyArray<string>;
 };
 
 export const NO_RESULTS: Results = { results: [], tails: [] };
 const MAX_KEPT = 60;
 const TAIL_KEPT_MS = 60 * 60_000;
 
+/** `[result: <name> until=HH:MM]` and `[outdated: <name>]` (or `[drop: <name>]`): never shown, never said. */
+export const ANY_RESULT_TAG = /\s*\[(?:result|outdated|drop):[^\]]*\]\s*/gi;
+/** One still coming in at the end of a reply being written. */
+export const OPEN_RESULT_TAG = /\s*\[(?:result|outdated|drop):[^\]]*$/i;
+const RESULT_TAG = /\[result:\s*([^\]]*)\]/i;
+const OUTDATED_TAG = /\[(?:outdated|drop):\s*([^\]]*)\]/gi;
+const UNTIL = /\buntil\s*=\s*"?(\d{1,2}):(\d{2})"?/i;
+const DAY_MS = 24 * 60 * 60_000;
+// A time further back than this when it was written means tomorrow's: when unsure, the result plays.
+const PASSED_MAX_MS = 2 * 60 * 60_000;
+
+export type ResultMark = { readonly key?: string; readonly until?: number };
+const plain = (name: string) => name.toLowerCase().replace(/["'`“”‘’…]/g, "").replace(/\s+/g, " ").trim();
+// As the tags write it: what ends or splits one there is a space here.
+const keyOf = (name: string) => plain(name.replace(/[:,·[\]]/g, " ")).replace(/ /g, "-");
+
+/**
+ * What the brain says about each `[new topic]` part of a reply written at `at`, by the part's number
+ * (from 1). `forced`: the reply came without the marker and counts as one (outsideRuns).
+ */
+export function resultMarks(text: string, forced: boolean, at: number): ReadonlyMap<number, ResultMark> {
+  const marks = new Map<number, ResultMark>();
+  text.split(/\[new topic\]/i).forEach((part, index) => {
+    const body = RESULT_TAG.exec(part)?.[1];
+    const number = forced ? index + 1 : index;
+    if (body === undefined || number === 0) return;
+    const key = keyOf(body.replace(UNTIL, " "));
+    const clock = UNTIL.exec(body);
+    let until: number | undefined;
+    if (clock !== null) {
+      const day = new Date(at);
+      until = day.setHours(Number(clock[1]), Number(clock[2]), 0, 0);
+      if (at - until > PASSED_MAX_MS) until += DAY_MS;
+    }
+    marks.set(number, { ...(key === "" ? {} : { key }), ...(until === undefined ? {} : { until }) });
+  });
+  return marks;
+}
+
+/** The names in a reply's `[outdated: …]` tags. */
+export const outdatedNames = (text: string): string[] =>
+  [...text.matchAll(OUTDATED_TAG)].map((match) => match[1] ?? "").filter((name) => name.trim() !== "");
+
+// Fewer letters of an opening could fit another result ("Mira: ").
+const OPENING_MIN = 12;
+/** The results `[outdated: …]` means by name: one, or a list of names without spaces (quoted, it is first words). */
+function byName(results: ReadonlyArray<Result>, name: string): ReadonlyArray<Result> {
+  const list = name.split(/[,·]/).map((part) => part.trim());
+  const isList = !/["“”]/.test(name) && list.every((part) => /^[^\s:]+$/.test(part));
+  const keys = [name, ...(isList ? list : [])].map(keyOf);
+  return results.filter((result) => keys.includes(result.key ?? shortId(result.id)));
+}
+/** The one it means by its first words; words that fit more than one mean none. */
+function byFirstWords(results: ReadonlyArray<Result>, name: string): ReadonlyArray<Result> {
+  const said = plain(name);
+  const fit = said.length < OPENING_MIN ? [] : results.filter(({ text, left }) => plain(text).startsWith(said) || plain(left.join(" ")).startsWith(said));
+  return fit.length === 1 ? fit : [];
+}
+
+/** The state without the results that `gone` names, and their ids. */
+export type Dropped = { readonly state: Results; readonly gone: ReadonlyArray<string> };
+const without = (state: Results, gone: ReadonlyArray<string>): Dropped =>
+  gone.length === 0
+    ? { state, gone }
+    : { state: { ...state, results: state.results.filter(({ id }) => !gone.includes(id)) }, gone };
+
+/** A result begins: the older one of its name that he hasn't heard is outdated (or this, if it is the older). */
+export function withOpened(
+  state: Results,
+  opened: { readonly id: string; readonly reply: string; readonly at: number } & ResultMark,
+  /** Replies cut off that this one writes again: it goes on after them, so it replaces none of them. */
+  rewrites: ReadonlyArray<string> = [],
+): Dropped {
+  if (state.results.some(({ id }) => id === opened.id)) return { state, gone: [] };
+  const { key } = opened;
+  if (key !== undefined && (state.names?.[key] ?? 0) > opened.at) return { state, gone: [opened.id] };
+  const same =
+    key === undefined
+      ? []
+      : state.results.filter(
+          (old) => old.key === key && old.reply !== opened.reply && !rewrites.includes(old.reply),
+        );
+  const next = without(state, same.map(({ id }) => id));
+  const result: Result = { ...opened, text: "", left: [], started: false, whole: false, told: false };
+  const names =
+    key === undefined
+      ? state.names
+      : Object.fromEntries([...Object.entries(state.names ?? {}).filter(([name]) => name !== key), [key, opened.at]].slice(-MAX_KEPT));
+  return {
+    ...next,
+    state: {
+      ...next.state,
+      results: [...next.state.results, result].slice(-MAX_KEPT),
+      ...(names === undefined ? {} : { names }),
+    },
+  };
+}
+
+/** The brain called these outdated in a reply written at `at`: only results from before it. */
+export function withOutdated(
+  state: Results,
+  reply: { readonly id: string; readonly at: number; readonly names: ReadonlyArray<string> },
+): Dropped {
+  const older = state.results.filter((result) => result.reply !== reply.id && result.at <= reply.at);
+  const gone = new Set<string>();
+  const read = [...(state.read ?? [])];
+  reply.names.forEach((name, index) => {
+    const known = byName(older, name);
+    // First words are looked at once: read again after one of two that fit has played, they would fit the other.
+    const tag = `${reply.id}#${index}`;
+    const found = known.length > 0 || read.includes(tag) ? known : byFirstWords(older, name);
+    if (!read.includes(tag)) read.push(tag);
+    for (const { id } of found) gone.add(id);
+  });
+  const next = without(state, [...gone]);
+  if (read.length === (state.read?.length ?? 0)) return next;
+  return { ...next, state: { ...next.state, read: read.slice(-MAX_KEPT) } };
+}
+
+/** Results whose time has passed: the brain is told, since it only gave the time. */
+export function withExpired(state: Results, now: number): Dropped {
+  const late = state.results.filter(({ until }) => until !== undefined && until <= now);
+  const next = without(state, late.map(({ id }) => id));
+  const tails = late
+    .filter(({ text, told }) => text !== "" && !told)
+    .map((result) => ({ line: line(result, ", its time passed"), at: now }));
+  return tails.length === 0 ? next : { ...next, state: { ...next.state, tails: [...state.tails, ...tails] } };
+}
+
 /** A sentence of a result, as it will be said, or kept from playing: unheard until it has played. */
 export function withSentence(
   state: Results,
-  sentence: { readonly id: string; readonly reply: string; readonly text: string; readonly at: number },
+  sentence: { readonly id: string; readonly reply: string; readonly text: string; readonly at: number } & ResultMark,
 ): Results {
   const known = state.results.find(({ id }) => id === sentence.id);
   const next: Result = known
     ? {
         ...known,
         reply: sentence.reply,
-        text: `${known.text} ${sentence.text}`,
+        text: `${known.text} ${sentence.text}`.trim(),
         left: [...known.left, sentence.text],
         whole: false,
       }
@@ -85,21 +228,22 @@ export function withHeard(state: Results, said: ReadonlyArray<Said>): Results {
   return results === state.results ? state : { ...state, results: settled(results) };
 }
 
-// How a line says what it is; tagLine puts the quotes around the rest.
-const RESULT = "result: ";
-const RESULT_PART = "result, only its start was heard: ";
-const line = (result: Result) => `${result.started ? RESULT_PART : RESULT}${opening(result.text)}`;
+// How a line says what it is, with the name the brain can call it by; tagLine quotes the rest.
+const KIND = /^(result [^\s:,"]+(?:, only its start was heard)?(?:, its time passed)?): /;
+const line = (result: Result, why = "") =>
+  `result ${result.key ?? shortId(result.id)}${result.started ? ", only its start was heard" : ""}${why}: ${opening(result.text)}${result.started && result.left.length > 0 ? ` NOT heard from here on: ${opening(result.left.join(" "))}` : ""}`;
 
-/** A line for a tag: `result "Sarah: …"`, or an answer's rest in quotes. Its own brackets go: they'd end the tag. */
+/** A line for a tag: `result harness-time "Mira: …"`, or an answer's rest in quotes. Its own brackets go: they'd end the tag. */
 export function tagLine(text: string): string {
-  const kind = [RESULT, RESULT_PART].find((prefix) => text.startsWith(prefix)) ?? "";
-  return `${kind.replace(/: $/, " ")}"${text.slice(kind.length).replace(/[[\]]/g, "")}"`;
+  const kind = KIND.exec(text);
+  const rest = text.slice(kind?.[0].length ?? 0).replace(/[[\]]/g, "");
+  return kind === null ? `"${rest}"` : `${kind[1]} "${rest}"`;
 }
 
 const HELD_LISTED = 6;
 /**
  * The results that wait in the app, for the message's tags (`lines` as results.ts writes them), "" when
- * none do: `[held: 1 result the user has NOT heard yet, the app plays it at the next pause: result "Sarah: …"]`.
+ * none do: `[held: 1 result the user has NOT heard yet, the app plays it at the next pause: result harness-time "Mira: …"]`.
  */
 export function heldTag(lines: ReadonlyArray<string>): string {
   if (lines.length === 0) return "";
@@ -111,7 +255,7 @@ export function heldTag(lines: ReadonlyArray<string>): string {
 
 /** The results that wait in the call, in the order they play: for `[held: …]`. */
 export function heldLines(state: Results, waiting: ReadonlyArray<string>): string[] {
-  return waiting.flatMap((id) => state.results.filter((result) => result.id === id).map(line));
+  return waiting.flatMap((id) => state.results.filter((result) => result.id === id).map((result) => line(result)));
 }
 
 /**
@@ -126,23 +270,29 @@ export function takeUnheard(
   // Written so far and all of it played: still being written, not lost.
   const lost = state.results.filter(
     (result) =>
-      !result.told && (coming === null || (!coming.includes(result.id) && result.left.length > 0)),
+      !result.told &&
+      result.text !== "" &&
+      (coming === null || (!coming.includes(result.id) && result.left.length > 0)),
   );
   const lines = [
     ...state.tails.filter(({ at }) => now - at < TAIL_KEPT_MS).map((tail) => tail.line),
-    ...lost.map(line),
+    ...lost.map((result) => line(result)),
   ];
   if (lost.length === 0 && state.tails.length === 0) return { lines, state };
   return {
     lines,
-    state: { tails: [], results: state.results.map((r) => (lost.includes(r) ? { ...r, told: true } : r)) },
+    state: { ...state, tails: [], results: state.results.map((r) => (lost.includes(r) ? { ...r, told: true } : r)) },
   };
 }
 
 // The page's own copy.
 const KEY = "lalala:results";
-/** The user read results in the chat (`detail`: their ids): the call doesn't say them any more. */
-export const RESULT_READ_EVENT = "lalala:result-read";
+/** Results the call doesn't say any more: read in the chat, or outdated. */
+export const RESULT_GONE_EVENT = "lalala:result-gone";
+export type ResultGone = {
+  readonly ids: ReadonlyArray<string>;
+  readonly why: "read" | "replaced" | "outdated" | "time passed";
+};
 const listeners = new Set<() => void>();
 let state: Results = load();
 let live = false;
@@ -153,6 +303,8 @@ function load(): Results {
     return {
       results: Array.isArray(kept?.results) ? kept.results : [],
       tails: Array.isArray(kept?.tails) ? kept.tails : [],
+      ...(kept?.names && typeof kept.names === "object" ? { names: kept.names } : {}),
+      ...(Array.isArray(kept?.read) ? { read: kept.read } : {}),
     };
   } catch {
     return NO_RESULTS;
@@ -181,8 +333,50 @@ export const unreadKind = (reply: string): "new" | "cut" | null => {
 };
 export const resultsLive = () => live;
 
-export const noteResult = (id: string, reply: string, text: string, at: number) =>
-  set(withSentence(state, { id, reply, text, at }));
+function drop({ state: next, gone }: Dropped, why: ResultGone["why"]): void {
+  set(next);
+  if (gone.length === 0) return;
+  document.dispatchEvent(new CustomEvent<ResultGone>(RESULT_GONE_EVENT, { detail: { ids: gone, why } }));
+}
+
+/** A result begins (before its first sentence is said): it replaces the waiting one of its name. */
+export function openResult(
+  id: string,
+  reply: string,
+  at: number,
+  mark: ResultMark = {},
+  rewrites: ReadonlyArray<string> = [],
+): void {
+  drop(withOpened(state, { id, reply, at, ...mark }, rewrites), "replaced");
+}
+
+/** Results whose time has passed go: asked before one plays. */
+export function expireResults(now = Date.now()): void {
+  if (state.results.some(({ until }) => until !== undefined && until <= now))
+    drop(withExpired(state, now), "time passed");
+}
+
+type ReplyRow = {
+  readonly item: {
+    readonly id: string;
+    readonly type: string;
+    readonly text: string;
+    readonly startedAt: string | null;
+    readonly updatedAt: string;
+  };
+};
+/** The brain's `[outdated: …]` in any of its replies, spoken or not, also outside a call. Reading them again changes nothing. */
+export function readOutdated(rows: Iterable<ReplyRow>): void {
+  if (state.results.length === 0) return;
+  for (const { item } of rows) {
+    if (item.type !== "assistant_message" || !/\[(?:outdated|drop):/i.test(item.text)) continue;
+    const at = Date.parse(item.startedAt ?? item.updatedAt);
+    drop(withOutdated(state, { id: item.id, at, names: outdatedNames(item.text) }), "outdated");
+  }
+}
+
+export const noteResult = (id: string, reply: string, text: string, at: number, mark: ResultMark = {}) =>
+  set(withSentence(state, { id, reply, text, at, ...mark }));
 export const resultWritten = (reply: string) => set(withWhole(state, reply));
 export const waitingLines = (waiting: ReadonlyArray<string>) => heldLines(state, waiting);
 
@@ -200,10 +394,7 @@ export function keepTails(lines: ReadonlyArray<string>): void {
 
 /** The user read this reply in the chat. */
 export function readResult(reply: string): void {
-  const ids = state.results.filter((result) => result.reply === reply).map(({ id }) => id);
-  if (ids.length === 0) return;
-  set({ ...state, results: state.results.filter((result) => result.reply !== reply) });
-  document.dispatchEvent(new CustomEvent(RESULT_READ_EVENT, { detail: ids }));
+  drop(without(state, state.results.filter((result) => result.reply === reply).map(({ id }) => id)), "read");
 }
 
 /** A call runs: until it ends, only a tap marks a result as read (nobody looks at the chat all the time). */
