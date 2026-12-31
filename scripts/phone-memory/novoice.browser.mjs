@@ -19,18 +19,23 @@ const server = await startServer(root);
 const chrome = await launchChrome({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
 const { page, until, cdp } = chrome;
 let loads = 0;
-let works = false;
+let mode = "out"; // "out" of memory, "works", or "download": its bytes come in slowly
+let ears = "works";
 const js = (source) => Buffer.from(source).toString("base64");
 const OUT = "Error: no available backend found. ERR: [wasm] RangeError: Out of memory";
 const note = () => page(`document.querySelector("[data-v3-incall] [data-lalala-note]")?.innerText.replace(/\\s+/g, " ") ?? ""`);
 try {
   await chrome.size(393, 852, true);
-  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*kaleVoice.worker*" }] });
+  await cdp("Fetch.enable", { patterns: [{ urlPattern: "*kaleVoice.worker*" }, { urlPattern: "*parakeet.worker*" }] });
   chrome.on("Fetch.requestPaused", (request) => {
-    loads += 1;
-    const body = works
-      ? `onmessage = (e) => { if (e.data.type === "load") postMessage({ type: "ready" }); };`
-      : `onmessage = (e) => { if (e.data.type === "load") setTimeout(() => postMessage({ type: "failed", message: ${JSON.stringify(OUT)} }), 200); };`;
+    const voice = request.request.url.includes("kaleVoice");
+    if (voice) loads += 1;
+    const does = voice ? mode : ears;
+    const body =
+      does === "out"
+        ? `onmessage = (e) => { if (e.data.type === "load") setTimeout(() => postMessage({ type: "failed", message: ${JSON.stringify(OUT)} }), 200); };`
+        : `const slowly = (id) => { postMessage({ type: "load", name: "kale-tts-1-tiny-10", expected: 82e6, cached: false }); let n = 0; const t = setInterval(() => { n += 1; postMessage({ type: "progress", loaded: n * 3e6, total: 82e6 }); if (n === 26) { clearInterval(t); postMessage({ type: "progress", loaded: 82e6, total: 82e6 }); postMessage({ type: "ready" }); if (id !== undefined) postMessage({ type: "text", id, text: "" }); } }, 1000); };
+           onmessage = (e) => { if (e.data.type === "load") ${does === "download" ? "slowly()" : `postMessage({ type: "ready" })`}; else if (e.data.type === "model") slowly(e.data.id); };`;
     void cdp("Fetch.fulfillRequest", {
       requestId: request.requestId,
       responseCode: 200,
@@ -61,9 +66,26 @@ try {
   }
   check(loads > before, `it goes on trying (${loads} loads)`);
   check(seen.every((text) => /no voice/i.test(text)), "and says so all the time, also while it tries");
-  works = true;
+  mode = "works";
   await until(`!/no voice/i.test(document.querySelector("[data-v3-incall] [data-lalala-note]")?.innerText ?? "")`, "the note going", 45_000);
   check(true, "once the voice is there, the note goes");
+
+  // He picks another voice in the call: its download shows, never silence, and never "no voice yet".
+  await page(`import("/src/voice/settingsStore.ts").then((s) => s.setReplyVoice("kale-tts-1-tiny-preview"))`);
+  await until(`/tiny/i.test(document.querySelector("[data-v3-incall] [data-lalala-note]")?.innerText ?? "")`, "the download of the picked voice", 5_000);
+  const during = [];
+  for (let i = 0; i < 23; i += 1) {
+    during.push(await note());
+    await sleep(1_000);
+  }
+  check(during.every((text) => /MB/.test(text) && !/no voice/i.test(text)), `its bytes show all along, also after 20 s (${during.at(-1)})`);
+  await until(`!/MB|no voice/i.test(document.querySelector("[data-v3-incall] [data-lalala-note]")?.innerText ?? "")`, "the note going again", 15_000);
+
+  // Only hearing him fails here: the screen says that, not "voice loading".
+  ears = "out";
+  await page(`import("/src/voice/settingsStore.ts").then((s) => s.setSttModel("110m"))`);
+  await until(`/can.t hear you/i.test(document.querySelector("[data-v3-incall] [data-lalala-note]")?.innerText ?? "")`, "can't hear you", 20_000);
+  check(true, `the recogniser out of memory says so (${await note()})`);
 } catch (error) {
   failures.push(error.message);
   console.log(`  FAIL ${error.message}`);

@@ -13,7 +13,7 @@ import { webGpuWorks } from "./gpuTrial";
 import { MAX_IDS, splitIpaPieces } from "./ipaPieces";
 import { termsReplacer } from "./terms";
 
-// The nano voice uses 137 MB on a phone, 429 at most anywhere; the tiny one 270.
+// The most ever seen: 198 MB on a phone, 502 in a desktop browser (long sentences, one model after another).
 capWasmMemory(768);
 
 // Transformers.js 4.3.2 with onnxruntime-web 1.31.1 instead of its pinned 1.31.0-dev (faster wasm), built

@@ -520,8 +520,13 @@ export function useVoiceEngine({
         // A voice that isn't there says so on the screen, also between its tries and later in the call
         // (31 Dec: two calls in silence, "VOICE LOADING" all along).
         const voice = speechStatus("voice");
-        const slow = voice?.phase !== "ready" && Date.now() - voiceWaitRef.current > VOICE_SLOW_MS;
-        const trouble = voice?.trouble ?? (slow ? VOICE_SLOW_TEXT : null);
+        // A download shows its bytes: the wait counts from its end, or from when the voice was last there.
+        const downloading = models?.some(({ done, loaded, total }) => !done && loaded < total) === true;
+        if (voice?.phase === "ready" || downloading) voiceWaitRef.current = Date.now();
+        const slow = Date.now() - voiceWaitRef.current > VOICE_SLOW_MS;
+        // The voice first; then hearing him, where this browser does that (null while the computer does).
+        const trouble =
+          voice?.trouble ?? speechStatus("stt")?.trouble ?? (slow ? VOICE_SLOW_TEXT : null);
         setVoiceLoadError((before) => {
           if (trouble !== null && trouble !== before) voiceLog("system", "voice.missing", { message: trouble });
           return trouble;
@@ -1750,12 +1755,13 @@ export function useVoiceEngine({
       : OFFLINE_TEXT
     : brainRetrying && phase !== "off"
       ? BRAIN_RETRY_TEXT
-      : voiceLoadError !== null && (phase !== "off" || starting)
-        ? voiceLoadError
       : notSent && heldCount > 0
       ? NOT_SENT_TEXT
       : heldCount > 0 && (heldRecordings > 0 || (heldLong && !compacting))
       ? HELD_TEXT
+      // After his unsent words: this one says to close lalala, and he must know of them first.
+      : voiceLoadError !== null && live
+        ? voiceLoadError
       : error;
   // In a call, a dropped link to T3 shows while it comes back (the harness retries on its own).
   const linkProblem = live ? link : null;

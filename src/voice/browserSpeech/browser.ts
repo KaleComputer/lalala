@@ -344,6 +344,8 @@ function modelWorker(
       watch.message?.(data);
       if (data.type === "load") {
         download = { name: data.name, loaded: 0, total: data.expected, cached: data.cached };
+        // Another model in the same worker: until it is in, there is none (its download shows, and the wait).
+        isReady = false;
         notify();
         voiceLog("system", "speech.load", {
           model: key,
