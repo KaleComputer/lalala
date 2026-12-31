@@ -433,8 +433,25 @@ export class SpeechPlayer {
         index: piece.index,
       });
     }
+    this.endOf(holdingSentences, new Set(this.held.map(({ sentence }) => sentence)), now);
     this.endsAt = performance.now();
     voiceLog("voice", "playback.hold", { current: this.current });
+  }
+
+  /**
+   * Sentences taken off the air with nothing worth playing left of them (their last few ms) are over: they
+   * don't come on again, so left as they are they would count as cut for the rest of the reply.
+   */
+  private endOf(
+    taken: ReadonlySet<QueuedSentence>,
+    goingOn: ReadonlySet<QueuedSentence>,
+    now: number,
+  ): void {
+    for (const span of this.timeline) {
+      if (!taken.has(span.sentence) || goingOn.has(span.sentence)) continue;
+      span.startAt = now - span.playedS;
+      span.endAt = now;
+    }
   }
 
   /** Not Tim after all (no words of his): the reply goes on from where hold() took it. */
@@ -763,6 +780,7 @@ export class SpeechPlayer {
         this.schedule(chunk, first.sentence, index);
       }
     }
+    const goingOn = new Set(fromSentenceStart ? [first.sentence] : []);
     for (const piece of pending) {
       const full = piece.sentence.chunks[piece.index] ?? piece.samples;
       const playedS = fromSentenceStart ? 0 : Math.max(0, now - piece.startAt);
@@ -772,7 +790,9 @@ export class SpeechPlayer {
       const rest = from === 0 ? samples : samples.slice(from);
       replayedS += rest.length / this.rateOf(piece.index);
       this.schedule(rest, piece.sentence, piece.index);
+      goingOn.add(piece.sentence);
     }
+    this.endOf(rescheduling, goingOn, now);
     if (fromSentenceStart) {
       this.current = first.sentence.text;
       this.recent.push({ text: first.sentence.text, until: this.endsAt });

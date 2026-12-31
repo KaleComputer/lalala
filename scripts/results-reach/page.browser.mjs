@@ -182,6 +182,30 @@ try {
   check(/\[unheard: the user has NOT heard "Is that fine\?"\]/.test(said), `the answer's cut question is named (${JSON.stringify(said.slice(5, said.indexOf("[canvas")))})`);
   await answers("Okay.");
 
+  console.log("\na cough in the last few ms of a sentence");
+  await says("And the last one?");
+  await answers("Sure.");
+  await result("cough", "Mira: the first. Then the second. Then the third.");
+  await until(`(() => { const p = __session.player, span = p.timeline[0]; return span?.text === "Mira: the first." && p.context.currentTime > span.endAt - 0.3; })()`, "the end of its first sentence", 12_000);
+  await page(`(() => {
+    const s = __session, context = s.player.context;
+    // The clock 3 ms before the sentence's end, for the hold only.
+    Object.defineProperty(context, "currentTime", { value: s.player.timeline[0].endAt - 0.003, configurable: true });
+    s.holdAt = s.heldVoiceAt = performance.now();
+    s.player.hold();
+    delete context.currentTime;
+    s.player.release();
+  })()`);
+  await until(`(() => { const p = __session.player; return p.timeline[2]?.startAt < p.context.currentTime - 0.2; })()`, "its third sentence", 8_000);
+  await page(HOLD);
+  await sleep(300);
+  await page(`(() => { const s = __session; s.bargeIn("Tim kept talking", ""); s.inSpeech = false; s.turnVoiced = false; })()`);
+  const back = await page(`__session.topics.held.map(({ text }) => text)`);
+  check(JSON.stringify(back) === JSON.stringify(["Then the third."]), `only the sentence he cut comes back (${JSON.stringify(back)})`);
+  await says("Go on.");
+  await answers("Okay.");
+  await until(`__heard.includes("Then the third.")`, "the rest", 12_000);
+
   console.log("\nhanging up while one waits");
   await says("One more question.");
   await result("r3", "Sarah: the last test passed.");
