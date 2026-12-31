@@ -40,6 +40,7 @@ import {
   stripEcho,
 } from "./speechText";
 import { asksForUpdates, QUESTION_PAUSE_MS, RESULT_PAUSE_MS } from "./oneThing";
+import type { Said } from "./heardEvent";
 import { keepTails } from "./results";
 import { heldReply, TOPIC_GAP_MS, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
 import { VoiceComb } from "./voiceComb";
@@ -701,7 +702,8 @@ export class VoiceSession {
             return;
           }
           const pending = (this.player?.stop("audio route changed") ?? []).filter(
-            (text, index, all) => index === 0 || text !== all[index - 1],
+            ({ text, part }, index, all) =>
+              index === 0 || text !== all[index - 1]?.text || part !== all[index - 1]?.part,
           );
           this.player?.dispose();
           this.sounds?.silence();
@@ -740,7 +742,7 @@ export class VoiceSession {
             label: info.label,
             settings: info.settings,
           });
-          for (const text of pending) graph.player.speak(text);
+          for (const { text, part } of pending) graph.player.speak(text, undefined, false, part);
           return;
         } catch (cause) {
           void nextContext.close().catch(() => {});
@@ -1152,18 +1154,17 @@ export class VoiceSession {
     }
     if (this.inSpeech) this.dropNoiseTurn("a reply is ready");
     this.sounds?.silence();
-    if (this.player !== null) this.say(this.player, { text: spoken, topic, switching }, part !== undefined);
+    if (this.player !== null) this.say(this.player, { text: spoken, topic, switching, part });
     return spoken;
   }
 
   /** Gives the player a sentence of the brain's; after a question, held results leave time to answer. */
   private say(
     player: SpeechPlayer,
-    sentence: Pick<TopicSentence, "text" | "topic" | "switching">,
-    result = false,
+    sentence: Pick<TopicSentence, "text" | "topic" | "switching"> & { readonly part?: string },
   ): void {
-    this.topics.said(sentence.text, result);
-    player.speak(sentence.text, sentence.topic, sentence.switching);
+    this.topics.said(sentence.text, sentence.part !== undefined);
+    player.speak(sentence.text, sentence.topic, sentence.switching, sentence.part);
   }
 
   /**
@@ -1260,7 +1261,7 @@ export class VoiceSession {
     if (this.inSpeech) this.dropNoiseTurn("a topic is ready");
     this.sounds?.silence();
     this.onAir = [...this.onAir.slice(-40), ...topic];
-    for (const sentence of topic) this.say(player, sentence, true);
+    for (const sentence of topic) this.say(player, sentence);
   }
 
   /**
@@ -1273,7 +1274,7 @@ export class VoiceSession {
     const heardMs = this.player?.heardMs() ?? 0;
     const unsaid = this.player?.stop(`barge-in: ${reason}`) ?? [];
     // The call's own line he cut says itself again once his voice stops: it is never lost.
-    for (const text of unsaid)
+    for (const { text } of unsaid)
       if (this.ownLines.has(text) && !this.ownWaiting.includes(text)) this.ownWaiting.push(text);
     this.noteUnheard(unsaid, heardMs);
     this.events.onStopped?.(reason);
@@ -1327,26 +1328,27 @@ export class VoiceSession {
    * the next pause (`heardMs` is how long its cut sentence was heard; null when he tapped stop: it
    * doesn't come back).
    */
-  private noteUnheard(spoken: ReadonlyArray<string>, heardMs: number | null = null): void {
-    const texts = spoken.filter((text) => !this.ownLines.has(text));
-    const left = new Set(texts);
-    const cut = new Set(this.onAir.filter(({ text }) => left.has(text)).map(({ part }) => part));
-    const topics = this.onAir.filter(({ part }) => cut.has(part));
+  private noteUnheard(spoken: ReadonlyArray<Said>, heardMs: number | null = null): void {
+    const unsaid = spoken.filter(({ text }) => !this.ownLines.has(text));
+    const played = this.onAir;
     this.onAir = [];
-    const answer = texts.filter((text) => !topics.some((sentence) => sentence.text === text));
+    const answer = unsaid.filter(({ part }) => part === undefined).map(({ text }) => text);
     if (answer.length > 0) this.unheard.push(answer);
+    const cut = new Set(unsaid.flatMap(({ part }) => (part === undefined ? [] : [part])));
     // The last one first, so that they wait in the order they were in.
     for (const part of [...cut].reverse()) {
-      const whole = topics.filter((sentence) => sentence.part === part);
-      const from = whole.findIndex(({ text }) => left.has(text));
-      const rest = whole
-        .slice(from)
-        // Its sound plays again, so he knows it is the update going on.
-        .map((sentence, index) =>
-          index === 0 ? { ...sentence, switching: whole.some(({ switching }) => switching) } : sentence,
-        );
+      const whole = played.filter((sentence) => sentence.part === part);
+      const left = unsaid.filter((sentence) => sentence.part === part);
+      const rest = left.map(({ text }, index) => ({
+        text,
+        part,
+        // A label of its own: the topic's sound plays again, so he knows it is the update going on.
+        topic: index === 0 ? `${whole[0]?.topic ?? part}, going on` : undefined,
+        switching: index === 0 && whole.some(({ switching }) => switching),
+      }));
       // Something of it played before the sentence he cut: that was heard.
-      const heard = from > 0 ? Number.POSITIVE_INFINITY : rest[0]?.text === spoken[0] ? (heardMs ?? 0) : 0;
+      const heard =
+        whole.length > left.length ? Number.POSITIVE_INFINITY : left[0] === spoken[0] ? (heardMs ?? 0) : 0;
       const back = heardMs !== null && this.topics.giveBack(rest, heard);
       if (!back) this.cutParts.add(part);
       voiceLog("voice", back ? "topic.back" : "topic.cut", { text: rest[0]?.text, held: this.topics.count });
@@ -1434,7 +1436,7 @@ export class VoiceSession {
   }
 
   stopSpeaking(reason = "tap"): void {
-    const waiting = this.waiting.map(({ text }) => text);
+    const waiting = this.waiting.map(({ text }) => ({ text }));
     this.waiting = [];
     this.ownWaiting = [];
     this.noteUnheard([...(this.player?.stop(reason) ?? []), ...waiting]);

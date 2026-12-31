@@ -18,7 +18,7 @@ import {
   syncedSettings,
   topicSoundUrl,
 } from "./settingsStore";
-import { HEARD_EVENT } from "./heardEvent";
+import { HEARD_EVENT, HEARD_SAID_EVENT, type Said } from "./heardEvent";
 import {
   activeCaptionAt,
   finishOnAir,
@@ -73,6 +73,7 @@ type ScheduledPiece = {
 
 type QueuedSentence = {
   readonly text: string;
+  readonly part?: string;
   /** Opens a new topic: the topic sound plays right before it. */
   readonly newTopic: boolean;
   readonly queuedAt: number;
@@ -102,9 +103,12 @@ const CAPTION_SYNC_MS = 40;
 export const TOPIC_EVENT = "lalala:topic";
 /** Sentences whose audio played to the end (`detail`: their texts), for the away inbox's heard marks. */
 export { HEARD_EVENT };
-const reportHeard = (texts: string[]) => {
-  if (texts.length > 0) document.dispatchEvent(new CustomEvent(HEARD_EVENT, { detail: texts }));
+const reportHeard = (said: ReadonlyArray<Said>) => {
+  if (said.length === 0) return;
+  document.dispatchEvent(new CustomEvent(HEARD_EVENT, { detail: said.map(({ text }) => text) }));
+  document.dispatchEvent(new CustomEvent(HEARD_SAID_EVENT, { detail: said.map(saidOf) }));
 };
+const saidOf = ({ text, part }: Said): Said => (part === undefined ? { text } : { text, part });
 /** The default sound's length (soft-ping, 0.63 s): UPDATE's length when no sound plays. */
 export const TOPIC_SOUND_FALLBACK_MS = 627;
 
@@ -146,7 +150,7 @@ export class SpeechPlayer {
   /** The sentence being played, for the log when something cuts it off. */
   private current: string | null = null;
   /** This run's sentences and when each stops being heard (performance time), until reported. */
-  private airing: Array<{ readonly text: string; until: number }> = [];
+  private airing: Array<{ readonly sentence: QueuedSentence; until: number }> = [];
   /** Scheduled sentence windows on AudioContext.currentTime for playback-synced caption tracking. */
   private timeline: AiringSpan[] = [];
   private captionTimer: number | null = null;
@@ -220,7 +224,7 @@ export class SpeechPlayer {
     if (!this.running && this.queue.length === 0) return;
     const rest = this.stop("voice switch");
     voiceLog("voice", "playback.voice-switch", { voice: now, sentences: rest.length });
-    for (const text of rest) this.speak(text);
+    for (const { text, part } of rest) this.speak(text, undefined, false, part);
   }
 
   /** The reply voice loads with the call, so the first reply does not wait for it. */
@@ -358,13 +362,15 @@ export class SpeechPlayer {
 
   /**
    * Queues a sentence; `topic` is the label a reply opens with, given on its first sentence. The
-   * sound plays only when the brain marked the reply as its own switch and the label changed.
+   * sound plays only when the brain marked the reply as its own switch and the label changed. `part` is
+   * the `[new topic]` part it is from.
    */
-  speak(text: string, topic?: string, switching = false): void {
+  speak(text: string, topic?: string, switching = false, part?: string): void {
     const newTopic = switching && topic !== undefined && topic !== this.lastTopic;
     if (topic !== undefined) this.lastTopic = topic;
     const sentence: QueuedSentence = {
       text,
+      ...(part === undefined ? {} : { part }),
       newTopic,
       queuedAt: performance.now(),
       started: false,
@@ -462,7 +468,7 @@ export class SpeechPlayer {
    * Stops the reply now; `reason` goes to the session log (tap, barge-in, end of call). Returns the
    * sentences that were cut or not yet heard.
    */
-  stop(reason = "stop"): string[] {
+  stop(reason = "stop"): Said[] {
     if (this.running || this.queue.length > 0) {
       voiceLog("voice", "playback.stop", {
         reason,
@@ -474,31 +480,24 @@ export class SpeechPlayer {
     const at = this.cutAt();
     // Nothing on the timeline yet: the sentence just begun. All of it over: nothing was cut there.
     const cut = this.timeline.length === 0 ? this.current : (this.timeline[at]?.text ?? null);
-    const timelineRest = at < 0 ? [] : this.timeline.slice(at + 1).map((span) => span.text);
+    // By sentence, never by its words: two replies can end on the same question.
+    const unsaid = new Set<QueuedSentence>([
+      ...(at < 0 ? [] : this.timeline.slice(at).map(({ sentence }) => sentence)),
+      // Came in while the reply was on hold: never on the timeline.
+      ...(this.held ?? []).map(({ sentence }) => sentence),
+      ...this.queue,
+    ]);
+    const unheard = [...unsaid].map(saidOf);
     this.stopCaptionSync();
     this.timeline = [];
     finishOnAir();
-    const seen = new Set<string>();
-    const unheard: string[] = [];
-    for (const text of [
-      ...(cut === null ? [] : [cut]),
-      ...timelineRest,
-      // Came in while the reply was on hold: never on the timeline.
-      ...(this.held ?? []).map(({ sentence }) => sentence.text),
-      ...this.queue.map((sentence) => sentence.text),
-    ]) {
-      if (seen.has(text)) continue;
-      seen.add(text);
-      unheard.push(text);
-    }
     // What had already played out before the stop was heard; the rest wasn't (the times in `airing` run on
     // while the reply is on hold, so they alone don't tell).
     const now = performance.now();
-    const cutOff = new Set(unheard.map((text) => text.trim()));
     reportHeard(
       this.airing
-        .filter(({ text, until }) => until <= now && !cutOff.has(text.trim()))
-        .map(({ text }) => text),
+        .filter(({ sentence, until }) => until <= now && !unsaid.has(sentence))
+        .map(({ sentence }) => sentence),
     );
     this.airing = [];
     this.current = null;
@@ -610,13 +609,15 @@ export class SpeechPlayer {
       let played = 0;
       let announced = false;
       let heard: { readonly text: string; until: number } | null = null;
+      const aired = { sentence, until: 0 };
       for (;;) {
         if (played < sentence.chunks.length) {
           if (!announced) {
             sentence.started = true;
             heard = { text: sentence.text, until: performance.now() };
             this.recent.push(heard);
-            this.airing.push(heard);
+            aired.until = heard.until;
+            this.airing.push(aired);
             announced = true;
             this.current ??= sentence.text;
             voiceLog("voice", "say", {
@@ -648,6 +649,7 @@ export class SpeechPlayer {
             }
           }
           this.schedule(sentence.chunks[played]!, sentence, played);
+          aired.until = this.endsAt;
           if (heard !== null) heard.until = this.endsAt;
           played += 1;
           continue;
@@ -672,7 +674,7 @@ export class SpeechPlayer {
     this.logEnd(cause === "finished" && this.failedInRun > 0 ? "error" : cause, {
       last: this.current,
     });
-    if (cause === "finished") reportHeard(this.airing.map(({ text }) => text));
+    if (cause === "finished") reportHeard(this.airing.map(({ sentence }) => sentence));
     this.airing = [];
     this.stopCaptionSync();
     this.timeline = [];

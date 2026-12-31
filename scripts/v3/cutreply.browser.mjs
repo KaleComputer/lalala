@@ -98,7 +98,7 @@ try {
   }
   const part = await chrome.page(`globalThis.__spoken.at(-1)?.part ?? null`);
   // Their voice over it: the page's own barge-in (stopForTim) marks the part they cut.
-  await chrome.page(`(() => { const s = globalThis.__session; const line = globalThis.__spoken.at(-1); s.onAir = [{ text: line.taken, part: line.part, topic: undefined, switching: true }]; s.noteUnheard([line.taken]); })()`);
+  await chrome.page(`(() => { const s = globalThis.__session; const line = globalThis.__spoken.at(-1); s.onAir = [{ text: line.taken, part: line.part, topic: undefined, switching: true }]; s.noteUnheard([{ text: line.taken, part: line.part }]); })()`);
   for (const row of over.slice(5, 9)) {
     await chrome.page(say(row));
     await sleep(120);

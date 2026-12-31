@@ -241,11 +241,20 @@ const written = (state, id, ...texts) =>
 
 test("a result counts as told only once all of it has played", () => {
   let state = written(NO_RESULTS, "r1#1", "Sarah: it works.", "Do you want it?");
-  state = withHeard(state, ["Sarah: it works."]);
+  state = withHeard(state, [{ text: "Sarah: it works.", part: "r1#1" }]);
   assert.equal(state.results.length, 1);
   assert.deepEqual(heldLines(state, ["r1#1"]), ["result, only its start was heard: Sarah: it works. Do you want it?"]);
-  state = withHeard(state, ["Do you want it?"]);
+  state = withHeard(state, [{ text: "Do you want it?", part: "r1#1" }]);
   assert.equal(state.results.length, 0);
+});
+
+test("two results that end on the same words are never taken for each other", () => {
+  let state = written(NO_RESULTS, "r1#1", "Sarah: one decision.", "Is that okay?");
+  state = written(state, "r2#1", "Mira: a new time.", "Is that okay?");
+  state = withHeard(state, [{ text: "Is that okay?" }]);
+  assert.deepEqual(state.results.map(({ left }) => left.length), [2, 2], "an answer's question is no result's");
+  state = withHeard(state, [{ text: "Mira: a new time.", part: "r2#1" }, { text: "Is that okay?", part: "r2#1" }]);
+  assert.deepEqual(state.results.map(({ id }) => id), ["r1#1"]);
 });
 
 test("the message names every result that hasn't reached him, waiting or lost, and each lost one once", () => {

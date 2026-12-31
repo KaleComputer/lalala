@@ -161,8 +161,26 @@ try {
   await sleep(350);
   check(await page(`__session.player.holding`), "it is on hold");
   const cut = await page(`__session.player.stop("barge-in: test")`);
-  check(cut.length === 3, `all three count as not heard (${JSON.stringify(cut)})`);
+  check(cut.length === 3, `all three count as not heard (${JSON.stringify(cut.map(({ text }) => text))})`);
   check(!(await heard()).includes("Three is the last."), "and none as heard");
+
+  console.log("\nan answer that ends on the same words as a result he has heard, talked over there");
+  await says("What did Sarah say?");
+  await answers("The build is done.");
+  await result("same", "Sarah: a new time. Is that fine?");
+  await until(`__heard.includes("Is that fine?")`, "the result", 12_000);
+  await says("And the other one?");
+  await answers("It moves too. Is that fine?");
+  await until(`__session.player.timeline[__session.player.cutAt()]?.text === "Is that fine?"`, "the answer's question", 8_000);
+  await sleep(200);
+  await page(HOLD);
+  await sleep(300);
+  await page(`(() => { const s = __session; s.bargeIn("Tim kept talking", ""); s.inSpeech = false; s.turnVoiced = false; })()`);
+  const waits = await page(`__session.waitingTopics.length`);
+  check(waits === 0, `the result he heard doesn't come back (${waits})`);
+  const said = await says("Yes.");
+  check(/\[unheard: the user has NOT heard "Is that fine\?"\]/.test(said), `the answer's cut question is named (${JSON.stringify(said.slice(5, said.indexOf("[canvas")))})`);
+  await answers("Okay.");
 
   console.log("\nhanging up while one waits");
   await says("One more question.");

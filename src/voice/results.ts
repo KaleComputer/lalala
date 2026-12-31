@@ -1,12 +1,12 @@
 /**
  * Which results from outside (`[new topic]` parts the brain wrote during a call) have NOT reached the
  * user: the one place that knows (Tim, 31 Dec: "then you say you told me, you did not tell me").
- * A result leaves when every sentence of it played to the end (player.ts's HEARD_EVENT) or the user
+ * A result leaves when every sentence of it played to the end (player.ts's HEARD_SAID_EVENT) or the user
  * read it in the chat; never because it was written, held, cut off, or because the call ended. The
  * chat marks what is here (v3/Chat.tsx), and the messages' tags name it to the brain (brief.ts).
  * Kept in localStorage, so a reload or a hang-up loses nothing.
  */
-import { HEARD_EVENT } from "./heardEvent";
+import { HEARD_SAID_EVENT, type Said } from "./heardEvent";
 import { opening } from "./topicHold";
 
 export type Result = {
@@ -70,11 +70,11 @@ export function withWhole(state: Results, reply: string): Results {
   };
 }
 
-/** These sentences played to the end: each counts once, for the oldest result waiting on it. */
-export function withHeard(state: Results, texts: ReadonlyArray<string>): Results {
+/** These sentences played to the end: each counts once, for the result it is from. */
+export function withHeard(state: Results, said: ReadonlyArray<Said>): Results {
   let results = state.results;
-  for (const text of texts) {
-    const at = results.findIndex(({ left }) => left.includes(text));
+  for (const { text, part } of said) {
+    const at = results.findIndex(({ id, left }) => id === part && left.includes(text));
     if (at < 0) continue;
     results = results.map((result, index) => {
       if (index !== at) return result;
@@ -209,8 +209,8 @@ export function resultsCall(on: boolean): void {
 }
 
 if (typeof document !== "undefined") {
-  document.addEventListener(HEARD_EVENT, (event) =>
-    set(withHeard(state, (event as CustomEvent<string[]>).detail)),
+  document.addEventListener(HEARD_SAID_EVENT, (event) =>
+    set(withHeard(state, (event as CustomEvent<Said[]>).detail)),
   );
   // Another tab of this browser changed it.
   window.addEventListener("storage", (event) => {
