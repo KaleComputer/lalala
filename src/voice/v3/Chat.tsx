@@ -47,7 +47,7 @@ import {
   warmImageUrl,
 } from "./imageCache";
 import Lightbox, { type LightboxPictures } from "./Lightbox";
-import { isUnread, readResult, resultsLive, subscribeResults } from "../results";
+import { readResult, resultsLive, subscribeResults, unreadKind } from "../results";
 import { steerNow, useSteer } from "./steer";
 import { setReplyTo, showAgent, showCard, splitReply, useCalls, useFrameBridge, useSince } from "./stores";
 import {
@@ -1233,12 +1233,12 @@ const PRESENT_EVENTS = ["pointermove", "pointerdown", "touchmove", "wheel", "key
  * isn't said any more; after the call also reading it does: on screen, with the user there.
  */
 function Unread({ reply }: { readonly reply: string }) {
-  const unread = useSyncExternalStore(subscribeResults, () => isUnread(reply));
+  const unread = useSyncExternalStore(subscribeResults, () => unreadKind(reply));
   const live = useSyncExternalStore(subscribeResults, resultsLive);
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const mark = ref.current;
-    if (!unread || live || mark === null) return;
+    if (unread === null || live || mark === null) return;
     let timer: number | null = null;
     let seen = false;
     const stop = () => {
@@ -1264,7 +1264,7 @@ function Unread({ reply }: { readonly reply: string }) {
       for (const type of PRESENT_EVENTS) document.removeEventListener(type, present);
     };
   }, [unread, live, reply]);
-  if (!unread) return null;
+  if (unread === null) return null;
   return (
     <button
       ref={ref}
@@ -1274,7 +1274,7 @@ function Unread({ reply }: { readonly reply: string }) {
       title="Mark as read"
       onClick={() => readResult(reply)}
     >
-      Not heard yet
+      {unread === "cut" ? "Cut off" : "Not heard yet"}
     </button>
   );
 }

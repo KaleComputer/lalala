@@ -1266,9 +1266,8 @@ export class VoiceSession {
 
   /**
    * Stops the reply for Tim. What he cut off of an answer never comes back by itself: his next message
-   * reports it and the brain decides. A result he talked over does, from the sentence he cut, at the
-   * next pause (31 Dec), though not again and again (10 Nov: one cut update played five times, over
-   * "no new topic"; topicHold's giveBack).
+   * reports it and the brain decides. Nor does a result he had begun to hear (31 Dec: "I don't want to
+   * listen to updates again"); only one cut within its first second gets one more go (topicHold's giveBack).
    */
   private stopForTim(reason: string): void {
     const heardMs = this.player?.heardMs() ?? 0;

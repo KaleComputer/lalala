@@ -174,7 +174,11 @@ export const subscribeResults = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };
-export const isUnread = (reply: string) => state.results.some((result) => result.reply === reply);
+/** "new": nothing of it was heard; "cut": they cut it off, it doesn't play again by itself; null: heard or read. */
+export const unreadKind = (reply: string): "new" | "cut" | null => {
+  const left = state.results.filter((result) => result.reply === reply);
+  return left.length === 0 ? null : left.some(({ started }) => started) ? "cut" : "new";
+};
 export const resultsLive = () => live;
 
 export const noteResult = (id: string, reply: string, text: string, at: number) =>

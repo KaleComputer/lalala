@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-const { TopicHold, unheardLines, MAX_RETURNS, MAX_FALSE_STARTS } = await import(
+const { TopicHold, unheardLines, MAX_FALSE_STARTS } = await import(
   process.env.TOPIC_HOLD ? pathToFileURL(process.env.TOPIC_HOLD).href : "../../src/voice/topicHold.ts"
 );
 const { QUESTION_PAUSE_MS, RESULT_PAUSE_MS } = await import("../../src/voice/oneThing.ts");
@@ -176,26 +176,25 @@ test("the answer to his words comes before a result that waited", () => {
   assert.deepEqual(log, ["held one", "heard answer 1", "heard answer 2", "heard one"]);
 });
 
-test("a result he talks over goes on afterwards, from where he cut it", () => {
+test("a result he had begun to hear and talked over never plays again by itself (31 Dec, three times in one call)", () => {
   const { log, missed } = call({
     turns: [{ after: 1, talk: 4, answer: 3, plays: 5 }, { after: 90, talk: 6, answer: 3, plays: 4 }],
     results: [[0, 4, "one", 12]],
     cuts: { one: 5 },
   });
-  assert.deepEqual(log, ["held one", "heard answer 1", "cut one", "heard answer 2", "heard one"]);
-  assert.deepEqual(missed, []);
+  assert.deepEqual(log, ["held one", "heard answer 1", "cut one", "lost one", "heard answer 2"]);
+  assert.deepEqual(missed, ["one"], "the chat marks it, the brain is told");
 });
 
 const part = (name, text = name) => ({ text, topic: undefined, switching: true, part: name });
 
-test("a cut in the first second is no hearing; still, nothing comes back for ever", () => {
+test("only a cut in the first second is no hearing, and gets one more go", () => {
   const hold = new TopicHold();
   const falseStarts = [];
   while (hold.giveBack([part("a")], 400)) falseStarts.push(hold.next(false, 1e9 * (falseStarts.length + 1)).length);
   assert.deepEqual(falseStarts, Array(MAX_FALSE_STARTS).fill(1));
-  let heard = 0;
-  while (hold.giveBack([part("a")], 5_000)) heard += hold.next(false, 1e12 * (heard + 1)).length;
-  assert.equal(heard, MAX_RETURNS);
+  assert.equal(new TopicHold().giveBack([part("b")], 1_000), false);
+  assert.equal(new TopicHold().giveBack([part("b")], Number.POSITIVE_INFINITY), false);
 });
 
 test("what he cut plays before the results after it, and its later sentences stay with it", () => {
@@ -204,7 +203,7 @@ test("what he cut plays before the results after it, and its later sentences sta
   hold.hold(part("b"), true, 100);
   hold.pause();
   assert.equal(hold.hold(part("a", "a3"), true, 200), true);
-  assert.equal(hold.giveBack([part("a", "a2")], 3_000), true);
+  assert.equal(hold.giveBack([part("a", "a2")], 300), true);
   assert.deepEqual(hold.parts, ["a", "b"]);
   assert.deepEqual(hold.next(false, 10_000).map(({ text }) => text), ["a2", "a3"]);
 });

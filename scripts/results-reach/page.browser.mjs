@@ -129,20 +129,23 @@ try {
   await sleep(100);
   check(times(await heard(), "Sarah: one decision.") === 1 && !(await heard()).includes("Is that okay?"), "only its first sentence counts as heard");
   check((await marks()).length === 1, "it stays marked");
-  const second = await says("What do Max and Karel need?");
-  check(/\[held: 1 result the user has NOT heard yet, [^\]]*result, only its start was heard "Sarah: one decision\./.test(second), `his next message says so (${JSON.stringify(second.slice(second.indexOf("[held"), second.indexOf("[canvas")))})`);
+  check((await page(`document.querySelector("[data-v3-unread]")?.textContent`)) === "Cut off", 'the chat says "Cut off"');
+  const second = await says("Yeah, of course, that is fine. And what do Max and Karel need?");
+  check(/\[unheard: [^\]]*result, only its start was heard "Sarah: one decision\./.test(second) && !second.includes("[held:"), `the brain gets it back once, it waits no more (${JSON.stringify(second.slice(second.indexOf("[unheard"), second.indexOf("[canvas")))})`);
 
   console.log("\nthe next result comes in while he waits for that answer");
   await result("r2", "The email: it is due today.");
   await answers("They need two things from you.");
-  await until(`__heard.includes("The email: it is due today.")`, "both results", 25_000);
+  await until(`__heard.includes("The email: it is due today.")`, "the next result", 25_000);
+  await sleep(5_000);
   const all = await heard();
   check(
     JSON.stringify(all) ===
-      JSON.stringify(["The first version is ready.", "Sarah: one decision.", "They need two things from you.", "It waits for the listener.", "Is that okay?", "The email: it is due today."]),
-    `each sentence was heard once, in order: ${JSON.stringify(all)}`,
+      JSON.stringify(["The first version is ready.", "Sarah: one decision.", "They need two things from you.", "The email: it is due today."]),
+    `the one he cut never starts again, the next is heard: ${JSON.stringify(all)}`,
   );
-  check((await marks()).length === 0, "nothing is marked any more");
+  await page(`document.querySelector("[data-v3-unread]")?.click()`);
+  await until(`document.querySelectorAll("[data-v3-unread]").length === 0`, "a tap taking the mark off", 3_000);
 
   console.log("\na result behind an answer he has since followed up, in the same reply");
   await says("And the shares?");
@@ -196,15 +199,8 @@ try {
     delete context.currentTime;
     s.player.release();
   })()`);
-  await until(`(() => { const p = __session.player; return p.timeline[2]?.startAt < p.context.currentTime - 0.2; })()`, "its third sentence", 8_000);
-  await page(HOLD);
-  await sleep(300);
-  await page(`(() => { const s = __session; s.bargeIn("Tim kept talking", ""); s.inSpeech = false; s.turnVoiced = false; })()`);
-  const back = await page(`__session.topics.held.map(({ text }) => text)`);
-  check(JSON.stringify(back) === JSON.stringify(["Then the third."]), `only the sentence he cut comes back (${JSON.stringify(back)})`);
-  await says("Go on.");
-  await answers("Okay.");
-  await until(`__heard.includes("Then the third.")`, "the rest", 12_000);
+  await until(`__heard.includes("Then the third.")`, "the rest after the cough", 12_000);
+  check(times(await heard(), "Mira: the first.") === 1 && times(await heard(), "Then the second.") === 1, "a cough holds it, and it goes on; nothing twice");
 
   console.log("\nhanging up while one waits");
   await says("One more question.");

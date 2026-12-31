@@ -5,8 +5,9 @@
  *
  * A held topic always plays (Tim, 31 Dec: "you did not tell me … then you say you told me"): until
  * then a newer answer of the brain threw every older held topic away, so in a running talk hardly any
- * was heard. It leaves unplayed only when the user says so ("stop", "not now"), read it, or cut it off
- * again and again; the chat keeps it marked then, and the brain is told (results.ts).
+ * was heard. It leaves unplayed only when the user says so ("stop", "not now"), read it, or cut it off:
+ * once they have begun to hear it, it never starts again by itself. The chat keeps it marked then, and the
+ * brain is told (results.ts).
  */
 
 // No answer to their words in this long (a failed turn, a brain that stayed silent): the topics go.
@@ -17,10 +18,9 @@ export const ANSWER_WAIT_MS = 45_000;
 export const TOPIC_GAP_MS = 600;
 // A topic that this many answers went before waits for no longer pause any more.
 const OVERDUE_ANSWERS = 2;
-// A topic they talked over comes back from the sentence they cut, this often at most (10 Nov: one cut
-// update played five times). A cut before they could hear it (FALSE_START_MS) counts apart.
-export const MAX_RETURNS = 2;
-export const MAX_FALSE_STARTS = 3;
+// A topic they had begun to hear never plays again by itself, not once (31 Dec: three updates he had cut
+// off started again in one call). Only one cut before they could hear it (FALSE_START_MS) gets one more go.
+export const MAX_FALSE_STARTS = 1;
 export const FALSE_START_MS = 1_000;
 
 export type TopicSentence = {
@@ -47,8 +47,8 @@ export class TopicHold {
   private readonly passed = new Map<string, number>();
   /** The user asked for what's waiting: held topics follow the answer after the short gap. */
   private wanted = false;
-  /** How often each part came back after a cut. */
-  private readonly returns = new Map<string, { heard: number; falseStarts: number }>();
+  /** How often each part came back after a cut before it was heard. */
+  private readonly returns = new Map<string, number>();
 
   /** How long the talk must be quiet after a question, and after another topic, before a held one plays. */
   setPauses(question: number, result: number): void {
@@ -126,19 +126,15 @@ export class TopicHold {
   }
 
   /**
-   * The user talked over a topic: `rest` (from the sentence they cut on) plays first at the next pause.
-   * False when it came back often enough; then it stays unsaid.
+   * The user talked over a topic before they could hear it: `rest` plays first at the next pause. False
+   * when they had begun to hear it, or it came back already; then it stays unsaid.
    */
   giveBack(rest: ReadonlyArray<TopicSentence>, heardMs: number): boolean {
     const part = rest[0]?.part;
     if (part === undefined) return false;
-    const so = this.returns.get(part) ?? { heard: 0, falseStarts: 0 };
-    const falseStart = heardMs < FALSE_START_MS;
-    if (falseStart ? so.falseStarts >= MAX_FALSE_STARTS : so.heard >= MAX_RETURNS) return false;
-    this.returns.set(
-      part,
-      falseStart ? { ...so, falseStarts: so.falseStarts + 1 } : { ...so, heard: so.heard + 1 },
-    );
+    const so = this.returns.get(part) ?? 0;
+    if (heardMs >= FALSE_START_MS || so >= MAX_FALSE_STARTS) return false;
+    this.returns.set(part, so + 1);
     if (this.playing === part) this.playing = null;
     this.held = [...rest, ...this.held];
     return true;
