@@ -1,18 +1,16 @@
-// Labs "One thing at a time": a reply that lists several things plays only its first, and outside
-// results come one by one, with time to answer a question, even when the brain leaves `[new topic]` off.
+// Labs "One thing at a time": a reply that lists several things plays only its first, and a
+// reply that something from outside woke counts as one, even when the brain leaves `[new topic]` off.
 // Run: node --experimental-strip-types --test scripts/one-thing/check.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
   asksForUpdates,
+  onlyAsksForUpdates,
   NO_ITEMS,
   oneItem,
   outsideRuns,
-  QUESTION_PAUSE_MS,
-  RESULT_PAUSE_MS,
 } from "../../src/voice/oneThing.ts";
-import { TOPIC_GAP_MS, TopicHold } from "../../src/voice/topicHold.ts";
 
 /** Which sentences of a reply play, in order. */
 const played = (sentences) => {
@@ -85,55 +83,12 @@ test("runs only something from outside woke are outside; a run with the user's w
   assert.deepEqual([...outsideRuns(rows)], ["r1"]);
 });
 
-test("asking for updates is told apart from a walk-through's next", () => {
-  for (const text of ["any updates?", "what's waiting", "what came in", "give me the results", "next topic please", "what else is there"])
+test("asking for updates is told apart from a walk-through's next, and from a question about something", () => {
+  for (const text of ["Updates.", "Updates, please.", "updates please", "Okay, updates?", "any updates?", "what's new", "So what's new?", "what's waiting", "what came in", "next update", "Yes, give me the updates.", "play the next update", "what else is there", "Cool. Next update, please."])
     assert.equal(asksForUpdates(text), true, text);
-  for (const text of ["next", "okay next one", "what's the next question", "update the card", "the results look fine"])
+  for (const text of ["next", "okay next one", "next topic", "what's the next question", "update the card", "the results look fine", "what's new in the harness?", "any news about the contract", "did the update go out", "I want an update to the card", "The updates are annoying me."])
     assert.equal(asksForUpdates(text), false, text);
-});
-
-const sentence = (part, text = part) => ({ text, topic: undefined, switching: true, part });
-
-test("lab off: a held topic follows the answer after the short gap", () => {
-  const hold = new TopicHold();
-  hold.awaitAnswer(0);
-  assert.equal(hold.hold(sentence("a"), false, 100), true);
-  hold.answered();
-  hold.said("Which one?");
-  hold.next(true, 100); // the answer still plays
-  assert.deepEqual(hold.next(false, 100 + TOPIC_GAP_MS - 1), []);
-  assert.equal(hold.next(false, 100 + TOPIC_GAP_MS).length, 1);
-});
-
-test("lab on: results follow the answer one at a time, with a pause between them and time to answer a question", () => {
-  const hold = new TopicHold();
-  hold.setPauses(QUESTION_PAUSE_MS, RESULT_PAUSE_MS);
-  hold.awaitAnswer(0);
-  for (const part of ["a", "b", "c"]) hold.hold(sentence(part), false, 100);
-  hold.answered();
-  hold.said("Done.");
-  hold.next(true, 5_000); // the answer still plays
-  assert.deepEqual(hold.next(false, 5_000 + TOPIC_GAP_MS).map(({ part }) => part), ["a"]);
-  hold.said("It works.", true);
-  hold.next(true, 10_000);
-  assert.deepEqual(hold.next(false, 10_000 + RESULT_PAUSE_MS - 1), []);
-  assert.deepEqual(hold.next(false, 10_000 + RESULT_PAUSE_MS).map(({ part }) => part), ["b"]);
-  hold.said("Should it ship?", true);
-  hold.next(true, 20_000);
-  assert.deepEqual(hold.next(false, 20_000 + QUESTION_PAUSE_MS - 1), []);
-  assert.deepEqual(hold.next(false, 20_000 + QUESTION_PAUSE_MS).map(({ part }) => part), ["c"]);
-});
-
-test("lab on: the user asking for updates lets one held topic follow at once", () => {
-  const hold = new TopicHold();
-  hold.setPauses(QUESTION_PAUSE_MS, RESULT_PAUSE_MS);
-  hold.hold(sentence("a"), true, 0);
-  hold.hold(sentence("b"), true, 0);
-  hold.awaitAnswer(1_000, false, true);
-  hold.answered();
-  hold.said("Two came in, want them?");
-  hold.next(true, 2_000);
-  assert.deepEqual(hold.next(false, 2_000 + TOPIC_GAP_MS).map(({ part }) => part), ["a"]);
-  hold.said("It works.", true);
-  assert.deepEqual(hold.next(false, 2_000 + 3 * TOPIC_GAP_MS), []);
+  assert.equal(onlyAsksForUpdates("Yeah, next update please."), true);
+  assert.equal(onlyAsksForUpdates("The card looks good. Any updates?"), false);
+  assert.equal(asksForUpdates("The card looks good. Any updates?"), true);
 });

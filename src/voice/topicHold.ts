@@ -1,26 +1,16 @@
 /**
- * Holds what the brain brings in from outside (`[new topic]` parts) while the user's own turn is
- * open: they talk, their words are on their way, or the answer to them hasn't been heard yet ("I'm
- * talking with you, I'm expecting an answer"). Then the topics play one at a time, in order.
- *
- * A held topic always plays (Tim, 31 Dec: "you did not tell me … then you say you told me"): until
- * then a newer answer of the brain threw every older held topic away, so in a running talk hardly any
- * was heard. It leaves unplayed only when the user says so ("stop", "not now"), read it, or cut it off:
- * once they have begun to hear it, it never starts again by itself. The chat keeps it marked then, and the
- * brain is told (results.ts).
+ * Holds what the brain brings in from outside (`[new topic]` parts) during a call. None of it ever plays by
+ * itself, at no pause and however long it waits (Tim, 1 Jan: "We're talking about one topic, I cannot switch
+ * to another one. … not automatically"): it waits in silence, in the chat and as a number on the bar, until
+ * the user asks for it ("updates", a tap) or the brain's reply brings it on (`[play: name]`), one at a time.
+ * Before that it came at the next pause (31 Dec), after a quiet minute (1 Dec), or not at all.
  */
 
-// No answer to their words in this long (a failed turn, a brain that stayed silent): the topics go.
+// No answer to their words in this long (a failed turn, a brain that stayed silent): what they asked for plays.
 export const ANSWER_WAIT_MS = 45_000;
-// Quiet between the end of what was heard (its echo tail over) and a held topic, so it never runs into
-// the answer. Short: on 31 Dec the user talked on 0.5 to 3 s after nearly every answer, and a topic that
-// waited longer never got its turn.
+// Quiet between the end of what was heard (its echo tail over) and a topic, so it never runs into the answer.
 export const TOPIC_GAP_MS = 600;
-// A topic that this many answers went before waits for no longer pause any more.
-const OVERDUE_ANSWERS = 2;
-// A topic they had begun to hear never plays again by itself, not once (31 Dec: three updates he had cut
-// off started again in one call). Only one cut before they could hear it (FALSE_START_MS) gets one more go.
-export const MAX_FALSE_STARTS = 1;
+// Cut before they could hear it, a topic waits again; later than this it stays unsaid.
 export const FALSE_START_MS = 1_000;
 
 export type TopicSentence = {
@@ -31,8 +21,6 @@ export type TopicSentence = {
   readonly part: string;
 };
 
-const asks = (text: string) => /\?["'”’)\]]*$/.test(text.trim());
-
 export class TopicHold {
   private held: TopicSentence[] = [];
   private awaitingSince: number | null = null;
@@ -41,31 +29,21 @@ export class TopicHold {
   private playing: string | null = null;
   /** The part that played before the user's words: what still comes of it goes before the others held. */
   private halfway: string | null = null;
-  /** Quiet needed after a question and after another topic (labs "One thing at a time": oneThing.ts). */
-  private pauses = { question: TOPIC_GAP_MS, result: TOPIC_GAP_MS };
-  /** What was said last: after a question the user gets time to answer it. */
-  private last: "answer" | "question" | "result" = "answer";
-  /** How many answers went before each part held. */
-  private readonly passed = new Map<string, number>();
-  /** The user asked for what's waiting: held topics follow the answer after the short gap. */
-  private wanted = false;
-  /** How often each part came back after a cut before it was heard. */
-  private readonly returns = new Map<string, number>();
+  /** What was asked for: one part, or (`part` null) the first; `atOnce` doesn't wait for an answer. */
+  private wanted: { readonly part: string | null; readonly atOnce: boolean } | null = null;
 
-  /** How long the talk must be quiet after a question, and after another topic, before a held one plays. */
-  setPauses(question: number, result: number): void {
-    this.pauses = { question: Math.max(TOPIC_GAP_MS, question), result: Math.max(TOPIC_GAP_MS, result) };
+  /** The user asked for what waits (`part` null: the first), or the brain's reply brings one on. */
+  want(part: string | null = null, atOnce = true): void {
+    this.wanted = { part, atOnce };
   }
 
   /**
-   * The user's words went to the brain: topics wait for its answer and follow it, unless `drop` (their
-   * words turn them away): then their parts are handed back, never to play by themselves.
+   * The user's words went to the brain. Topics wait on; the first follows the answer if the words `ask` for
+   * them. With `drop` (they turn them away) the parts are handed back, never to play.
    */
-  awaitAnswer(now: number, drop = false, asksForWaiting = false): string[] {
+  awaitAnswer(now: number, drop = false, ask = false): string[] {
     this.awaitingSince = now;
-    this.wanted = asksForWaiting;
-    this.last = "answer";
-    // What still comes of the topic before their words waits too: the answer goes first.
+    this.wanted = ask ? { part: null, atOnce: false } : null;
     this.pause();
     if (!drop) return [];
     const dropped = this.parts;
@@ -75,8 +53,6 @@ export class TopicHold {
 
   /** The brain's answer to their words is complete (it may still be playing). */
   answered(): void {
-    if (this.awaitingSince !== null)
-      for (const part of this.parts) this.passed.set(part, (this.passed.get(part) ?? 0) + 1);
     this.awaitingSince = null;
   }
 
@@ -84,11 +60,6 @@ export class TopicHold {
   pause(): void {
     this.halfway = this.playing ?? this.halfway;
     this.playing = null;
-  }
-
-  /** This sentence is being said (`result`: of a topic): after a question, a held topic leaves time to answer. */
-  said(text: string, result = false): void {
-    this.last = asks(text) ? "question" : result ? "result" : "answer";
   }
 
   /** The parts held, in the order they play. */
@@ -101,63 +72,45 @@ export class TopicHold {
     return this.parts.length;
   }
 
-  awaiting(now: number): boolean {
+  private awaiting(now: number): boolean {
     return this.awaitingSince !== null && now - this.awaitingSince < ANSWER_WAIT_MS;
   }
 
-  /** Quiet for long enough for `part` to play. */
-  private quiet(part: string, now: number): boolean {
-    const soon =
-      this.wanted || this.last === "answer" || (this.passed.get(part) ?? 0) >= OVERDUE_ANSWERS;
-    return now - this.busyAt >= (soon ? TOPIC_GAP_MS : this.pauses[this.last as "question" | "result"]);
-  }
-
-  /**
-   * Takes a `[new topic]` sentence if it has to wait (true); `busy` is the user having the floor or
-   * something still being heard.
-   */
-  hold(sentence: TopicSentence, busy: boolean, now: number): boolean {
-    if (busy) this.busyAt = now;
+  /** Takes a `[new topic]` sentence to wait (true); false for more of the part that plays now. */
+  hold(sentence: TopicSentence): boolean {
     if (sentence.part === this.playing) return false;
-    if (this.held.length > 0 || busy || this.awaiting(now) || !this.quiet(sentence.part, now)) {
-      // With the rest of its part: another result may have come in since (a part still being written).
-      const last = this.held.findLastIndex(({ part }) => part === sentence.part);
-      const end = sentence.part === this.halfway ? 0 : this.held.length;
-      this.held.splice(last < 0 ? end : last + 1, 0, sentence);
-      return true;
-    }
-    this.playing = sentence.part;
-    return false;
+    // With the rest of its part: another result may have come in since (a part still being written).
+    const last = this.held.findLastIndex(({ part }) => part === sentence.part);
+    const end = sentence.part === this.halfway ? 0 : this.held.length;
+    this.held.splice(last < 0 ? end : last + 1, 0, sentence);
+    return true;
   }
 
   /**
-   * The user talked over a topic before they could hear it: `rest` plays first at the next pause. False
-   * when they had begun to hear it, or it came back already; then it stays unsaid.
+   * The user talked over a topic: cut before they could hear it, `rest` waits again, before the others.
+   * False when they had begun to hear it; then it stays unsaid.
    */
   giveBack(rest: ReadonlyArray<TopicSentence>, heardMs: number): boolean {
     const part = rest[0]?.part;
-    if (part === undefined) return false;
-    const so = this.returns.get(part) ?? 0;
-    if (heardMs >= FALSE_START_MS || so >= MAX_FALSE_STARTS) return false;
-    this.returns.set(part, so + 1);
+    if (part === undefined || heardMs >= FALSE_START_MS) return false;
     if (this.playing === part) this.playing = null;
     this.held = [...rest, ...this.held];
     return true;
   }
 
-  /** The next held topic's sentences once it may play (after the answer and a pause), else none. */
+  /** The sentences of the topic that was asked for, once nothing else is heard; none when none was. */
   next(busy: boolean, now: number): TopicSentence[] {
-    if (busy) {
-      this.busyAt = now;
-      return [];
-    }
-    const first = this.held[0];
-    if (first === undefined || this.awaiting(now) || !this.quiet(first.part, now)) return [];
-    const topic = this.held.filter(({ part }) => part === first.part);
-    this.held = this.held.filter(({ part }) => part !== first.part);
-    // One asked-for result at a time: the next waits for a pause again, or for them to ask again.
-    this.wanted = false;
-    this.playing = first.part;
+    if (busy) this.busyAt = now;
+    const { wanted } = this;
+    if (wanted === null || busy || now - this.busyAt < TOPIC_GAP_MS) return [];
+    if (!wanted.atOnce && this.awaiting(now)) return [];
+    // One for each time they ask.
+    this.wanted = null;
+    const chosen = wanted.part ?? this.held[0]?.part;
+    const topic = this.held.filter(({ part }) => part === chosen);
+    if (topic.length === 0) return [];
+    this.held = this.held.filter(({ part }) => part !== chosen);
+    this.playing = chosen!;
     this.busyAt = now;
     return topic;
   }
@@ -173,10 +126,7 @@ export class TopicHold {
     this.awaitingSince = null;
     this.playing = null;
     this.halfway = null;
-    this.last = "answer";
-    this.wanted = false;
-    this.returns.clear();
-    this.passed.clear();
+    this.wanted = null;
   }
 }
 

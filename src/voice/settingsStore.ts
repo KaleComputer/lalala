@@ -40,7 +40,7 @@ export type Labs = {
   readonly followButton: boolean;
   /** On-device 4-action duplex turn-policy ONNX model + UMAI "uhm" filled-pause floor hold (default OFF). */
   readonly duplexTurnPolicy: boolean;
-  /** One listed item per reply; outside results wait for a pause in the talk or the user's ask (oneThing.ts). */
+  /** One listed item per reply; (outside results always wait for the user's ask: topicHold.ts) (oneThing.ts). */
   readonly oneThing: boolean;
 };
 const isSiteHost = () => import.meta.env?.LALALA_HOST === "site";

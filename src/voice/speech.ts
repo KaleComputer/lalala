@@ -39,9 +39,9 @@ import {
   speakableText,
   stripEcho,
 } from "./speechText";
-import { asksForUpdates, QUESTION_PAUSE_MS, RESULT_PAUSE_MS } from "./oneThing";
+import { asksForUpdates, onlyAsksForUpdates } from "./oneThing";
 import type { Said } from "./heardEvent";
-import { expireResults, keepTails, newsOf, resultBegun } from "./results";
+import { expireResults, keepTails, newsOf, noteWaiting, resultBegun } from "./results";
 import { heldReply, TOPIC_GAP_MS, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
 import { VoiceComb } from "./voiceComb";
 import { micDeviceId, subscribeSettings, syncedSettings } from "./settingsStore";
@@ -1060,6 +1060,7 @@ export class VoiceSession {
     this.waiting = [];
     this.ownWaiting = [];
     this.topics.clear();
+    noteWaiting([]);
     this.onAir = [];
     this.unheard = [];
     this.cutParts.clear();
@@ -1131,14 +1132,13 @@ export class VoiceSession {
     const topic = opensReply
       ? /^([^:.!?]{1,80}):\s/.exec(spoken)?.[1]?.trim().toLowerCase()
       : undefined;
-    const now = performance.now();
     if (part !== undefined) {
       if (this.cutParts.has(part)) return "";
       const sentence = { text: spoken, topic, switching, part };
       // He talks over it while it is still being written: the rest waits with what he cuts.
       if (this.timHasTheFloor() || this.waiting.length > 0) this.topics.pause();
       const wasHeld = this.topics.count;
-      if (this.topics.hold(sentence, this.topicBusy(now), now)) {
+      if (this.topics.hold(sentence)) {
         if (this.topics.count > wasHeld)
           voiceLog("voice", "topic.held", { text: spoken, held: this.topics.count });
         return spoken;
@@ -1191,7 +1191,6 @@ export class VoiceSession {
     player: SpeechPlayer,
     sentence: Pick<TopicSentence, "text" | "topic" | "switching"> & { readonly part?: string },
   ): void {
-    this.topics.said(sentence.text, sentence.part !== undefined);
     player.speak(sentence.text, sentence.topic, sentence.switching, sentence.part);
   }
 
@@ -1201,7 +1200,7 @@ export class VoiceSession {
    * of them together"), so it goes back with his message as `[unheard: …]` and the brain answers all
    * of it in one reply (14 Nov's "you don't answer me" came from dropping it with no answer after).
    * Only a bare backchannel ("okay") lets it play. What he cut off of an answer is returned too. Held
-   * `[new topic]` parts stay and follow the answer, unless his words turn them away ("stop", "never
+   * `[new topic]` parts wait on (the first follows if he asks for updates), unless his words turn them away ("stop", "never
    * mind"): what of them hasn't reached him is results.ts's to say.
    */
   timSpoke(text = ""): string[] {
@@ -1214,6 +1213,8 @@ export class VoiceSession {
     const waiting = dropWaiting ? this.waiting.map(({ text: line }) => line) : [];
     if (dropWaiting) this.waiting = [];
     const dropped = this.topics.awaitAnswer(performance.now(), replaces, asksForUpdates(text));
+    // "Updates": the app has them, so the first plays at once (the brain says nothing to it).
+    if (onlyAsksForUpdates(text) && this.topics.count > 0) this.playUpdate();
     for (const part of dropped) this.cutParts.add(part);
     if (dropped.length > 0) voiceLog("voice", "topic.dropped", { parts: dropped.length, by: text });
     const lines = unheardLines([...this.unheard, waiting]);
@@ -1232,6 +1233,12 @@ export class VoiceSession {
       this.topics.parts.includes(part) ||
       this.player?.partsLeft.has(part) === true
     );
+  }
+
+  /** The user wants to hear what waits: this part, or the first. It plays once nothing else is heard. */
+  playUpdate(part: string | null = null, atOnce = true): void {
+    voiceLog("voice", "topic.wanted", { part, held: this.topics.count });
+    this.topics.want(part, atOnce);
   }
 
   /** The `[new topic]` parts that wait to play, in order: Tim has not heard them (or only their start). */
@@ -1266,15 +1273,6 @@ export class VoiceSession {
     this.topics.answered();
   }
 
-  /**
-   * Labs "One thing at a time" (oneThing.ts): held `[new topic]` parts leave Tim time to answer a
-   * question, and to say something between two of them, unless he asks for what's waiting.
-   */
-  setOneThing(on: boolean): void {
-    if (on) this.topics.setPauses(QUESTION_PAUSE_MS, RESULT_PAUSE_MS);
-    else this.topics.setPauses(TOPIC_GAP_MS, TOPIC_GAP_MS);
-  }
-
   /** Sentences the app kept from playing (a reply's second item on): his next words report them. */
   withhold(texts: ReadonlyArray<string>): void {
     if (texts.length === 0) return;
@@ -1296,6 +1294,7 @@ export class VoiceSession {
   private releaseTopic(player: SpeechPlayer, now: number): void {
     // One whose time has passed is dropped (results.ts tells the engine, and that this session).
     if (this.topics.count > 0) expireResults();
+    noteWaiting(this.topics.parts);
     const next = this.topics.next(this.topicBusy(now), now);
     if (next.length === 0) return;
     const topic = next.flatMap((sentence) => this.newsIn(sentence) ?? []);

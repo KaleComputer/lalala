@@ -1,9 +1,10 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { BridgeState } from "../../t3/bridge";
 import { callStartsWith, useBrainVersion, wantCallOnConnect } from "../adapters/harness/paired";
 import { setChatCompact } from "../chatActions";
 import { openVoiceSettings, useSettingsOpen } from "../settingsOpen";
+import { askForUpdate, subscribeResults, waitingCount } from "../results";
 import { StreamerText } from "../streamerMode";
 import { type OpenThread, closeThread, isBackToBrain, openThreadNow, sendToOpenThread, useOpenThread } from "../subThread";
 import type { VoiceFileRef } from "../VoiceInput";
@@ -568,6 +569,7 @@ const TopBar = memo(function TopBar({
       <div className="v3-top-r">
         {/* The Canvas tab's Canvases button (CanvasSwitcher's, with the canvas's code) goes here. */}
         <span className="v3-cvhost" data-cut="" ref={setCanvasTabHost} data-v3-canvas-tab-host="" />
+        <Updates />
         {/* Settings, the app's only one, just left of the call (Tim, 8 Dec). */}
         <button
           type="button"
@@ -600,6 +602,29 @@ const TopBar = memo(function TopBar({
     </header>
   );
 });
+
+/**
+ * How many updates from outside wait in the call, over the call and the chat alike: they never play by
+ * themselves (Tim, 1 Jan), a tap plays the next one.
+ */
+function Updates() {
+  const count = useSyncExternalStore(subscribeResults, waitingCount, () => 0);
+  if (count === 0) return null;
+  const label = `${count} ${count === 1 ? "update" : "updates"}`;
+  return (
+    <button
+      type="button"
+      className="v3-updates"
+      data-cut=""
+      data-v3-updates={count}
+      aria-label={`${label} waiting. Play the next one.`}
+      title="Play the next one (or say “updates”)"
+      onClick={() => askForUpdate()}
+    >
+      {label}
+    </button>
+  );
+}
 
 /** The open thread's title and, when the brain's agents list has it, its state and step. */
 function ThreadTitle({ thread }: { readonly thread: OpenThread }) {

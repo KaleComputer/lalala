@@ -340,6 +340,24 @@
   letter-spacing: 0.12em;
   font-variant-numeric: tabular-nums;
 }
+/* Updates that wait in the call: a small number, still, left of Settings; a tap plays the next one. */
+.v3-updates {
+  flex: none;
+  height: 40px;
+  padding: 0 10px;
+  font: 400 12px/1 var(--v3-fm);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--v3-yellow);
+  background: color-mix(in srgb, var(--v3-yellow) 10%, var(--v3-surface));
+  --cut-tl: var(--v3-cut);
+  --cut-br: var(--v3-cut);
+  --cut-line: color-mix(in srgb, var(--v3-yellow) 55%, transparent);
+}
+.v3-updates:focus-visible {
+  outline: 2px solid var(--v3-cyan);
+  outline-offset: 2px;
+}
 .v3-call[data-incall] .v3-icon {
   stroke-width: 2;
 }

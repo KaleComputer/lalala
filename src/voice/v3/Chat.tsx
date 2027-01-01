@@ -47,7 +47,7 @@ import {
   warmImageUrl,
 } from "./imageCache";
 import Lightbox, { type LightboxPictures } from "./Lightbox";
-import { readOutdated, readResult, resultsLive, subscribeResults, unreadKind } from "../results";
+import { askForUpdate, readOutdated, readResult, resultsLive, subscribeResults, unreadKind, waitingPart } from "../results";
 import { steerNow, useSteer } from "./steer";
 import { setReplyTo, showAgent, showCard, splitReply, useCalls, useFrameBridge, useSince } from "./stores";
 import {
@@ -1231,12 +1231,14 @@ const READ_MS = 3_000;
 const PRESENT_EVENTS = ["pointermove", "pointerdown", "touchmove", "wheel", "keydown"] as const;
 
 /**
- * Under a result the call hasn't said to its end (results.ts). In a call a tap marks it as read, and it
- * isn't said any more; after the call also reading it does: on screen, with the user there.
+ * Under a result the call hasn't said to its end (results.ts). While it waits in the call a tap plays it;
+ * otherwise a tap marks it as read, and after the call also reading it does: on screen, with the user there.
  */
 function Unread({ reply }: { readonly reply: string }) {
   const unread = useSyncExternalStore(subscribeResults, () => unreadKind(reply));
   const live = useSyncExternalStore(subscribeResults, resultsLive);
+  // It waits in the call: a tap plays it (Tim, 1 Jan: never by itself).
+  const part = useSyncExternalStore(subscribeResults, () => waitingPart(reply));
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const mark = ref.current;
@@ -1273,10 +1275,11 @@ function Unread({ reply }: { readonly reply: string }) {
       type="button"
       className="v3-unread"
       data-v3-unread=""
-      title="Mark as read"
-      onClick={() => readResult(reply)}
+      data-play={part === null ? undefined : ""}
+      title={part === null ? "Mark as read" : "Play it now"}
+      onClick={() => (part === null ? readResult(reply) : askForUpdate(part))}
     >
-      {unread === "cut" ? "Cut off" : "Not heard yet"}
+      {part !== null ? "Update · tap to hear" : unread === "cut" ? "Cut off" : "Not heard yet"}
     </button>
   );
 }

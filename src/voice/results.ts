@@ -98,14 +98,15 @@ export const NO_RESULTS: Results = { results: [], tails: [] };
 const MAX_KEPT = 60;
 const TAIL_KEPT_MS = 60 * 60_000;
 
-/** `[result: <name> until=HH:MM]` and `[outdated: <name>]` (or `[drop: <name>]`): never shown, never said. */
-export const ANY_RESULT_TAG = /\s*\[(?:result|outdated|drop):[^\]]*\]\s*/gi;
+/** `[result: <name> until=HH:MM]`, `[outdated: <name>]` (or `[drop: <name>]`) and `[play: <name>]`: never shown, never said. */
+export const ANY_RESULT_TAG = /\s*\[(?:(?:result|outdated|drop|play):[^\]]*|play)\]\s*/gi;
 /** One still coming in at the end of a reply being written. */
-export const OPEN_RESULT_TAG = /\s*\[(?:result|outdated|drop):[^\]]*$/i;
+export const OPEN_RESULT_TAG = /\s*\[(?:result|outdated|drop|play):[^\]]*$/i;
 /** For the chat: they go as `[heard]` does (chatText.ts, which the server loads too, takes that one out). */
 export const hideResultTags = (text: string): string =>
-  text.replace(/\[(?:result|outdated|drop):[^\]]*\]/gi, "[heard]");
+  text.replace(/\[(?:(?:result|outdated|drop|play):[^\]]*|play)\]/gi, "[heard]");
 const RESULT_TAG = /\[result:\s*([^\]]*)\]/i;
+const PLAY_TAG = /\[play(?::\s*([^\]]*))?\]/gi;
 const OUTDATED_TAG = /\[(?:outdated|drop):\s*([^\]]*)\]/gi;
 const UNTIL = /\buntil\s*=\s*"?(\d{1,2}):(\d{2})"?/i;
 const DAY_MS = 24 * 60 * 60_000;
@@ -350,7 +351,7 @@ const HELD_LISTED = 6;
 const LEFT_OUT_LISTED = 12;
 /**
  * The results that wait in the app, for the message's tags (`lines` as results.ts writes them), "" when
- * none do: `[held: 1 result the user has NOT heard yet, the app plays it at the next pause: result harness-time "Mira: …"]`.
+ * none do: `[held: 1 result the user has NOT heard yet, in silence until they ask or your play tag: result harness-time "Mira: …"]`.
  */
 export function heldTag(lines: ReadonlyArray<string>, heard: ReadonlyArray<string> = []): string {
   // In this tag and not one of its own: the chat (and the server's part of it) already takes this one out.
@@ -362,7 +363,7 @@ export function heldTag(lines: ReadonlyArray<string>, heard: ReadonlyArray<strin
   const what = lines.length === 1 ? "1 result" : `${lines.length} results`;
   const more = lines.length > HELD_LISTED ? ` · and ${lines.length - HELD_LISTED} more` : "";
   const list = lines.slice(0, HELD_LISTED).map(tagLine).join(" · ");
-  return `[held: ${what} the user has NOT heard yet, the app plays ${lines.length === 1 ? "it" : "them"} at the next pause: ${list}${more}${known === "" ? "" : `. ${known}`}]\n`;
+  return `[held: ${what} the user has NOT heard yet, in silence until they ask or your play tag: ${list}${more}${known === "" ? "" : `. ${known}`}]\n`;
 }
 
 /** The results that wait in the call, in the order they play: for `[held: …]`. */
@@ -434,7 +435,11 @@ export type ResultGone = {
   readonly ids: ReadonlyArray<string>;
   readonly why: "read" | "replaced" | "outdated" | "time passed";
 };
+/** The user taps an update (`detail`: its part, or null for the first): the call plays it. */
+export const UPDATE_PLAY_EVENT = "lalala:update-play";
 const listeners = new Set<() => void>();
+/** The parts that wait in this page's call, in order. */
+let waiting: ReadonlyArray<string> = [];
 let state: Results = load();
 let live = false;
 
@@ -480,6 +485,20 @@ export const unreadKind = (reply: string): "new" | "cut" | null => {
 };
 export const resultsLive = () => live;
 
+/** What waits in the call now (the session says, every frame). */
+export function noteWaiting(parts: ReadonlyArray<string>): void {
+  if (parts.length === waiting.length && parts.every((part, index) => part === waiting[index])) return;
+  waiting = [...parts];
+  for (const listener of listeners) listener();
+}
+/** How many updates wait, for the number on the bar. */
+export const waitingCount = () => waiting.length;
+/** The part of this reply that waits in the call, for a tap on it in the chat; null when none does. */
+export const waitingPart = (reply: string): string | null =>
+  state.results.find((result) => result.reply === reply && waiting.includes(result.id))?.id ?? null;
+export const askForUpdate = (part: string | null = null) =>
+  document.dispatchEvent(new CustomEvent(UPDATE_PLAY_EVENT, { detail: part }));
+
 function drop({ state: next, gone }: Dropped, why: ResultGone["why"]): void {
   set(next);
   if (gone.length === 0) return;
@@ -520,6 +539,29 @@ export function readOutdated(rows: Iterable<ReplyRow>): void {
     const at = Date.parse(item.startedAt ?? item.updatedAt);
     drop(withOutdated(state, { id: item.id, at, names: outdatedNames(item.text) }), "outdated");
   }
+}
+
+/**
+ * The waiting parts that the brain's finished replies since `since` bring on (`[play: <name>]`; `[play]` is the
+ * first one, null). Each tag counts once.
+ */
+export function takePlays(rows: Iterable<ReplyRow & { readonly item: { readonly streaming: boolean } }>, since: number): Array<string | null> {
+  const plays: Array<string | null> = [];
+  for (const { item } of rows) {
+    if (item.type !== "assistant_message" || item.streaming || !/\[play\b/i.test(item.text)) continue;
+    if (Date.parse(item.startedAt ?? item.updatedAt) < since) continue;
+    [...item.text.matchAll(PLAY_TAG)].forEach((match, index) => {
+      const tag = `${item.id}~play${index}`;
+      if (state.read?.includes(tag)) return;
+      set({ ...state, read: [...(state.read ?? []), tag].slice(-MAX_KEPT) });
+      const name = (match[1] ?? "").trim();
+      const held = state.results.filter(({ id }) => waiting.includes(id));
+      const named = name === "" ? [] : byName(held, name).length > 0 ? byName(held, name) : byFirstWords(held, name);
+      if (name === "") plays.push(null);
+      else if (named[0] !== undefined) plays.push(named[0].id);
+    });
+  }
+  return plays;
 }
 
 export const noteResult = (id: string, reply: string, text: string, at: number, mark: ResultMark = {}) =>

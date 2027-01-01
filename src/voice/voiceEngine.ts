@@ -141,6 +141,8 @@ import {
   resultMarks,
   resultsCall,
   resultWritten,
+  takePlays,
+  UPDATE_PLAY_EVENT,
   unheardResults,
   waitingLines,
 } from "./results";
@@ -1317,10 +1319,9 @@ export function useVoiceEngine({
     }
     const session = sessionRef.current;
     if (session === null) return;
-    session.setOneThing(oneThing);
     readOutdated(brainItems);
     // Replies in runs only something from outside woke wait like a `[new topic]`, marker or not.
-    const outside = oneThing ? outsideRuns(items) : new Set<string>();
+    const outside = outsideRuns(items);
     // The user's latest words on the thread (by message id; an older bridge's rows carry none).
     const awaited = awaitedMessageRef.current;
     const asked =
@@ -1586,6 +1587,8 @@ export function useVoiceEngine({
         unansweredRef.current = [];
       }
     }
+    // After the replies above went to the voice: what one of them brings on follows it.
+    for (const part of takePlays(items, sessionStartedAtRef.current - 1_000)) session.playUpdate(part, false);
     // A half sentence nobody wrote again before the run ended: the next message tells the brain.
     if (cutTailsRef.current.size > 0) {
       const restarted = restartedReplies(items);
@@ -1708,9 +1711,12 @@ export function useVoiceEngine({
     };
     window.addEventListener("keydown", onKeyDown);
     document.addEventListener(RESULT_GONE_EVENT, onGone);
+    const onPlay = (event: Event) => sessionRef.current?.playUpdate((event as CustomEvent<string | null>).detail);
+    document.addEventListener(UPDATE_PLAY_EVENT, onPlay);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener(RESULT_GONE_EVENT, onGone);
+      document.removeEventListener(UPDATE_PLAY_EVENT, onPlay);
       sessionRef.current?.stop();
       sessionRef.current = null;
     };

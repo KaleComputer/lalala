@@ -3,7 +3,7 @@
 // he sends names what he hasn't heard; and hanging up loses nothing.
 // Its own lalala (temp state, its own port, no T3) and a headless, muted Chrome with a silent microphone.
 // The player and its audio clock are the real ones; only the voice is a plain sound of a set length.
-// Run: node scripts/results-reach/page.browser.mjs [main|cut|known]   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
+// Run: node scripts/results-reach/page.browser.mjs [asked|main|cut|known]   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -14,7 +14,7 @@ import { launchChrome, sleep, startServer } from "../v3/lib.mjs";
 const root = NodePath.resolve(import.meta.dirname, "../..");
 const SHOTS = process.env.LALALA_V3_SHOTS ?? "/tmp/lalala-v3-shots";
 const SENTENCE_S = 1.6;
-// "main", "cut" or "known" runs a third of it (a minute at most), nothing all of it.
+// "asked", "main", "cut" or "known" runs a part of it (a minute at most), nothing all of it.
 const only = process.argv[2];
 const failures = [];
 const check = (ok, what) => {
@@ -111,7 +111,65 @@ try {
   await until(`globalThis.__session?.active === true`, "the call", 30_000);
   await sleep(500);
 
-  if (only !== "cut" && only !== "known") {
+  if (only === undefined || only === "asked") {
+    console.log("\n1 Jan: a result comes in while he talks, and nothing plays it but his ask");
+    const number = () => page(`document.querySelector("[data-v3-updates]")?.innerText ?? ""`);
+    await says("Let's talk about the contract.");
+    await page(`__session.timHasTheFloor = () => true`);
+    await result("one", "[result: chat-rules] Sarah: the rules are on their card.");
+    await sleep(300);
+    await page(`delete __session.timHasTheFloor`);
+    await answers("The contract is signed.");
+    await until(`__heard.includes("The contract is signed.")`, "the answer", 8_000);
+    await result("two", "[result: voices] Peter: the voices are ready. There are eight.");
+    await result("three", "[result: speed] Mira: it is twice as fast.");
+    await sleep(2_500);
+    check((await number()) === "3 updates", `the bar counts them (${await number()})`);
+    check((await marks()).length === 3, "the chat shows them, marked");
+    await chrome.size(393, 852, true);
+    await sleep(400);
+    await chrome.screenshot(NodePath.join(SHOTS, "updates-call-phone.png"));
+    await chrome.size(1200, 900, false);
+    // A minute of silence, and then ten: the page's clock jumps, the call goes on.
+    for (const ms of [61_000, 600_000]) {
+      await page(`(() => { const now = performance.now.bind(performance); performance.now = () => now() + ${ms}; })()`);
+      await sleep(1_500);
+    }
+    check(JSON.stringify(await heard()) === JSON.stringify(["The contract is signed."]), `nothing plays by itself, not after eleven minutes either (${JSON.stringify(await heard())})`);
+    const talk = await says("And the date?");
+    check(/\[held: 3 results the user has NOT heard yet, in silence until they ask or your play tag: result chat-rules /.test(talk), "the brain knows what waits");
+    await answers("The fifth of January.");
+    await until(`__heard.includes("The fifth of January.")`, "the answer", 8_000);
+    await sleep(2_000);
+    check((await heard()).length === 2, "nor after the next answer");
+
+    await page(`__session.events.onUtterance("Updates, please.")`);
+    await until(`__heard.includes("Sarah: the rules are on their card.")`, "the first one, asked for", 6_000);
+    check(true, "he says \"updates\": the first plays at once, before the brain answers");
+    run += 1;
+    await answers("...");
+    await sleep(2_500);
+    check((await heard()).length === 3 && (await number()) === "2 updates", `only that one (${await number()})`);
+    await chrome.click("[data-v3-updates]");
+    await until(`__heard.includes("There are eight.")`, "the next one, tapped on the bar", 8_000);
+    await sleep(2_000);
+    check((await heard()).length === 5 && (await number()) === "1 update", `a tap on the number plays the next (${await number()})`);
+    await says("Good. What else was there?");
+    await answers("The speed. [play: speed]");
+    await until(`__heard.includes("Mira: it is twice as fast.")`, "the one the brain brings on", 8_000);
+    check((await heard()).slice(-2).join(" | ") === "The speed. | Mira: it is twice as fast.", "the brain's tag plays one, after its reply");
+    check((await number()) === "" && (await marks()).length === 0, "none is left");
+    check(!/\[play/.test(await page(`document.querySelector("[data-v3-chat]").innerText`)), "the tag isn't shown");
+    await result("four", "[result: games] Tom: the games are in.");
+    await sleep(300);
+    await page(`document.querySelector("[data-v3-message] [data-v3-unread]").click()`);
+    await until(`__heard.includes("Tom: the games are in.")`, "one tapped in the chat", 8_000);
+    check(true, "a tap on it in the chat plays it");
+  }
+  // From here on he taps whenever something waits and it is quiet.
+  if (only !== "asked")
+    await page(`(() => { const s = __session; setInterval(() => { if (s.active && s.topics.count > 0 && s.topics.wanted === null && !s.topics.awaiting(performance.now()) && !s.player?.speaking) s.playUpdate(); }, 40); })()`);
+  if (only === undefined || only === "main") {
   console.log("\na result comes in before the answer to his words");
   await says("How is the harness?");
   await result("r1", "Sarah: one decision. It waits for the listener. Is that okay?");
@@ -268,7 +326,7 @@ try {
   check(!(await heard()).includes("The rest is outdated by now.") && (await marks()).length === 0, "it never plays, and nothing stays marked");
 
   }
-  if (only !== "main" && only !== "known") {
+  if (only === undefined || only === "cut") {
   console.log("\nonce he has begun to hear one, no way back into the talk (final review)");
   // Every start of a sentence, also of one that is said again.
   await page(`(() => { globalThis.__starts = []; const P = Object.getPrototypeOf(__session.player); const schedule = P.schedule;
@@ -332,7 +390,7 @@ try {
   }
 
   }
-  if (only !== "main" && only !== "cut") {
+  if (only === undefined || only === "known") {
     console.log("\n1 Jan: three results of one name, the same time in each");
     const from = (await heard()).length;
     const since = async () => (await heard()).slice(from);

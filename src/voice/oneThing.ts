@@ -5,13 +5,6 @@
  * the brain writes. Pure, so scripts/one-thing tests them; VoiceHost and speech.ts use them.
  */
 
-// An outside result follows the brain's answer after topicHold's short gap. After a question the user
-// gets this long to start answering, and between two results there is a pause to say something, unless
-// they ask for what's waiting. It was a quiet minute in every case until 31 Dec: in a running talk that
-// never comes, and hardly any result was heard.
-export const QUESTION_PAUSE_MS = 5_000;
-export const RESULT_PAUSE_MS = 3_000;
-
 const COUNT_WORDS =
   "two|three|four|five|six|seven|eight|nine|ten|several|a few|a couple of|a couple|\\d+";
 const LIST_NOUNS =
@@ -60,11 +53,21 @@ export function oneItem(state: ItemState, sentence: string): { state: ItemState;
   return { state: { listed, asked, cut: false }, speak: true };
 }
 
-// The user asking for what's waiting: held results play right after the answer, not after the quiet.
-const ASKS_FOR_UPDATES =
-  /\b(?:any\s+(?:news|updates?|results?)|(?:what(?:'s|\s+is|\s+are)?|whats)\s+(?:new|waiting|pending|in\s+the\s+queue)|what\s+came\s+in|(?:give|tell)\s+me\s+(?:the\s+)?(?:updates?|results?|news)|updates?\s+(?:please|now)|next\s+(?:topic|update|result)|other\s+(?:topics|updates|results)|what\s+else\s+(?:is\s+there|came\s+in|is\s+waiting))\b/i;
+// The user asking for what waits. To the end of the clause: "what's new in the harness?" asks the brain.
+const ASKING =
+  "(?:(?:(?:any|the|my|next|more|other|all)\\s+)*updates?|any\\s+(?:news|results?)|(?:what(?:'s|\\s+is|\\s+are)?|whats)\\s+(?:new|waiting|pending|in\\s+the\\s+queue)|what\\s+came\\s+in|(?:give|tell|play|read|show)\\s+(?:me\\s+)?(?:(?:the|my|next|any)\\s+)*(?:updates?|results?|news)|next\\s+result|other\\s+results|what\\s+else\\s+(?:is\\s+there|came\\s+in|is\\s+waiting))";
+const POLITE = "(?:,?\\s+(?:please|now|then))*";
+const LEAD_IN = "(?:(?:and|so|ok|okay|yes|yeah|yep|hey|now|please|lalala|cool|good|great|perfect|alright|can\\s+you|could\\s+you|let's\\s+hear)\\b[,.!]?\\s+)*";
+/** Nothing but the ask: the app plays one at once, without waiting for the brain. */
+const ONLY_ASKS = new RegExp(`^${LEAD_IN}${ASKING}${POLITE}[.?!]*$`, "i");
+// Inside more words "update" alone is mostly about something else ("update the card"): those need more.
+const ASKS_TOO = new RegExp(
+  `(?:^|[.?!,]\\s+)${LEAD_IN}${ASKING}${POLITE}(?=[.?!,]|$)`,
+  "i",
+);
 
-export const asksForUpdates = (text: string) => ASKS_FOR_UPDATES.test(text);
+export const onlyAsksForUpdates = (text: string) => ONLY_ASKS.test(text.trim());
+export const asksForUpdates = (text: string) => ASKS_TOO.test(text.trim());
 
 type RunRow = {
   readonly item: {

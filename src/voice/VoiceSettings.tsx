@@ -2277,7 +2277,7 @@ function LabsSection() {
       </Row>
       <Row
         title="One thing at a time"
-        description="A reply that lists several things plays only the first; the rest waits for you to ask. Results from other threads come one by one after an answer, and leave you time to answer a question first."
+        description="A reply that lists several things plays only the first; the rest waits for you to ask. Results from other threads never play by themselves in a call: say “updates” or tap the number."
         field
       >
         <Toggle
