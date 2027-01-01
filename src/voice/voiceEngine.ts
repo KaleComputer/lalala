@@ -131,6 +131,7 @@ import { ANY_TOPIC_TAG } from "./topics/model";
 import {
   ANY_RESULT_TAG,
   expireResults,
+  newsOf,
   noteResult,
   OPEN_RESULT_TAG,
   openResult,
@@ -1551,7 +1552,7 @@ export function useVoiceEngine({
             const kept = sentence.replaceAll(TOPIC_MARK, "").replaceAll(QUIET_TOPIC_MARK, "").trim();
             // The rest of a result he won't hear: it stays marked in the chat, and the brain is told.
             if (part !== undefined) {
-              if (/[\p{L}\p{N}]/u.test(kept) && !session.wasDropped(part)) noteResult(part, item.id, kept, startedAt, mark);
+              if (/[\p{L}\p{N}]/u.test(kept) && !session.wasDropped(part) && newsOf(part, kept) !== "") noteResult(part, item.id, kept, startedAt, mark);
               continue;
             }
             withheldRef.current.set(item.id, [...(withheldRef.current.get(item.id) ?? []), kept]);

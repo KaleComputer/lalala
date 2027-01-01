@@ -20,7 +20,7 @@ const { ANY_RESULT_TAG, hideResultTags, OPEN_RESULT_TAG, outdatedNames, resultMa
 const { shortId } = await import("../../src/voice/inbox/capture.ts");
 const { chatReplyText } = await import("../../src/voice/chatText.ts");
 const { newsIn } = await import("../../src/voice/heardNews.ts");
-const { isHeardLine, takeHeard, withBegun, withNews } = results;
+const { isHeardLine, takeHeard, withBegun, withNews, withRead } = results;
 const { withCanvas } = await import("../../src/voice/brief.ts");
 const { chatUserText } = await import("../../src/voice/chatText.ts");
 
@@ -470,9 +470,9 @@ test("1 Jan, 10:27 to 10:30: what he heard of a result is never said again by th
   state = arrives(state, "c#1", 3, C);
   // The brain is told of both, though the third replaced the second before his next message.
   const told = takeHeard(state);
-  assert.deepEqual(told.lines.map(isHeardLine), [true, true]);
+  assert.deepEqual(told.lines.map(isHeardLine), [true, true, true]);
   const text = withCanvas("Oh no, not this again.", [...takeUnheard(state, ["c#1"], 1).lines, ...told.lines], [], heldLines(told.state, ["c#1"]));
-  assert.match(text, /\[held: 1 result the user has NOT heard yet, .*"Mira: Cleo's full version is expected around 12:30, games included\. .*"\. The user HAS heard these, never write them again: result full-version-time "Mira: .* instead of 2.*" · result full-version-time, only its start was heard "Mira: .*"\]\n/);
+  assert.match(text, /\[held: 1 result the user has NOT heard yet, .*"Mira: Cleo's full version is expected around 12:30, games included\. .*"\. The user HAS heard these, never write them again: result full-version-time "Mira: .* instead of 2.*" · result full-version-time, only up to here "Mira: And one correction you need before Cleo plays a game\. \(cut off here\)" · result full-version-time, not said again "Mira: Cleo's full version is expected around 12:30\."\]\n/);
   assert.equal(chatUserText(text), "Oh no, not this again.");
   assert.deepEqual(takeHeard(told.state).lines, [], "each once");
   [said, state] = plays(told.state, "c#1", C);
@@ -485,7 +485,7 @@ test("1 Jan, 10:27 to 10:30: what he heard of a result is never said again by th
 });
 
 test("whatever isn't plainly the same is news", () => {
-  const heard = ["Mira: the full version is expected around 12:30 instead of 2, because it doesn't wait.", "The build is done except for iOS.", "The tests pass if the cache is cold."];
+  const heard = ["Mira: the full version is expected around 12:30 instead of 2, because it doesn't wait.", "The build is done except for iOS.", "The tests pass if the cache is cold.", "Android: the build is ready.", "The release is today.", "It is not the sounds.", "It costs $500 a month.", "It changed by +5 degrees.", "We ship at 2 so long as the test passes.", "It goes out today and only to staff."];
   const same = (text) => assert.equal(newsIn(text, heard).news, "", text);
   const news = (text) => assert.equal(newsIn(text, heard).news, text, text);
   same("Mira: the full version is still expected around 12:30.");
@@ -499,6 +499,14 @@ test("whatever isn't plainly the same is news", () => {
     "Is the full version expected around 12:30?",
     "Mira: the full version is expected around 12:30, if the check passes.",
     "All good.",
+    "iPhone: the build is ready.",
+    "Not true: the release is today.",
+    "It is not just the sounds.",
+    "It costs €500 a month.",
+    "It changed by -5 degrees.",
+    "We ship at 2.",
+    "It goes out today.",
+    "Mira: the full version is expected around 12:30, pending the check.",
   ]) news(text);
   assert.equal(newsIn("Mira: the full version is expected around 12:30, and games are in.", heard).news, "Mira: and games are in.");
   assert.equal(newsIn(A[0], []).news, A[0]);
@@ -516,6 +524,49 @@ test("something that changed back is news again", () => {
     [said, state] = plays(state, id, [text]);
     assert.deepEqual(said, expected);
   }
+});
+
+test("changed while he heard only its start, or read it: the old fact is news again; other news in between leaves it known", () => {
+  const between = (act) => {
+    let state = arrives(NO_RESULTS, "a#1", 1, [B[0]]);
+    [, state] = plays(state, "a#1", [B[0]]);
+    state = act(state);
+    state = arrives(state, "z#1", 9, [B[0]]);
+    return plays(state, "z#1", [B[0]])[0];
+  };
+  const two = ["Mira: Cleo's full version is expected around 2, because the fix takes longer."];
+  assert.deepEqual(between((state) => withBegun(plays(arrives(state, "b#1", 2, two), "b#1", two, 0)[1], "b#1")), [B[0]], "he cut it after \"2\"");
+  assert.deepEqual(between((state) => withHeard(state, [{ text: "Cleo's version slipped, it is expected later." }])), [B[0]], "an answer said so");
+  assert.deepEqual(between((state) => withRead(arrives(state, "b#1", 2, two), "b").state), [B[0]], "he read it in the chat");
+  assert.deepEqual(between((state) => plays(arrives(state, "b#1", 2, ["Mira: the sounds are in."]), "b#1", ["Mira: the sounds are in."])[1]), []);
+  assert.equal(withNews(plays(arrives(NO_RESULTS, "a#1", 1, [B[0]]), "a#1", [B[0]])[1], "a#1", B[0]).text, B[0]);
+});
+
+test("streamed sentence by sentence, what he knows is still left out", () => {
+  let state = arrives(NO_RESULTS, "a#1", 1, [B[0]]);
+  [, state] = plays(state, "a#1", [B[0]]);
+  state = withOpened(state, { id: "b#1", reply: "b", at: 120_000, ...NAME }).state;
+  let said;
+  [said, state] = plays(withSentence(state, { id: "b#1", reply: "b", text: "Mira: the sounds are in.", at: 120_000, ...NAME }), "b#1", ["Mira: the sounds are in."]);
+  assert.equal(withNews(state, "b#1", B[0]).text, "");
+});
+
+test("the brain is never told he heard more than he did, and of every one sooner or later", () => {
+  const long = ["Mira: the build is green.", "The child must not play before the fix."];
+  let state = withBegun(plays(arrives(NO_RESULTS, "a#1", 1, long), "a#1", long, 0)[1], "a#1");
+  state = arrives(state, "b#1", 2, ["Mira: it is out."]);
+  const [line] = takeHeard(state).lines;
+  assert.ok(line.includes("only up to here") && !line.includes("must not play"), line);
+  state = NO_RESULTS;
+  for (let i = 0; i < 8; i += 1) {
+    const text = `Tom: number ${i} is done.`;
+    state = withOpened(state, { id: `n${i}#1`, reply: `n${i}`, at: i }).state;
+    state = withWhole(withSentence(state, { id: `n${i}#1`, reply: `n${i}`, text, at: i }), `n${i}`);
+    state = withHeard(state, [{ text, part: `n${i}#1` }]);
+  }
+  const first = takeHeard(state);
+  const second = takeHeard(first.state);
+  assert.deepEqual([first.lines.length, second.lines.length, takeHeard(second.state).lines.length], [6, 2, 0]);
 });
 
 test("results of other names, and without one, are said as they are", () => {
