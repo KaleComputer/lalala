@@ -97,6 +97,9 @@ const withKnown = (state: Results, part: string, text: string, now: number): Res
 export const NO_RESULTS: Results = { results: [], tails: [] };
 const MAX_KEPT = 60;
 const TAIL_KEPT_MS = 60 * 60_000;
+const LEFT_OVER_MS = 12 * 60 * 60_000;
+// Two taps this close are one.
+const TAP_MS = 800;
 
 /** `[result: <name> until=HH:MM]`, `[outdated: <name>]` (or `[drop: <name>]`) and `[play: <name>]`: never shown, never said. */
 export const ANY_RESULT_TAG = /\s*\[(?:(?:result|outdated|drop|play):[^\]]*|play)\]\s*/gi;
@@ -491,13 +494,23 @@ export function noteWaiting(parts: ReadonlyArray<string>): void {
   waiting = [...parts];
   for (const listener of listeners) listener();
 }
+/** Results nothing was heard of, and the brain wasn't told they are lost: they wait in the next call too. */
+export const leftOver = (now = Date.now()): ReadonlyArray<Result> =>
+  state.results.filter(
+    ({ started, told, left, at, until }) =>
+      !started && !told && left.length > 0 && now - at < LEFT_OVER_MS && (until === undefined || until > now),
+  );
 /** How many updates wait, for the number on the bar. */
 export const waitingCount = () => waiting.length;
 /** The part of this reply that waits in the call, for a tap on it in the chat; null when none does. */
 export const waitingPart = (reply: string): string | null =>
   state.results.find((result) => result.reply === reply && waiting.includes(result.id))?.id ?? null;
-export const askForUpdate = (part: string | null = null) =>
+let askedAt = Number.NEGATIVE_INFINITY;
+export function askForUpdate(part: string | null = null): void {
+  if (performance.now() - askedAt < TAP_MS) return;
+  askedAt = performance.now();
   document.dispatchEvent(new CustomEvent(UPDATE_PLAY_EVENT, { detail: part }));
+}
 
 function drop({ state: next, gone }: Dropped, why: ResultGone["why"]): void {
   set(next);
@@ -543,7 +556,7 @@ export function readOutdated(rows: Iterable<ReplyRow>): void {
 
 /**
  * The waiting parts that the brain's finished replies since `since` bring on (`[play: <name>]`; `[play]` is the
- * first one, null). Each tag counts once.
+ * reply's own result, or the first one, null). Each tag counts once.
  */
 export function takePlays(rows: Iterable<ReplyRow & { readonly item: { readonly streaming: boolean } }>, since: number): Array<string | null> {
   const plays: Array<string | null> = [];
@@ -557,7 +570,7 @@ export function takePlays(rows: Iterable<ReplyRow & { readonly item: { readonly 
       const name = (match[1] ?? "").trim();
       const held = state.results.filter(({ id }) => waiting.includes(id));
       const named = name === "" ? [] : byName(held, name).length > 0 ? byName(held, name) : byFirstWords(held, name);
-      if (name === "") plays.push(null);
+      if (name === "") plays.push(held.find((result) => result.reply === item.id)?.id ?? null);
       else if (named[0] !== undefined) plays.push(named[0].id);
     });
   }

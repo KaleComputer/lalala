@@ -165,6 +165,47 @@ try {
     await page(`document.querySelector("[data-v3-message] [data-v3-unread]").click()`);
     await until(`__heard.includes("Tom: the games are in.")`, "one tapped in the chat", 8_000);
     check(true, "a tap on it in the chat plays it");
+
+    // The review's cases.
+    await says("What is the date?");
+    run += 1;
+    await row("wake", "notification", "", { trigger: { kind: "delegated", threadId: "t", outcome: "completed", lead: "x" } });
+    await answers("It is the fifth.");
+    await until(`__heard.includes("It is the fifth.")`, "an answer written in a run from outside", 8_000);
+    check((await number()) === "", "the answer to his words is said, whoever woke the brain");
+    run += 1;
+    await row("wake2", "notification", "", { trigger: { kind: "delegated", threadId: "t", outcome: "completed", lead: "x" } });
+    await row("unmarked", "assistant_message", "Sarah is done with it.");
+    await sleep(2_000);
+    check(!(await heard()).includes("Sarah is done with it.") && (await number()) === "1 update", "what comes after it isn't, marked or not");
+    await result("urgent", "[play] Tom: the server is down, please restart it.");
+    await until(`__heard.includes("Tom: the server is down, please restart it.")`, "what can't wait", 8_000);
+    check((await number()) === "1 update", "a result with its own play tag comes at once, and only that one");
+    await chrome.click("[data-v3-updates]");
+    await until(`__heard.includes("Sarah is done with it.")`, "the one that waited", 8_000);
+    await sleep(1_000);
+    await page(`__session.events.onUtterance("What's new?")`);
+    await sleep(300);
+    run += 1;
+    await row(`u${run}`, "user_message", "What's new?", { messageId: (await page(`__sent`)).at(-1).id });
+    await result("fresh", "Mira: one more thing is in.");
+    await until(`__heard.includes("Mira: one more thing is in.")`, "the result he asked for", 8_000);
+    check(true, "\"what's new?\" with nothing waiting: the result the brain answers with plays at once");
+    await result("stays", "[result: stays] Peter: this one waits for the next call.");
+    await sleep(300);
+    await page(`(document.querySelector("[data-v3-call-end]") ?? document.querySelector("[data-v3-call]")).click()`);
+    await until(`__session.active === false`, "the end of the call");
+    await sleep(500);
+    check((await number()) === "", "no number outside a call");
+    await page(`globalThis.__session = null; document.querySelector("[data-v3-call]").click()`);
+    await until(`globalThis.__session?.active === true`, "the second call", 30_000);
+    await sleep(1_500);
+    check((await number()) === "1 update", "what was left waits in the next call");
+    await page(`__session.events.onUtterance("Any updates?")`);
+    await until(`__heard.includes("Peter: this one waits for the next call.")`, "it, asked for", 8_000);
+    check((await marks()).length === 0, "and plays when he asks");
+    run += 1;
+    await answers("...");
   }
   // From here on he taps whenever something waits and it is quiet.
   if (only !== "asked")

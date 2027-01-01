@@ -79,6 +79,43 @@ test("his next words take back what was asked for before it played", () => {
   assert.equal(hold.count, 1);
 });
 
+test("an \"okay\" takes back nothing he asked for; what he knew already makes room for the next", () => {
+  const hold = new TopicHold();
+  for (const name of ["a", "b", "c"]) hold.hold(part(name));
+  hold.want("b");
+  hold.next(true, 0); // an answer still plays
+  hold.awaitAnswer(1_000, false, false, true);
+  assert.deepEqual(frames(hold, 1_100, MINUTE).map(([text]) => text), ["b"]);
+  hold.want();
+  assert.equal(hold.next(false, 2 * MINUTE)[0].text, "a");
+  hold.another(); // all of "a" was known
+  assert.equal(hold.next(false, 3 * MINUTE)[0].text, "c");
+  hold.hold(part("d"));
+  hold.hold(part("e"));
+  hold.want("d");
+  hold.next(false, 4 * MINUTE);
+  hold.another();
+  assert.deepEqual(frames(hold, 5 * MINUTE, 6 * MINUTE), [], "asked for that one, he gets no other");
+});
+
+test("a noise doesn't stop the one he asked for; his words do", () => {
+  const begin = () => {
+    const hold = new TopicHold();
+    hold.hold(part("a", "a1"));
+    hold.hold(part("b"));
+    hold.want();
+    hold.next(false, 1_000);
+    hold.pause(true);
+    assert.equal(hold.hold(part("a", "a2")), true);
+    return hold;
+  };
+  assert.deepEqual(frames(begin(), 2_000, MINUTE).map(([text]) => text), ["a2"]);
+  const hold = begin();
+  hold.awaitAnswer(2_000);
+  hold.answered();
+  assert.deepEqual(frames(hold, 2_100, MINUTE), []);
+});
+
 test("one he had begun to hear never comes back; cut in its first second it waits again, for him to ask", () => {
   const hold = new TopicHold();
   assert.equal(hold.giveBack([part("a")], FALSE_START_MS), false);
@@ -128,6 +165,11 @@ test("the brain's reply brings one on by name or first words, each tag once, nev
   assert.deepEqual(takePlays([reply("x", "Sure. [play: voices]")], at), [], "read again");
   assert.deepEqual(takePlays([reply("y", '[play: "Sarah: the rules"]'), reply("z", "[play]"), reply("w", "[play: something else]")], at), ["r2#1", null]);
   assert.deepEqual(takePlays([reply("old", "[play]")], at + 3_600_000), [], "from before this call");
+  // Something that can't wait: the tag in the result itself means that one.
+  assert.deepEqual(takePlays([{ item: { ...reply("r2", "[new topic] [play] Sarah: the rules are on their card.").item } }], at), ["r2#1"]);
+  // What is left at the end of a call waits in the next one.
+  assert.deepEqual(results.leftOver(at + 60_000).map(({ id }) => id), ["r1#1", "r2#1"]);
+  assert.deepEqual(results.leftOver(at + 13 * 3_600_000), []);
   noteWaiting([]);
   assert.equal(chatReplyText(hideResultTags("Sure. [play: voices]")), "Sure.");
   assert.equal("Sure. [play] ".replace(ANY_RESULT_TAG, " ").trim(), "Sure.");

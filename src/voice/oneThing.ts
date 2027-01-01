@@ -53,21 +53,15 @@ export function oneItem(state: ItemState, sentence: string): { state: ItemState;
   return { state: { listed, asked, cut: false }, speak: true };
 }
 
-// The user asking for what waits. To the end of the clause: "what's new in the harness?" asks the brain.
+// The user asking for what waits, and for nothing else: then the app plays one at once. Inside more words, or
+// said of something else ("ask Tom what's new", "what's new in the harness?"), the brain decides (`[play]`).
 const ASKING =
-  "(?:(?:(?:any|the|my|next|more|other|all)\\s+)*updates?|any\\s+(?:news|results?)|(?:what(?:'s|\\s+is|\\s+are)?|whats)\\s+(?:new|waiting|pending|in\\s+the\\s+queue)|what\\s+came\\s+in|(?:give|tell|play|read|show)\\s+(?:me\\s+)?(?:(?:the|my|next|any)\\s+)*(?:updates?|results?|news)|next\\s+result|other\\s+results|what\\s+else\\s+(?:is\\s+there|came\\s+in|is\\s+waiting))";
-const POLITE = "(?:,?\\s+(?:please|now|then))*";
-const LEAD_IN = "(?:(?:and|so|ok|okay|yes|yeah|yep|hey|now|please|lalala|cool|good|great|perfect|alright|can\\s+you|could\\s+you|let's\\s+hear)\\b[,.!]?\\s+)*";
-/** Nothing but the ask: the app plays one at once, without waiting for the brain. */
+  "(?:(?:(?:any|the|my|next|more|other|all|an)\\s+)*updates?|(?:any\\s+|the\\s+)?(?:news|results?)|anything\\s+new|(?:what(?:'s|\\s+is|\\s+are)?|whats)\\s+(?:new|waiting|pending|in\\s+the\\s+queue|(?:the|my)\\s+updates?)|what\\s+(?:updates?|news)\\s+(?:do\\s+you\\s+have|are\\s+there|is\\s+there)|what\\s+came\\s+in|next\\s+result|other\\s+results|what\\s+else\\s+(?:is\\s+there|came\\s+in|is\\s+waiting))";
+const LEAD_IN =
+  "(?:(?:and|so|ok|okay|yes|yeah|yep|hey|now|please|lalala|cool|good|great|perfect|alright|can\\s+you|could\\s+you|can\\s+i|i\\s+want\\s+to|i'd\\s+like\\s+to|let's|let\\s+me|do\\s+you\\s+have|have\\s+you\\s+got|are\\s+there|is\\s+there|there|give|tell|play|read|show|hear|me)\\b[,.!]?\\s+)*";
+const POLITE = "(?:,?\\s+(?:please|now|then|for\\s+me))*";
 const ONLY_ASKS = new RegExp(`^${LEAD_IN}${ASKING}${POLITE}[.?!]*$`, "i");
-// Inside more words "update" alone is mostly about something else ("update the card"): those need more.
-const ASKS_TOO = new RegExp(
-  `(?:^|[.?!,]\\s+)${LEAD_IN}${ASKING}${POLITE}(?=[.?!,]|$)`,
-  "i",
-);
-
-export const onlyAsksForUpdates = (text: string) => ONLY_ASKS.test(text.trim());
-export const asksForUpdates = (text: string) => ASKS_TOO.test(text.trim());
+export const asksForUpdates = (text: string) => ONLY_ASKS.test(text.trim().replace(/’/g, "'"));
 
 type RunRow = {
   readonly item: {
@@ -92,4 +86,44 @@ export function outsideRuns(rows: Iterable<RunRow>): Set<string> {
   }
   for (const run of theirs) woken.delete(run);
   return woken;
+}
+
+type ReplyRow<T> = {
+  readonly item: T & {
+    readonly id: string;
+    readonly type: string;
+    readonly text: string;
+    readonly streaming: boolean;
+    readonly parentItemId: string | null;
+    readonly startedAt: string | null;
+    readonly updatedAt: string;
+    readonly runId?: string | null;
+    readonly trigger?: unknown;
+    readonly cut?: boolean;
+  };
+};
+const MARKED = /^\s*(?:\[[^\]]*\]\s*)*?\[new topic\]/i;
+
+/**
+ * Replies in runs something from outside woke that still are the answer to the user's words: nothing answered
+ * them before, and the brain didn't mark the reply as a result. They are said like any answer (1 Jan: with
+ * results silent in a call, such an answer never came). With each, the answer it finishes, if that was cut off.
+ */
+export function lateAnswers<T>(rows: Iterable<ReplyRow<T>>, outside: ReadonlySet<string>): Map<string, ReplyRow<T>["item"] | null> {
+  const found = new Map<string, ReplyRow<T>["item"] | null>();
+  const start = (item: ReplyRow<T>["item"]) => Date.parse(item.startedAt ?? item.updatedAt);
+  const items = [...rows].map(({ item }) => item).sort((a, b) => start(a) - start(b));
+  let open = false;
+  let half: ReplyRow<T>["item"] | null = null;
+  for (const item of items) {
+    if (item.type === "user_message" && !item.trigger) [open, half] = [true, null];
+    if (item.type !== "assistant_message" || item.parentItemId !== null || !open || MARKED.test(item.text)) continue;
+    const woken = item.runId != null && outside.has(item.runId);
+    const silent = !/[\p{L}\p{N}]/u.test(item.text.replace(/\[[^\]]*\]/g, ""));
+    if (woken && !silent) found.set(item.id, half);
+    if (item.cut === true) half = item;
+    // Silence to something from outside leaves his words unanswered; to his own words it is the answer.
+    else if (!item.streaming && !(woken && silent)) open = false;
+  }
+  return found;
 }

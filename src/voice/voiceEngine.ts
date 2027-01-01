@@ -90,7 +90,7 @@ import {
   useLinkSignedOut,
 } from "./voiceLink";
 import { autoStartCall, replyVoice, useAutoStartCall, useSyncedSettings } from "./settingsStore";
-import { type ItemState, NO_ITEMS, oneItem, outsideRuns } from "./oneThing";
+import { type ItemState, lateAnswers, NO_ITEMS, oneItem, outsideRuns } from "./oneThing";
 import { connectPreview } from "./connectPreview";
 import {
   fillRecording,
@@ -131,8 +131,10 @@ import { ANY_TOPIC_TAG } from "./topics/model";
 import {
   ANY_RESULT_TAG,
   expireResults,
+  leftOver,
   newsOf,
   noteResult,
+  noteWaiting,
   OPEN_RESULT_TAG,
   openResult,
   readOutdated,
@@ -1223,6 +1225,7 @@ export function useVoiceEngine({
     void compactIfDue("call start");
     try {
       await session.start();
+      session.restoreUpdates(leftOver());
       // Muted before the call: it starts muted.
       if (muted) session.setMuted(true);
     } catch (cause) {
@@ -1322,6 +1325,8 @@ export function useVoiceEngine({
     readOutdated(brainItems);
     // Replies in runs only something from outside woke wait like a `[new topic]`, marker or not.
     const outside = outsideRuns(items);
+    // Unless it is the answer to the user's words that came late.
+    const late = lateAnswers(items, outside);
     // The user's latest words on the thread (by message id; an older bridge's rows carry none).
     const awaited = awaitedMessageRef.current;
     const asked =
@@ -1395,7 +1400,7 @@ export function useVoiceEngine({
       const streamer = [...item.text.matchAll(STREAMER_TAG)].at(-1)?.[1]?.toLowerCase();
       if (thisTurn && streamer) setStreamerMode(streamer === "on");
       const forced =
-        item.runId != null && outside.has(item.runId) && !/^\s*[\u2063\u2064]/.test(marked);
+        item.runId != null && outside.has(item.runId) && !late.has(item.id) && !/^\s*[\u2063\u2064]/.test(marked);
       if (forced && !finishedRef.current.has(item.id) && !topicPartsRef.current.has(item.id))
         voiceLog("brain", "topic.forced", { text: marked.slice(0, 140) });
       const { text, cards, go: cardsGo } = takeFocus(forced ? `${TOPIC_MARK}${marked}` : marked);
@@ -1463,7 +1468,8 @@ export function useVoiceEngine({
         // A cut reply written again: it goes on after the sentences the half already gave the call.
         let from: SaidMark | null = FROM_THE_START;
         let half = "";
-        for (const cut of cuts.get(item.id) ?? []) {
+        const halves = cuts.get(item.id) ?? [late.get(item.id) ?? []].flat();
+        for (const cut of halves) {
           const said = saidRef.current.get(cut.id);
           const point = said === undefined ? FROM_THE_START : resumeAt(said, text, item.streaming);
           if (point === null) from = null;
@@ -1476,7 +1482,7 @@ export function useVoiceEngine({
           // Straight after the half it is the same part (one Tim cut stays cut); with something else
           // said in between, a part of its own.
           const earlier = resumedRef.current.get(half);
-          const row = cuts.get(item.id)?.find((cut) => cut.id === half);
+          const row = halves.find((cut) => cut.id === half);
           const part =
             earlier !== undefined && from.parts <= earlier.parts
               ? { ...earlier, parts: from.parts }
@@ -1585,9 +1591,13 @@ export function useVoiceEngine({
       if (askedAt !== undefined && startedAt >= askedAt && !opensTopic(text) && !(item.cut && thinking)) {
         session.answered();
         unansweredRef.current = [];
+      } else if (askedAt !== undefined && startedAt >= askedAt && !item.cut && !(item.runId != null && outside.has(item.runId))) {
+        // His "what's new?" answered with a result: that is what he asked for.
+        session.answered(true);
       }
     }
     // After the replies above went to the voice: what one of them brings on follows it.
+    noteWaiting(session.waitingTopics);
     for (const part of takePlays(items, sessionStartedAtRef.current - 1_000)) session.playUpdate(part, false);
     // A half sentence nobody wrote again before the run ended: the next message tells the brain.
     if (cutTailsRef.current.size > 0) {

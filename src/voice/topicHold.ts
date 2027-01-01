@@ -31,6 +31,10 @@ export class TopicHold {
   private halfway: string | null = null;
   /** What was asked for: one part, or (`part` null) the first; `atOnce` doesn't wait for an answer. */
   private wanted: { readonly part: string | null; readonly atOnce: boolean } | null = null;
+  /** The part he asked for goes on by itself after a noise: what of it came in meanwhile waits only for that. */
+  private goesOn: string | null = null;
+  /** The last one played because he asked for any, not for that one. */
+  private any = false;
 
   /** The user asked for what waits (`part` null: the first), or the brain's reply brings one on. */
   want(part: string | null = null, atOnce = true): void {
@@ -39,27 +43,38 @@ export class TopicHold {
 
   /**
    * The user's words went to the brain. Topics wait on; the first follows the answer if the words `ask` for
-   * them. With `drop` (they turn them away) the parts are handed back, never to play.
+   * them. With `drop` (they turn them away) the parts are handed back, never to play. An "okay" (`keep`)
+   * takes nothing back he asked for before.
    */
-  awaitAnswer(now: number, drop = false, ask = false): string[] {
+  awaitAnswer(now: number, drop = false, ask = false, keep = false): string[] {
     this.awaitingSince = now;
-    this.wanted = ask ? { part: null, atOnce: false } : null;
+    if (ask) this.wanted = { part: null, atOnce: false };
+    else if (!keep || drop) this.wanted = null;
     this.pause();
+    this.goesOn = null;
     if (!drop) return [];
     const dropped = this.parts;
     this.held = [];
     return dropped;
   }
 
-  /** The brain's answer to their words is complete (it may still be playing). */
-  answered(): void {
-    this.awaitingSince = null;
+  /**
+   * The brain's answer to their words is complete (it may still be playing). `withResult`: what it wrote is a
+   * result, the answer only if they asked for one.
+   */
+  answered(withResult = false): void {
+    if (!withResult || this.wanted !== null) this.awaitingSince = null;
   }
 
-  /** The part playing now doesn't go straight on: what else of it comes waits. */
-  pause(): void {
+  /** The part playing now doesn't go straight on: what else of it comes waits, `forNoise` only till it is quiet. */
+  pause(forNoise = false): void {
+    if (forNoise) this.goesOn = this.playing ?? this.goesOn;
     this.halfway = this.playing ?? this.halfway;
     this.playing = null;
+  }
+  /** The one that was asked for turned out to be known: the next, if he asked for any. */
+  another(): void {
+    if (this.any && this.held.length > 0) this.want();
   }
 
   /** The parts held, in the order they play. */
@@ -94,6 +109,7 @@ export class TopicHold {
     const part = rest[0]?.part;
     if (part === undefined || heardMs >= FALSE_START_MS) return false;
     if (this.playing === part) this.playing = null;
+    if (this.goesOn === part) this.goesOn = null;
     this.held = [...rest, ...this.held];
     return true;
   }
@@ -101,11 +117,13 @@ export class TopicHold {
   /** The sentences of the topic that was asked for, once nothing else is heard; none when none was. */
   next(busy: boolean, now: number): TopicSentence[] {
     if (busy) this.busyAt = now;
-    const { wanted } = this;
+    const wanted = this.wanted ?? (this.goesOn === null ? null : { part: this.goesOn, atOnce: true });
     if (wanted === null || busy || now - this.busyAt < TOPIC_GAP_MS) return [];
     if (!wanted.atOnce && this.awaiting(now)) return [];
     // One for each time they ask.
     this.wanted = null;
+    this.goesOn = null;
+    this.any = wanted.part === null;
     const chosen = wanted.part ?? this.held[0]?.part;
     const topic = this.held.filter(({ part }) => part === chosen);
     if (topic.length === 0) return [];
@@ -119,6 +137,7 @@ export class TopicHold {
   drop(part: string): void {
     this.held = this.held.filter((sentence) => sentence.part !== part);
     if (this.playing === part) this.playing = null;
+    if (this.goesOn === part) this.goesOn = null;
   }
 
   clear(): void {
@@ -127,6 +146,7 @@ export class TopicHold {
     this.playing = null;
     this.halfway = null;
     this.wanted = null;
+    this.goesOn = null;
   }
 }
 

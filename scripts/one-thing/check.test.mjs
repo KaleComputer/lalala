@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import {
   asksForUpdates,
-  onlyAsksForUpdates,
+  lateAnswers,
   NO_ITEMS,
   oneItem,
   outsideRuns,
@@ -83,12 +83,25 @@ test("runs only something from outside woke are outside; a run with the user's w
   assert.deepEqual([...outsideRuns(rows)], ["r1"]);
 });
 
-test("asking for updates is told apart from a walk-through's next, and from a question about something", () => {
-  for (const text of ["Updates.", "Updates, please.", "updates please", "Okay, updates?", "any updates?", "what's new", "So what's new?", "what's waiting", "what came in", "next update", "Yes, give me the updates.", "play the next update", "what else is there", "Cool. Next update, please."])
+test("asking for updates and nothing else is told apart from everything the brain has to understand", () => {
+  for (const text of ["Updates.", "Updates, please.", "updates please", "Okay, updates?", "any updates?", "what's new", "So what’s new?", "what's waiting", "what came in", "next update", "Yes, give me the updates.", "play the next update", "what else is there", "Cool. Next update, please.", "Do you have any updates?", "Are there any updates?", "What are the updates?", "Anything new?", "Give me an update.", "I want to hear the updates.", "Can I hear the updates?", "Tell me what's new.", "Yeah, next update please."])
     assert.equal(asksForUpdates(text), true, text);
-  for (const text of ["next", "okay next one", "next topic", "what's the next question", "update the card", "the results look fine", "what's new in the harness?", "any news about the contract", "did the update go out", "I want an update to the card", "The updates are annoying me."])
+  for (const text of ["next", "okay next one", "next topic", "Play it.", "what's the next question", "update the card", "the results look fine", "what's new in the harness?", "any news about the contract", "did the update go out", "I want an update to the card", "The updates are annoying me.", "Ask Tom, what's new?", "Ask Peter. Any updates?", "Later, updates.", "No updates.", "No more updates.", "I like the app, the update, and the card.", "The card looks good. Any updates?"])
     assert.equal(asksForUpdates(text), false, text);
-  assert.equal(onlyAsksForUpdates("Yeah, next update please."), true);
-  assert.equal(onlyAsksForUpdates("The card looks good. Any updates?"), false);
-  assert.equal(asksForUpdates("The card looks good. Any updates?"), true);
+});
+
+const at = (s) => new Date(Date.parse("2027-01-01T10:00:00Z") + s * 1_000).toISOString();
+const row = (id, type, s, runId, text = "", extra = {}) => ({ item: { id, type, text, streaming: false, parentItemId: null, startedAt: at(s), updatedAt: at(s), runId, ...extra } });
+const late = (rows) => [...lateAnswers(rows, outsideRuns(rows))].map(([id, half]) => [id, half?.id ?? null]);
+
+test("the answer to his words is said, also from a run something from outside woke; what comes after it is a result", () => {
+  const woken = (s, run) => row(`n${s}`, "notification", s, run, "", { trigger: { kind: "delegated" } });
+  const asks = row("u1", "user_message", 0, "his", "What is the date?");
+  assert.deepEqual(late([asks, woken(1, "r"), row("a1", "assistant_message", 2, "r", "It is the fifth.")]), [["a1", null]]);
+  assert.deepEqual(late([asks, woken(1, "r"), row("a1", "assistant_message", 2, "r", "[new topic] Sarah: done.")]), [], "marked, it is a result");
+  assert.deepEqual(late([asks, row("a0", "assistant_message", 1, "his", "The fifth."), woken(2, "r"), row("a1", "assistant_message", 3, "r", "Sarah is done.")]), [], "already answered");
+  assert.deepEqual(late([woken(1, "r"), row("a1", "assistant_message", 2, "r", "Sarah is done.")]), [], "he asked nothing");
+  assert.deepEqual(late([asks, woken(1, "r"), row("s", "assistant_message", 2, "r", "..."), woken(3, "q"), row("a1", "assistant_message", 4, "q", "The fifth.")]), [["a1", null]], "silence to something else answers nothing");
+  // Half said, cut off by something from outside, and written again in its run.
+  assert.deepEqual(late([asks, row("half", "assistant_message", 1, "his", "The time is ten. It is", { cut: true }), woken(2, "r"), row("a1", "assistant_message", 3, "r", "The time is ten. It is on the card.")]), [["a1", "half"]]);
 });

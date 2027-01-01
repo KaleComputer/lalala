@@ -39,7 +39,7 @@ import {
   speakableText,
   stripEcho,
 } from "./speechText";
-import { asksForUpdates, onlyAsksForUpdates } from "./oneThing";
+import { asksForUpdates } from "./oneThing";
 import type { Said } from "./heardEvent";
 import { expireResults, keepTails, newsOf, noteWaiting, resultBegun } from "./results";
 import { heldReply, TOPIC_GAP_MS, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
@@ -1136,7 +1136,7 @@ export class VoiceSession {
       if (this.cutParts.has(part)) return "";
       const sentence = { text: spoken, topic, switching, part };
       // He talks over it while it is still being written: the rest waits with what he cuts.
-      if (this.timHasTheFloor() || this.waiting.length > 0) this.topics.pause();
+      if (this.timHasTheFloor() || this.waiting.length > 0) this.topics.pause(true);
       const wasHeld = this.topics.count;
       if (this.topics.hold(sentence)) {
         if (this.topics.count > wasHeld)
@@ -1212,9 +1212,10 @@ export class VoiceSession {
       });
     const waiting = dropWaiting ? this.waiting.map(({ text: line }) => line) : [];
     if (dropWaiting) this.waiting = [];
-    const dropped = this.topics.awaitAnswer(performance.now(), replaces, asksForUpdates(text));
+    const asks = asksForUpdates(text);
+    const dropped = this.topics.awaitAnswer(performance.now(), replaces, asks, isBackchannelOnly(text));
     // "Updates": the app has them, so the first plays at once (the brain says nothing to it).
-    if (onlyAsksForUpdates(text) && this.topics.count > 0) this.playUpdate();
+    if (asks && this.topics.count > 0) this.playUpdate();
     for (const part of dropped) this.cutParts.add(part);
     if (dropped.length > 0) voiceLog("voice", "topic.dropped", { parts: dropped.length, by: text });
     const lines = unheardLines([...this.unheard, waiting]);
@@ -1239,6 +1240,17 @@ export class VoiceSession {
   playUpdate(part: string | null = null, atOnce = true): void {
     voiceLog("voice", "topic.wanted", { part, held: this.topics.count });
     this.topics.want(part, atOnce);
+  }
+
+  /** What an earlier call (or the page before a reload) left unheard waits in this one too. */
+  restoreUpdates(results: ReadonlyArray<{ readonly id: string; readonly left: ReadonlyArray<string> }>): void {
+    for (const { id, left } of results) {
+      if (this.topics.parts.includes(id)) continue;
+      left.forEach((text, index) =>
+        this.topics.hold({ text, part: id, switching: index === 0, topic: index === 0 ? id : undefined }),
+      );
+    }
+    noteWaiting(this.topics.parts);
   }
 
   /** The `[new topic]` parts that wait to play, in order: Tim has not heard them (or only their start). */
@@ -1269,8 +1281,8 @@ export class VoiceSession {
   }
 
   /** The brain's answer to Tim's words is complete; held topics follow once it has played. */
-  answered(): void {
-    this.topics.answered();
+  answered(withResult = false): void {
+    this.topics.answered(withResult);
   }
 
   /** Sentences the app kept from playing (a reply's second item on): his next words report them. */
@@ -1298,7 +1310,8 @@ export class VoiceSession {
     const next = this.topics.next(this.topicBusy(now), now);
     if (next.length === 0) return;
     const topic = next.flatMap((sentence) => this.newsIn(sentence) ?? []);
-    if (topic.length === 0) return;
+    // He knew all of it: he asked for news, so the next one.
+    if (topic.length === 0) return this.topics.another();
     voiceLog("voice", "topic.released", { text: topic[0]?.text, held: this.topics.count });
     this.beforeSpeech("a topic is ready");
     this.onAir = [...this.onAir.slice(-40), ...topic];
