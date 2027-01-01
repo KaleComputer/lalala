@@ -19,22 +19,28 @@ const allWords = (text: string): string[] =>
     .replace(/’/g, "'")
     .split(/\s+/)
     .map((word) => word.replace(/^["'“”‘([*_`]+|["'”)\]*_`.,;:!?…]+$/g, ""))
-    .filter((word) => /[\p{L}\p{N}]/u.test(word));
+    .filter((word) => /[\p{L}\p{N}]/u.test(word) || /^[+−-]$/.test(word));
 const wordsOf = (text: string): string[] => allWords(text).filter((word) => !FILLERS.has(word));
 
-// What a heard sentence may go on with and still have said the shorter one ("… at 12:30 instead of 2"). Any
-// other word could have limited it ("done except …", "at 2 so long as …"): then the shorter one is news.
-const GOES_ON = new Set(["because", "instead"]);
+// A heard sentence said the shorter one too when it only goes on with what this replaces ("… at 12:30 instead
+// of 2"), and nothing after that limits it.
+const GOES_ON = "instead";
+const LIMITS = new Set("although as but except if only or pending though unless until when while without".split(" "));
+const NEGATION = /n't$|^(?:cannot|never|no|none|nor|not|nothing)$/;
 const MIN_WORDS = 3;
+/** Longer ones are always said: the brain couldn't be told in a line what was left out. */
+const MAX_CHARS = 200;
+const isQuestion = (text: string) => /\?["'”’)\]]*$/.test(text.trim());
 
 /** `heard`, from the same mouth, said all of `text` already. */
 function saidIn(text: string, label: string | null, heard: string): boolean {
-  if ((labelOf(heard)?.toLowerCase() ?? null) !== (label?.toLowerCase() ?? null)) return false;
+  if (isQuestion(heard) || (labelOf(heard)?.toLowerCase() ?? null) !== (label?.toLowerCase() ?? null)) return false;
   const words = wordsOf(text);
   const before = wordsOf(unlabelled(heard));
   if (words.length < MIN_WORDS || words.some((word, index) => word !== before[index])) return false;
-  const next = before[words.length];
-  return next === undefined || GOES_ON.has(next);
+  const rest = before.slice(words.length);
+  if (rest.length === 0) return true;
+  return rest[0] === GOES_ON && !rest.some((word) => LIMITS.has(word)) && !words.some((word) => NEGATION.test(word));
 }
 
 // A rest that opens on one of these makes no sense, or the wrong one, without what was before it.
@@ -49,7 +55,7 @@ export function newsIn(sentence: string, heard: ReadonlyArray<string>): { readon
   const text = unlabelled(sentence);
   const label = labelOf(sentence);
   // A question is never old: he may still owe the answer.
-  if (heard.length === 0 || /\?["'”’)\]]*$/.test(text)) return { news: sentence, known: null };
+  if (heard.length === 0 || isQuestion(text) || sentence.length > MAX_CHARS) return { news: sentence, known: null };
   if (heard.some((before) => saidIn(text, label, before))) return { news: "", known: sentence };
   for (const cut of [...text.matchAll(/[,;]\s+|\s+[–—]\s+/g)].reverse()) {
     const rest = text.slice(cut.index + cut[0].length);
@@ -69,15 +75,24 @@ const SMALL = new Set(
 );
 const subjects = (text: string) =>
   new Set(wordsOf(unlabelled(text)).map((word) => word.replace(/'s$/, "")).filter((word) => word.length > 2 && !SMALL.has(word)));
-const shared = (a: string, b: string): number => {
-  const others = subjects(b);
-  return [...subjects(a)].filter((word) => others.has(word)).length;
-};
-const CHANGES =
-  /\d|n't\b|\b(?:no|not|never|nothing|none|instead|longer|later|earlier|sooner|delayed|postponed|moved|slipped|changed|cancelled|canceled|back|again|down|up|off|out|failed|fails|stopped|wrong|actually|one|two|three|four|five|six|seven|eight|nine|ten|noon|midnight|today|tomorrow|tonight)\b/i;
+const numbers = (text: string) => new Set(text.match(/\d+(?:[:.,]\d+)*/g) ?? []);
+// A time or an amount that is another now: said so, or named in words.
+const MOVED =
+  /\b(?:back|cancell?ed|changed|delayed|earlier|moved|no longer|postponed|sooner|slipp?(?:ed|s)|(?:is|was|were|'s) wrong|(?<!\b(?:up|down) )(?:at|by|until|to) (?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight))\b/i;
+const TURNED = /n't\b|\b(?:again|back|broke|broken|down|fail(?:ed|s)?|gone|never|no|not|off|out|stopp?ed|up)\b/i;
 
-/** After this sentence of a newer result of the same name, an older one may not hold any more: saying it again is news. */
-export const unsettles = (sentence: string, known: string): boolean =>
-  CHANGES.test(sentence.replace(/’/g, "'")) || shared(sentence, known) > 0;
-/** The same for a sentence of any other reply: only when it is about the same thing. */
-export const touches = (sentence: string, known: string): boolean => shared(sentence, known) > 1;
+/**
+ * After this sentence, in whatever reply, the known one may not hold any more: saying it again is news. Another
+ * number or a change unsettles a sentence with a number in it; one about the same thing, or any turn, one without.
+ */
+export function unsettles(sentence: string, known: string): boolean {
+  const text = sentence.replace(/’/g, "'");
+  // What it said, without what that replaced or why ("… 12:30 | instead of 2, because …").
+  const core = known.split(/[,;]?\s+(?:because|instead)\b/i)[0]!;
+  const others = subjects(core);
+  const same = [...subjects(text)].some((word) => others.has(word));
+  const before = numbers(core);
+  if (before.size > 0)
+    return [...numbers(text)].some((number) => !before.has(number)) || MOVED.test(text) || (same && TURNED.test(text));
+  return same || TURNED.test(text) || MOVED.test(text);
+}

@@ -347,7 +347,7 @@ try {
     await page(`(() => { const s = __session; s.bargeIn("Tim kept talking", ""); s.inSpeech = false; s.turnVoiced = false; s.topics.awaitAnswer(performance.now()); })()`);
     await result("jan-c", "[result: full-version-time] Mira: Cleo's full version is expected around 12:30, games included. You can also end any game with Esc.");
     const message = await says("Okay, what about the sounds?");
-    check(/\[held: 1 result the user has NOT heard yet, [^\]]*The user HAS heard these, never write them again: [^\]]*instead of 2[^\]]*only up to here "Mira: And one correction you need before Cleo plays\. \(cut off here\)"/.test(message), `the brain is told what he has heard (${JSON.stringify(message.slice(message.indexOf("[held"), message.indexOf("[canvas")))})`);
+    check(/\[held: 1 result the user has NOT heard yet, [^\]]*The user HAS heard these, never write them again: [^\]]*instead of 2[^\]]*only its first words "Mira: [^\]]*not said again "Mira: /.test(message), `the brain is told what he has heard (${JSON.stringify(message.slice(message.indexOf("[held"), message.indexOf("[canvas")))})`);
     await answers("The sounds are in.");
     await until(`__heard.includes("You can also end any game with Esc.")`, "the third one", 20_000);
     const now = await since();

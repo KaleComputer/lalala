@@ -472,7 +472,7 @@ test("1 Jan, 10:27 to 10:30: what he heard of a result is never said again by th
   const told = takeHeard(state);
   assert.deepEqual(told.lines.map(isHeardLine), [true, true, true]);
   const text = withCanvas("Oh no, not this again.", [...takeUnheard(state, ["c#1"], 1).lines, ...told.lines], [], heldLines(told.state, ["c#1"]));
-  assert.match(text, /\[held: 1 result the user has NOT heard yet, .*"Mira: Cleo's full version is expected around 12:30, games included\. .*"\. The user HAS heard these, never write them again: result full-version-time "Mira: .* instead of 2.*" · result full-version-time, only up to here "Mira: And one correction you need before Cleo plays a game\. \(cut off here\)" · result full-version-time, not said again "Mira: Cleo's full version is expected around 12:30\."\]\n/);
+  assert.match(text, /\[held: 1 result the user has NOT heard yet, .*"Mira: Cleo's full version is expected around 12:30, games included\. .*"\. The user HAS heard these, never write them again: result full-version-time "Mira: .* instead of 2.*" · result full-version-time, only its first words "Mira: Cleo's full version is expected around 12:30\. And one correction you need before Cleo plays a game\." · result full-version-time, not said again "Mira: Cleo's full version is expected around 12:30\."\]\n/);
   assert.equal(chatUserText(text), "Oh no, not this again.");
   assert.deepEqual(takeHeard(told.state).lines, [], "each once");
   [said, state] = plays(told.state, "c#1", C);
@@ -485,7 +485,7 @@ test("1 Jan, 10:27 to 10:30: what he heard of a result is never said again by th
 });
 
 test("whatever isn't plainly the same is news", () => {
-  const heard = ["Mira: the full version is expected around 12:30 instead of 2, because it doesn't wait.", "The build is done except for iOS.", "The tests pass if the cache is cold.", "Android: the build is ready.", "The release is today.", "It is not the sounds.", "It costs $500 a month.", "It changed by +5 degrees.", "We ship at 2 so long as the test passes.", "It goes out today and only to staff."];
+  const heard = ["Mira: the full version is expected around 12:30 instead of 2, because it doesn't wait.", "The build is done except for iOS.", "The tests pass if the cache is cold.", "Android: the build is ready.", "The release is today.", "It is not the sounds.", "It costs $500 a month.", "It changed by +5 degrees.", "We ship at 2 so long as the test passes.", "It goes out today and only to staff.", "The score changed by - 5 points.", "Does it go out at noon today?", "Mira: the release goes out today?", "It did not fail because of the cache.", "It goes out tonight instead of tomorrow, but only to staff.", "It didn't stop instead of failing."];
   const same = (text) => assert.equal(newsIn(text, heard).news, "", text);
   const news = (text) => assert.equal(newsIn(text, heard).news, text, text);
   same("Mira: the full version is still expected around 12:30.");
@@ -506,6 +506,11 @@ test("whatever isn't plainly the same is news", () => {
     "It changed by -5 degrees.",
     "We ship at 2.",
     "It goes out today.",
+    "The score changed by + 5 points.",
+    "Mira: the release goes out today.",
+    "It did not fail.",
+    "It goes out tonight.",
+    "It didn't stop.",
     "Mira: the full version is expected around 12:30, pending the check.",
   ]) news(text);
   assert.equal(newsIn("Mira: the full version is expected around 12:30, and games are in.", heard).news, "Mira: and games are in.");
@@ -536,7 +541,7 @@ test("changed while he heard only its start, or read it: the old fact is news ag
   };
   const two = ["Mira: Cleo's full version is expected around 2, because the fix takes longer."];
   assert.deepEqual(between((state) => withBegun(plays(arrives(state, "b#1", 2, two), "b#1", two, 0)[1], "b#1")), [B[0]], "he cut it after \"2\"");
-  assert.deepEqual(between((state) => withHeard(state, [{ text: "Cleo's version slipped, it is expected later." }])), [B[0]], "an answer said so");
+  assert.deepEqual(between((state) => withHeard(state, [{ text: "Cleo's version slipped, it comes later." }])), [B[0]], "an answer said so");
   assert.deepEqual(between((state) => withRead(arrives(state, "b#1", 2, two), "b").state), [B[0]], "he read it in the chat");
   assert.deepEqual(between((state) => plays(arrives(state, "b#1", 2, ["Mira: the sounds are in."]), "b#1", ["Mira: the sounds are in."])[1]), []);
   assert.equal(withNews(plays(arrives(NO_RESULTS, "a#1", 1, [B[0]]), "a#1", [B[0]])[1], "a#1", B[0]).text, B[0]);
@@ -556,7 +561,10 @@ test("the brain is never told he heard more than he did, and of every one sooner
   let state = withBegun(plays(arrives(NO_RESULTS, "a#1", 1, long), "a#1", long, 0)[1], "a#1");
   state = arrives(state, "b#1", 2, ["Mira: it is out."]);
   const [line] = takeHeard(state).lines;
-  assert.ok(line.includes("only up to here") && !line.includes("must not play"), line);
+  assert.ok(line.startsWith("heard result full-version-time, only its first words: "), line);
+  state = withBegun(plays(arrives(NO_RESULTS, "a#1", 1, long), "a#1", long, 1)[1], "a#1");
+  state = arrives(state, "b#1", 2, ["Mira: it is out."]);
+  assert.equal(takeHeard(state).lines[0], "heard result full-version-time, only up to here: Mira: the build is green.", "nothing of the sentence he cut");
   state = NO_RESULTS;
   for (let i = 0; i < 8; i += 1) {
     const text = `Tom: number ${i} is done.`;
@@ -567,6 +575,61 @@ test("the brain is never told he heard more than he did, and of every one sooner
   const first = takeHeard(state);
   const second = takeHeard(first.state);
   assert.deepEqual([first.lines.length, second.lines.length, takeHeard(second.state).lines.length], [6, 2, 0]);
+  // Fifteen sentences left out: each is named, if not in this message, in the next.
+  const jobs = Array.from({ length: 15 }, (_, i) => `Mira: step ${i} of the job is green.`);
+  state = withKnownAll(jobs);
+  const names = [];
+  for (let i = 0; i < 4; i += 1) {
+    const taken = takeHeard(state);
+    names.push(...taken.lines.filter((line) => line.includes("not said again")));
+    state = taken.state;
+  }
+  assert.equal(names.length, 15);
+});
+
+/** A result of these sentences was heard, and comes again. */
+function withKnownAll(sentences) {
+  const at = Date.now();
+  const heard = { "full-version-time": sentences.map((text) => ({ part: "old#1", text, at })) };
+  const state = arrives({ ...NO_RESULTS, heard }, "new#1", 5, sentences);
+  const [said, next] = plays(state, "new#1", sentences);
+  assert.deepEqual(said, []);
+  return next;
+}
+
+test("the time changed in between, wherever that was said: the old one is news again", () => {
+  const changes = [
+    ["a later sentence of the same result", ["Mira: Cleo's full version is expected around 12:30.", "Correction: it slipped to 2."], NAME],
+    ["a newer one that first repeats it", ["Mira: Cleo's full version is expected around 12:30.", "No, it is at 2 now."], NAME],
+    ["a result of another name", ["Tom: it is 2 after all."], { key: "other" }],
+    ["a result without a name", ["Tom: it is at two after all."], {}],
+  ];
+  for (const [what, sentences, mark] of changes) {
+    let state = arrives(NO_RESULTS, "a#1", 1, [B[0]]);
+    [, state] = plays(state, "a#1", [B[0]]);
+    state = withOpened(state, { id: "b#1", reply: "b", at: 120_000, ...mark }).state;
+    state = withWhole(sentences.reduce((all, text) => withSentence(all, { id: "b#1", reply: "b", text, at: 120_000, ...mark }), state), "b");
+    [, state] = plays(state, "b#1", sentences);
+    state = arrives(state, "c#1", 3, [B[0]]);
+    assert.deepEqual(plays(state, "c#1", [B[0]])[0], [B[0]], what);
+  }
+  let state = arrives(NO_RESULTS, "a#1", 1, [B[0]]);
+  [, state] = plays(state, "a#1", [B[0]]);
+  state = arrives(withHeard(state, [{ text: "No, it is at 2 now." }]), "c#1", 3, [B[0]]);
+  assert.deepEqual(plays(state, "c#1", [B[0]])[0], [B[0]], "a short answer");
+});
+
+test("1 Jan as it was written: the whole first result and the answer after it leave 12:30 known", () => {
+  const whole = [A[0], "Your decision stands, but it rests on something you should know.", "Saying yes to sensitive eyes at the start doesn't switch flashing off.", "It only ends a game that flashes, after up to four flashes.", "And with a no, the worst we measured was five flashes in one second, in a test game made to flash on purpose.", "The fix brings that down to three, and it goes in later today.", "Next would be number three, the wrong facts. Ready?"];
+  let state = arrives(NO_RESULTS, "a#1", 1, whole);
+  [, state] = plays(state, "a#1", whole);
+  state = withHeard(state, [{ text: "The flashing check is just code that counts dark-to-bright jumps while a game runs, and the real slowness is testing it in browsers." }]);
+  state = arrives(state, "b#1", 2, B);
+  let said;
+  [said, state] = plays(state, "b#1", B, 0);
+  assert.deepEqual(said, ["Mira: And one correction you need before Cleo plays a game."]);
+  state = arrives(withBegun(state, "b#1"), "c#1", 3, C);
+  assert.deepEqual(plays(state, "c#1", C)[0], ["Mira: games included.", "You can also end any game yourself with Esc."]);
 });
 
 test("results of other names, and without one, are said as they are", () => {

@@ -11,7 +11,7 @@
  * - `[outdated: harness-time]` in any later reply: the brain says it is settled, answered or not wanted;
  * - `[result: harness-time until=11:30]`: that time has passed.
  */
-import { labelOf, newsIn, touches, unsettles } from "./heardNews";
+import { labelOf, newsIn, unsettles } from "./heardNews";
 import { shortId } from "./inbox/capture";
 import { HEARD_SAID_EVENT, type Said } from "./heardEvent";
 import { opening } from "./topicHold";
@@ -79,15 +79,13 @@ const withFresh = (state: Results, part: string, text: string): Results => {
   return { ...state, fresh: [...(state.fresh ?? []).filter((other) => other !== before), entry].slice(-MAX_KEPT) };
 };
 /**
- * A sentence of a named result reached him, if only its start: what older results of the name said may not
- * hold any more, and is news if it comes up again ("at 12:30", "at 2", "at 12:30"). Its own sentences stay.
+ * A sentence reached him, if only its start, in whatever reply: what he knew may not hold any more, and is news
+ * if it comes up again ("at 12:30", "it slipped to 2", "at 12:30").
  */
-const withUnsettled = (state: Results, part: string, text: string): Results => {
-  const key = state.parts?.[part]?.key;
-  const before = key === undefined ? undefined : state.heard?.[key];
-  if (key === undefined || before === undefined) return state;
-  const known = before.filter((entry) => entry.part === part || !unsettles(text, entry.text));
-  return known.length === before.length ? state : { ...state, heard: { ...state.heard, [key]: known } };
+const withUnsettled = (state: Results, text: string): Results => {
+  if (state.heard === undefined) return state;
+  const heard = Object.entries(state.heard).map(([key, known]) => [key, known.filter((entry) => !unsettles(text, entry.text))] as const);
+  return { ...state, heard: Object.fromEntries(heard) };
 };
 /** He knows this sentence of a named result. */
 const withKnown = (state: Results, part: string, text: string, now: number): Results => {
@@ -268,13 +266,9 @@ export function withWhole(state: Results, reply: string): Results {
 export function withHeard(before: Results, said: ReadonlyArray<Said>, now = Date.now()): Results {
   let state = before;
   for (const { text, part } of said) {
+    state = withUnsettled(state, text);
     if (part !== undefined && state.parts?.[part] !== undefined)
-      state = withFresh(withKnown(withUnsettled(state, part, text), part, text, now), part, text);
-    else if (part === undefined && state.heard !== undefined) {
-      // An answer about the same thing may have changed it too.
-      const heard = Object.entries(state.heard).map(([key, known]) => [key, known.filter((entry) => !touches(text, entry.text))] as const);
-      state = { ...state, heard: Object.fromEntries(heard) };
-    }
+      state = withFresh(withKnown(state, part, text, now), part, text);
   }
   let results = state.results;
   for (const { text, part } of said) {
@@ -335,11 +329,11 @@ export function withNews(
 /** Left out, and never silently: the brain hears of it, and says it in other words if it did matter. */
 const withLeftOut = (state: Results, part: string, text: string): Results => ({
   ...state,
-  leftOut: [...(state.leftOut ?? []), `heard result ${state.parts?.[part]?.name ?? shortId(part)}, not said again: ${opening(text)}`].slice(-12),
+  leftOut: [...(state.leftOut ?? []), `heard result ${state.parts?.[part]?.name ?? shortId(part)}, not said again: ${text}`],
 });
 
 // How a line says what it is, with the name the brain can call it by; tagLine quotes the rest.
-const KIND = /^(?:heard )?(result [^\s:,"]+(?:, only its start was heard|, only up to here|, not said again)?(?:, its time passed)?): /;
+const KIND = /^(?:heard )?(result [^\s:,"]+(?:, only its start was heard|, only up to here|, only its first words|, not said again)?(?:, its time passed)?): /;
 const line = (result: Result, why = "") =>
   `result ${result.key ?? shortId(result.id)}${result.started ? ", only its start was heard" : ""}${why}: ${opening(result.text)}${result.started && result.left.length > 0 ? ` NOT heard from here on: ${opening(result.left.join(" "))}` : ""}`;
 
@@ -353,6 +347,7 @@ export function tagLine(text: string): string {
 /** A line about a result he HAS heard (of `unheardResults`' lines, which the message carries). */
 export const isHeardLine = (text: string): boolean => text.startsWith("heard result ");
 const HELD_LISTED = 6;
+const LEFT_OUT_LISTED = 12;
 /**
  * The results that wait in the app, for the message's tags (`lines` as results.ts writes them), "" when
  * none do: `[held: 1 result the user has NOT heard yet, the app plays it at the next pause: result harness-time "Mira: …"]`.
@@ -419,12 +414,16 @@ export function takeHeard(state: Results): { readonly lines: string[]; readonly 
     const name = state.parts?.[part]?.name ?? shortId(part);
     // Cut off, the place where he stopped matters most.
     const upTo = text.length > 200 ? `${text.slice(0, 80).trimEnd()} … ${text.slice(-110).trimStart()}` : text;
-    return all ? `heard result ${name}: ${opening(text)}` : `heard result ${name}, only up to here: ${upTo}`;
+    if (all) return `heard result ${name}: ${opening(text)}`;
+    return text === ""
+      ? `heard result ${name}, only its first words: ${opening(state.parts?.[part]?.text ?? "")}`
+      : `heard result ${name}, only up to here: ${upTo}`;
   });
   const left = fresh.filter(
     (entry) => !tell.includes(entry) && (open(entry.part) === undefined || open(entry.part)?.told !== true),
   );
-  return { lines: [...lines, ...leftOut], state: { ...state, fresh: left, leftOut: [] } };
+  // What is too much for this message goes with the next: none is dropped.
+  return { lines: [...lines, ...leftOut.slice(0, LEFT_OUT_LISTED)], state: { ...state, fresh: left, leftOut: leftOut.slice(LEFT_OUT_LISTED) } };
 }
 
 // The page's own copy.
@@ -527,9 +526,9 @@ export const noteResult = (id: string, reply: string, text: string, at: number, 
   set(withSentence(state, { id, reply, text, at, ...mark }));
 /** He cut it off after he had begun to hear it. */
 export const withBegun = (before: Results, id: string): Results => {
-  // The sentence he cut: he knows how it began, not what it says.
+  // The sentence he cut: nobody knows how much of it he caught, so the brain isn't told he heard it.
   const cut = before.results.find((result) => result.id === id)?.left[0];
-  const state = cut === undefined || before.parts?.[id] === undefined ? before : withFresh(withUnsettled(before, id, cut), id, `${opening(cut)} (cut off here)`);
+  const state = cut === undefined || before.parts?.[id] === undefined ? before : withFresh(withUnsettled(before, cut), id, "");
   return state.results.some((result) => result.id === id && !result.started)
     ? { ...state, results: state.results.map((r) => (r.id === id ? { ...r, started: true } : r)) }
     : state;
