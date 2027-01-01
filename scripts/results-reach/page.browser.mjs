@@ -3,7 +3,7 @@
 // he sends names what he hasn't heard; and hanging up loses nothing.
 // Its own lalala (temp state, its own port, no T3) and a headless, muted Chrome with a silent microphone.
 // The player and its audio clock are the real ones; only the voice is a plain sound of a set length.
-// Run: node scripts/results-reach/page.browser.mjs [main|cut]   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
+// Run: node scripts/results-reach/page.browser.mjs [main|cut|known]   (screenshots: $LALALA_V3_SHOTS, default /tmp/lalala-v3-shots)
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -14,7 +14,7 @@ import { launchChrome, sleep, startServer } from "../v3/lib.mjs";
 const root = NodePath.resolve(import.meta.dirname, "../..");
 const SHOTS = process.env.LALALA_V3_SHOTS ?? "/tmp/lalala-v3-shots";
 const SENTENCE_S = 1.6;
-// "main" or "cut" runs half of it (a minute each), nothing all of it.
+// "main", "cut" or "known" runs a third of it (a minute at most), nothing all of it.
 const only = process.argv[2];
 const failures = [];
 const check = (ok, what) => {
@@ -111,7 +111,7 @@ try {
   await until(`globalThis.__session?.active === true`, "the call", 30_000);
   await sleep(500);
 
-  if (only !== "cut") {
+  if (only !== "cut" && only !== "known") {
   console.log("\na result comes in before the answer to his words");
   await says("How is the harness?");
   await result("r1", "Sarah: one decision. It waits for the listener. Is that okay?");
@@ -268,7 +268,7 @@ try {
   check(!(await heard()).includes("The rest is outdated by now.") && (await marks()).length === 0, "it never plays, and nothing stays marked");
 
   }
-  if (only !== "main") {
+  if (only !== "main" && only !== "known") {
   console.log("\nonce he has begun to hear one, no way back into the talk (final review)");
   // Every start of a sentence, also of one that is said again.
   await page(`(() => { globalThis.__starts = []; const P = Object.getPrototypeOf(__session.player); const schedule = P.schedule;
@@ -332,6 +332,36 @@ try {
   }
 
   }
+  if (only !== "main" && only !== "cut") {
+    console.log("\n1 Jan: three results of one name, the same time in each");
+    const from = (await heard()).length;
+    const since = async () => (await heard()).slice(from);
+    await says("Yes, a new canvas please.");
+    await answers("The worker changes it now.");
+    await result("jan-a", "[result: full-version-time] Mira: Cleo's full version is now expected around 12:30 instead of 2, because it doesn't wait for the fix anymore. The fix goes in later today.");
+    await until(`__heard.includes("The fix goes in later today.")`, "the first one", 20_000);
+    await result("jan-b", "[result: full-version-time] Mira: Cleo's full version is expected around 12:30. And one correction you need before Cleo plays. It is about the flashing.");
+    await until(`__session.player.timeline[__session.player.cutAt()]?.text === "Mira: And one correction you need before Cleo plays."`, "the second one, without the time", 12_000);
+    await sleep(1_100);
+    await page(HOLD);
+    await page(`(() => { const s = __session; s.bargeIn("Tim kept talking", ""); s.inSpeech = false; s.turnVoiced = false; s.topics.awaitAnswer(performance.now()); })()`);
+    await result("jan-c", "[result: full-version-time] Mira: Cleo's full version is expected around 12:30, games included. You can also end any game with Esc.");
+    const message = await says("Okay, what about the sounds?");
+    check(/\[held: 1 result the user has NOT heard yet, [^\]]*The user HAS heard these, never write them again: [^\]]*instead of 2[^\]]*only its start was heard/.test(message), `the brain is told what he has heard (${JSON.stringify(message.slice(message.indexOf("[held"), message.indexOf("[canvas")))})`);
+    await answers("The sounds are in.");
+    await until(`__heard.includes("You can also end any game with Esc.")`, "the third one", 20_000);
+    const now = await since();
+    check(
+      JSON.stringify(now) ===
+        JSON.stringify(["The worker changes it now.", "Mira: Cleo's full version is now expected around 12:30 instead of 2, because it doesn't wait for the fix anymore.", "The fix goes in later today.", "The sounds are in.", "Mira: games included.", "You can also end any game with Esc."]),
+      `12:30 is said once: ${JSON.stringify(now)}`,
+    );
+    check((await marks()).length === 0, "nothing stays marked");
+    await says("Good.");
+    await answers("Okay then.");
+    await until(`__heard.includes("Okay then.")`, "the answer", 8_000);
+  }
+
   console.log("\nhanging up while one waits");
   await says("One more question.");
   await result("r3", "Sarah: the last test passed.");

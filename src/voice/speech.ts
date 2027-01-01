@@ -41,7 +41,7 @@ import {
 } from "./speechText";
 import { asksForUpdates, QUESTION_PAUSE_MS, RESULT_PAUSE_MS } from "./oneThing";
 import type { Said } from "./heardEvent";
-import { expireResults, keepTails, resultBegun } from "./results";
+import { expireResults, keepTails, newsOf, resultBegun } from "./results";
 import { heldReply, TOPIC_GAP_MS, TopicHold, type TopicSentence, unheardLines } from "./topicHold";
 import { VoiceComb } from "./voiceComb";
 import { micDeviceId, subscribeSettings, syncedSettings } from "./settingsStore";
@@ -1143,7 +1143,12 @@ export class VoiceSession {
           voiceLog("voice", "topic.held", { text: spoken, held: this.topics.count });
         return spoken;
       }
-      this.onAir = [...this.onAir.slice(-40), sentence];
+      const news = this.newsIn(sentence);
+      if (news === null) return "";
+      this.onAir = [...this.onAir.slice(-40), news];
+      this.beforeSpeech("a topic is ready");
+      if (this.player !== null) this.say(this.player, news);
+      return news.text;
     }
     // Never over Tim: a reply that arrives while he talks (or his words are still being written
     // down) waits until his turn is over (2 Nov: a reply woken by another thread talked over him).
@@ -1152,10 +1157,33 @@ export class VoiceSession {
       this.waiting.push({ text: spoken, topic, switching });
       return spoken;
     }
-    if (this.inSpeech) this.dropNoiseTurn("a reply is ready");
-    this.sounds?.silence();
-    if (this.player !== null) this.say(this.player, { text: spoken, topic, switching, part });
+    this.beforeSpeech("a reply is ready");
+    if (this.player !== null) this.say(this.player, { text: spoken, topic, switching });
     return spoken;
+  }
+
+  private beforeSpeech(why: string): void {
+    if (this.inSpeech) this.dropNoiseTurn(why);
+    this.sounds?.silence();
+  }
+
+  /** The sound and label of a topic's first sentence when that one is left out: the next one takes them. */
+  private readonly openings = new Map<string, Pick<TopicSentence, "topic" | "switching">>();
+  /**
+   * A result's sentence as it is said now: without what he has heard in an earlier result of its name (1 Jan:
+   * "12:30" twice within two minutes), or null when that is all of it.
+   */
+  private newsIn(sentence: TopicSentence): TopicSentence | null {
+    const { part } = sentence;
+    const text = newsOf(part, sentence.text);
+    const opening = this.openings.get(part) ?? sentence;
+    if (text !== sentence.text) voiceLog("voice", "topic.known", { text: sentence.text, says: text });
+    if (text === "") {
+      this.openings.set(part, { topic: opening.topic, switching: opening.switching });
+      return null;
+    }
+    this.openings.delete(part);
+    return { ...sentence, text, topic: sentence.topic ?? opening.topic, switching: sentence.switching || opening.switching };
   }
 
   /** Gives the player a sentence of the brain's; after a question, held results leave time to answer. */
@@ -1268,11 +1296,12 @@ export class VoiceSession {
   private releaseTopic(player: SpeechPlayer, now: number): void {
     // One whose time has passed is dropped (results.ts tells the engine, and that this session).
     if (this.topics.count > 0) expireResults();
-    const topic = this.topics.next(this.topicBusy(now), now);
+    const next = this.topics.next(this.topicBusy(now), now);
+    if (next.length === 0) return;
+    const topic = next.flatMap((sentence) => this.newsIn(sentence) ?? []);
     if (topic.length === 0) return;
     voiceLog("voice", "topic.released", { text: topic[0]?.text, held: this.topics.count });
-    if (this.inSpeech) this.dropNoiseTurn("a topic is ready");
-    this.sounds?.silence();
+    this.beforeSpeech("a topic is ready");
     this.onAir = [...this.onAir.slice(-40), ...topic];
     for (const sentence of topic) this.say(player, sentence);
   }

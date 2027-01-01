@@ -7,7 +7,7 @@ import inboxBrief from "./brain-inbox.md?raw";
 import topicsBrief from "./brain-topics.md?raw";
 import brainBrief from "./brain.md?raw";
 import { unansweredTag } from "./coalesce";
-import { heldTag, tagLine } from "./results";
+import { heldTag, isHeardLine, tagLine } from "./results";
 import { isFollowing } from "./follow";
 import { inboxTag } from "./inbox/store";
 import { topicsCardOn } from "./topics/store";
@@ -114,7 +114,7 @@ export function withBrief(text: string): {
  * Before it, what the brain wrote that he didn't hear, if anything (results.ts, topicHold's unheardLines):
  * `[unheard: the user has NOT heard result "Kokoro: done. It took ten…" · "Step two: open…"]`. Then their
  * earlier messages the brain hasn't answered yet, if any (coalesce.ts): `[unanswered: "what about the
- * docs…"]`, and the results that still wait in the call (results.ts's heldTag).
+ * docs…"]`, and the results that still wait in the call, with those he has heard (results.ts's heldTag).
  */
 export function withCanvas(
   text: string,
@@ -127,11 +127,12 @@ export function withCanvas(
   const open = canvases?.list.find((canvas) => canvas.id === canvases.active);
   const follow = isFollowing() ? "on" : "off";
   const canvas = open ? `${open.name} (id ${open.id})` : "none";
+  const lost = unheard.filter((line) => !isHeardLine(line));
   const missed =
-    unheard.length === 0
+    lost.length === 0
       ? ""
-      : `[unheard: the user has NOT heard ${unheard.map(tagLine).join(" · ")}]\n`;
-  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held)}${inboxTag()}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
+      : `[unheard: the user has NOT heard ${lost.map(tagLine).join(" · ")}]\n`;
+  return `${text}\n\n${missed}${unansweredTag(unanswered)}${heldTag(held, unheard.filter(isHeardLine))}${inboxTag()}${turnRulesTag()}[canvas: ${canvas} · follow ${follow} · delegates: ${delegatesTag()}]`;
 }
 
 // Every-turn rules ride at the end of each message, so no compaction or model switch can bury them.
