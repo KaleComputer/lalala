@@ -456,7 +456,8 @@ function tryTailStreamingFastPath(input: ChatInput): ChatEntry[] | null {
   }
   const prevTailRow = prev.rows[n - 1]!;
   const nextTailRow = input.rows[n - 1]!;
-  if (prevTailRow === nextTailRow) return prevOut;
+  // Ending a run can close a cursor before the tail (for example a tool call follows it).
+  if (prevTailRow === nextTailRow) return input.rows === prev.rows ? prevOut : null;
   if (
     nextTailRow.item.type !== "assistant_message" ||
     nextTailRow.item.id !== prevTailRow.item.id ||

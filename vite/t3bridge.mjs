@@ -9,6 +9,7 @@ import { stateDir } from "./stateDir.mjs";
 import { createDigest } from "./inboxDigest.mjs";
 import {
   ACTIVE_RUN,
+  endedTurn,
   activeSinceOf,
   collectCompactionItems,
   deriveBrainContext,
@@ -46,7 +47,7 @@ import {
   uuid,
 } from "./t3client.mjs";
 import { chatUserText } from "../src/voice/chatText.ts";
-import { agentThreadsOf, slimProviders, wasCut } from "../src/voice/adapters/harness/rows.ts";
+import { agentThreadsOf, isStreaming, slimProviders, wasCut } from "../src/voice/adapters/harness/rows.ts";
 import { sentMessage } from "../src/voice/sentCommand.ts";
 import { messageChannel } from "../src/voice/mediaRoute.ts";
 import { createMediaSend } from "./mediaSend.mjs";
@@ -98,7 +99,7 @@ export const slim = (visibility, item, texts) => ({
           item.type === "user_message"
           ? chatUserText(item.text || (item.textOmitted ? (texts?.get(item.messageId) ?? "") : ""))
           : "",
-    streaming: item.streaming === true,
+    streaming: isStreaming(item),
     cut: wasCut(item),
     parentItemId: item.parentItemId ?? null,
     // The user's message by its id: replies that start after it answer it (topicHold).
@@ -431,9 +432,10 @@ export function t3BridgePlugin({ threadId: configuredThreadId, workspaceRoot }) 
               } else if (type === "run.created" || type === "run.updated") {
                 const was = active();
                 const wasSince = activeSince();
+                const endedRunId = endedTurn(state.runs.get(payload.id), payload);
                 state.runs.set(payload.id, slimRun(payload));
-                if (active() !== was || activeSince() !== wasSince) {
-                  broadcast({ type: "active", value: active(), since: activeSince() });
+                if (endedRunId || active() !== was || activeSince() !== wasSince) {
+                  broadcast({ type: "active", value: active(), since: activeSince(), endedRunId });
                 }
                 broadcastContext();
               } else if (type === "provider-turn.updated") {

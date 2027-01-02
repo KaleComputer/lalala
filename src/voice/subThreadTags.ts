@@ -1,8 +1,8 @@
 // The words and tags that move the chat (and the call) between the brain and another thread
 // (subThread.ts). Pure, so scripts/open-thread checks them in Node.
 
-/** The brain's `[open thread: <thread id>]`: the chat and the call go to that thread. Never shown or spoken. */
-export const OPEN_THREAD_TAG = /\[open thread:\s*([^\]]*?)\s*\]/gi;
+import { OPEN_THREAD_TAG } from "./threadDirective.mjs";
+export { OPEN_THREAD_TAG };
 
 /** The thread ids a reply's open-thread tags name, in order (empty ids dropped). */
 export function takeOpenThreads(text: string): string[] {
@@ -10,7 +10,7 @@ export function takeOpenThreads(text: string): string[] {
   const ids: string[] = [];
   for (const match of text.matchAll(OPEN_THREAD_TAG)) {
     const id = (match[1] ?? "").replace(/[`"'<>]/g, "").trim();
-    if (id !== "") ids.push(id);
+    if (id !== "" && !/\s/.test(id)) ids.push(id);
   }
   return ids;
 }
@@ -35,6 +35,8 @@ type Row = {
     readonly id: string;
     readonly type: string;
     readonly text?: string;
+    readonly runId?: string | null;
+    readonly cut?: boolean;
     readonly parentItemId?: string | null;
     readonly updatedAt?: string | null;
   };
@@ -43,10 +45,10 @@ type Row = {
 /** A reply last changed longer ago than this is history, even the first time this page sees it. */
 const HISTORY_MS = 120_000;
 
-/** Per brain reply, how many open-thread tags were already acted on, for one brain thread. */
-export type OpenSeen = { thread: string | null; counts: Map<string, number> | null };
+/** Recovery can replay one command on a different item in the same run. */
+export type OpenSeen = { thread: string | null; targets: Set<string> };
 
-export const newOpenSeen = (): OpenSeen => ({ thread: null, counts: null });
+export const newOpenSeen = (): OpenSeen => ({ thread: null, targets: new Set() });
 
 /**
  * The thread a new open-thread tag names (the newest), or null. The first rows of a brain thread only
@@ -55,29 +57,30 @@ export const newOpenSeen = (): OpenSeen => ({ thread: null, counts: null });
  */
 export function nextOpenThread(
   seen: OpenSeen,
-  state: { readonly shell: { readonly id: string } | null; readonly rows: ReadonlyArray<Row> },
+  state: { readonly shell: { readonly id: string } | null; readonly rows: ReadonlyArray<Row>; readonly liveRowId?: string | null },
   now = Date.now(),
 ): string | null {
   const brain = state.shell?.id ?? null;
   if (brain === null) return null;
-  if (seen.thread !== brain) {
+  const seeding = seen.thread !== brain;
+  if (seeding) {
     seen.thread = brain;
-    seen.counts = null;
+    seen.targets.clear();
   }
-  if (state.rows.length === 0) return null;
-  const seeding = seen.counts === null;
-  const counts = (seen.counts ??= new Map());
   let next: string | null = null;
   for (const { item, visibility } of state.rows) {
     if (item.type !== "assistant_message" || visibility !== "local") continue;
     if ((item.parentItemId ?? null) !== null) continue;
-    const ids = takeOpenThreads(item.text ?? "");
-    if (ids.length <= (counts.get(item.id) ?? 0)) continue;
-    counts.set(item.id, ids.length);
-    if (seeding) continue;
-    const at = item.updatedAt ? Date.parse(item.updatedAt) : Number.NaN;
-    if (Number.isFinite(at) && now - at > HISTORY_MS) continue;
-    next = ids.at(-1)!;
+    if (item.cut) continue;
+    for (const id of takeOpenThreads(item.text ?? "")) {
+      const key = JSON.stringify([item.runId ?? item.id, id]);
+      if (seen.targets.has(key)) continue;
+      seen.targets.add(key);
+      if (seeding || (state.liveRowId !== undefined && state.liveRowId !== item.id)) continue;
+      const at = item.updatedAt ? Date.parse(item.updatedAt) : Number.NaN;
+      if (Number.isFinite(at) && now - at > HISTORY_MS) continue;
+      next = id;
+    }
   }
   return next;
 }

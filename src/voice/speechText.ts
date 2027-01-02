@@ -1,13 +1,15 @@
+import { OPEN_THREAD_TAG, withoutPartialOpen } from "./threadDirective.mjs";
+
 /** Replies are written for the ear, but strip any markdown that slips through before speaking. */
 export function speakableText(text: string): string {
-  const spoken = text
+  const spoken = withoutPartialOpen(text)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/\[audio(?:\b[^\]]*|:[^\]]*)\]/gi, " ")
     // The brain's topic tags (topics/model.ts) are never said.
     .replace(/\[topic\s[^\]]*\]/gi, " ")
     // Nor is the brain's `[open thread: <id>]` (subThread.ts).
-    .replace(/\[open thread:[^\]]*\]/gi, " ")
+    .replace(OPEN_THREAD_TAG, " ")
     // A picture is shown, never said (media follows the user, mediaRoute.ts); a link says its words.
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")

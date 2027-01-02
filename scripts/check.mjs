@@ -90,6 +90,9 @@ run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", 
 step("a waiting message steers into the running turn once, the rest stay queued in order (scripts/steer)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/steer/check.test.mjs"]);
 
+step("rapid steering, interrupted replies and provider recovery (scripts/rapid-steer)");
+run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/rapid-steer/check.test.mjs"]);
+
 step("one thing at a time: one listed item per reply, outside results one by one (scripts/one-thing)");
 run(process.execPath, ["--experimental-strip-types", "--no-warnings", "--test", "scripts/one-thing/check.test.mjs"]);
 

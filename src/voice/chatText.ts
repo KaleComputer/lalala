@@ -1,3 +1,5 @@
+import { OPEN_THREAD_TAG, withoutPartialOpen } from "./threadDirective.mjs";
+
 /**
  * What the user's own message looks like in v3's chat: the words they typed or said, without what
  * the page adds for the brain (brief.ts's rules link, and the tags after the words: `[unheard: …]`,
@@ -31,7 +33,7 @@ export function chatUserText(text: string): string {
 
 /** The brain's own tags in its replies (never shown, never spoken), for the chat's plain text. */
 const REPLY_TAG =
-  /\[(?:new topic|topic\s[^\]]*|tidy|settle|streamer:[^\]]*|about:[^\]]*|focus:[^\]]*|show:[^\]]*|open thread:[^\]]*|heard(?::[^\]]*)?|tidy:[^\]]*|card\b[^\]]*|audio(?:\b[^\]]*|:[^\]]*))\]/gi;
+  /\[(?:new topic|topic\s[^\]]*|tidy|settle|streamer:[^\]]*|about:[^\]]*|focus:[^\]]*|show:[^\]]*|heard(?::[^\]]*)?|tidy:[^\]]*|card\b[^\]]*|audio(?:\b[^\]]*|:[^\]]*))\]/gi;
 /** Markdown audio embeds (`![label](path.mp3)`): rendered as players, never raw text. */
 const AUDIO_MD_EMBED = /!\[[^\]]*\]\([^)\s]+\.(?:mp3|wav|ogg|opus|m4a|aac|flac|webm|aiff?)(?:[?#][^)\s]*)?\)/gi;
 /** While a reply streams, a tag still coming in at its end is held back, so half of one never flashes. */
@@ -42,7 +44,7 @@ const CUT = "\u0000";
 const CUT_RUN = /[ \t]*\u0000[\u0000 \t]*/g;
 
 export function chatReplyText(text: string, streaming = false): string {
-  let shown = text;
+  let shown = withoutPartialOpen(text);
   if (streaming) {
     const open = shown.lastIndexOf("[");
     if (open >= 0 && shown.indexOf("]", open) < 0 && shown.length - open < OPEN_TAG_MAX) {
@@ -51,6 +53,7 @@ export function chatReplyText(text: string, streaming = false): string {
   }
   return shown
     .replace(AUDIO_MD_EMBED, CUT)
+    .replace(OPEN_THREAD_TAG, CUT)
     .replace(REPLY_TAG, CUT)
     // Where tags were: one space between words, nothing at a line's start. The reply's own spacing
     // stays (a nested list's indent, a code block's columns: the chat draws it as markdown).

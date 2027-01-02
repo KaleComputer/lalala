@@ -33,7 +33,12 @@ export const slimAttachments = (attachments: unknown, urlOf: (id: string) => str
 
 /** A reply T3 stopped while it was being written (src/voice/cutReply.ts). */
 export const wasCut = (item: { type?: unknown; status?: unknown }) =>
-  item.type === "assistant_message" && item.status === "interrupted";
+  item.type === "assistant_message" &&
+  (item.status === "interrupted" || item.status === "cancelled" || item.status === "failed");
+
+/** A terminal status wins over a stale streaming bit on the same packet. */
+export const isStreaming = (item: { type?: unknown; status?: unknown; streaming?: unknown }) =>
+  item.streaming === true && !wasCut(item) && !(item.type === "assistant_message" && item.status === "completed");
 
 // The agent threads a brain tool call started or messaged (delegate_task's child, t3_thread_send's
 // target): v3's chat links the reply of that run to them.

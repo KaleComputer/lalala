@@ -8,6 +8,8 @@
  * tests it; chatModel and voiceEngine use it.
  */
 
+import { takeSentences } from "./speechText";
+
 type Item = {
   readonly id: string;
   readonly type: string;
@@ -19,13 +21,14 @@ type Item = {
   readonly runId?: string | null;
   readonly trigger?: unknown;
   readonly cut?: boolean;
+  readonly retired?: boolean;
 };
 type Row<T extends Item> = { readonly item: T };
 
 const NO_CUTS: ReadonlyMap<string, never> = new Map<string, never>();
 const startOf = (item: Item) => Date.parse(item.startedAt ?? item.updatedAt);
 
-/** For each reply, the replies of its run cut off before it by something from outside, oldest first. */
+/** Earlier replies a provider restart may be continuing in this run, oldest first. */
 export function cutsBefore<T extends Item>(rows: ReadonlyArray<Row<T>>): ReadonlyMap<string, ReadonlyArray<T>> {
   const runs = new Set<string>();
   for (const { item } of rows) if (item.cut === true && item.runId) runs.add(item.runId);
@@ -41,15 +44,28 @@ export function cutsBefore<T extends Item>(rows: ReadonlyArray<Row<T>>): Readonl
     items.sort((a, b) => startOf(a) - startOf(b));
     let open: T[] = [];
     let outside = false;
+    let previous: T | undefined;
     for (const item of items) {
       if (item.type === "assistant_message") {
         if (outside && open.length > 0) found.set(item.id, [...open]);
+        // A provider retry can overlap the abandoned stream without an outside wake. Only join
+        // adjacent copies, never two finished replies. Cancellation can erase the first item's
+        // text: resumeAt still knows exactly what the call heard under that id.
+        else if (
+          previous?.cut &&
+          (previous.text === "" ||
+            previous.text.trim() === item.text.trim() ||
+            (item.streaming && previous.text.trim().startsWith(item.text.trim())))
+        ) {
+          found.set(item.id, [previous]);
+        }
+        previous = item;
         if (item.cut === true) {
           open.push(item);
           outside = false;
         }
       } else if (item.trigger != null) outside = true;
-      // The user's own words stopped it: what they cut stays as it is.
+      // A steer rules out fuzzy matching. An exact retry is still the same acknowledgement.
       else if (item.type === "user_message") open = [];
     }
   }
@@ -102,6 +118,12 @@ export function wholeSentences(text: string): string {
   let end = 0;
   for (const match of text.matchAll(SENTENCE_END)) end = match.index + match[0].length;
   return text.slice(0, end);
+}
+
+/** A retired stream never flushes its previously unsaid text when its replacement arrives. */
+export function replySentences(item: Item, text: string, queued: number) {
+  const speakable = item.retired ? "" : item.cut ? wholeSentences(text) : text;
+  return takeSentences(speakable.slice(queued), !item.streaming);
 }
 
 /** Where a sentence of a reply ended in its speakable text, and how many `[new topic]` parts it had by then. */

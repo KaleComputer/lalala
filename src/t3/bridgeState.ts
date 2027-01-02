@@ -38,6 +38,8 @@ export type BridgeState = {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   /** The thread goes back further than `rows`: the chat can load an older page (harness `olderHistory`). */
   readonly older: boolean;
+  /** Only a live row event can issue a navigation command. Snapshots and older pages seed history. */
+  readonly liveRowId?: string | null;
   readonly context: VoiceBrainContext | null;
   /** The user's messages waiting behind the running turn (T3 gives them no row until they go). */
   readonly queue: BrainQueue;
@@ -65,6 +67,8 @@ export type BridgeEvent = {
   readonly value?: boolean;
   /** `active`: when the running turn began its work (ms). */
   readonly since?: number | null;
+  /** A turn can finish while another is still pending. */
+  readonly endedRunId?: string;
   readonly context?: VoiceBrainContext | null;
   readonly queue?: BrainQueue;
   readonly inbox?: BridgeState["inbox"];
@@ -87,6 +91,35 @@ export const INITIAL_BRIDGE_STATE: BridgeState = {
   inbox: { items: [], digestAt: null },
 };
 
+type Rows = BridgeState["rows"];
+
+/**
+ * Recovery can leave an earlier stream open until long after its replacement. Close its cursor as
+ * soon as the same run moves on, or the thread goes idle. Keep the words and the real run status.
+ * Compare start times because late updates move an older row to the end of the list.
+ */
+function settleStreams(rows: Rows, idle: boolean, endedRunId?: string): Rows {
+  let next: OrchestrationV2ProjectedTurnItem[] | undefined;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const { item } = row;
+    if (!item.streaming || item.type !== "assistant_message" || item.parentItemId !== null || row.visibility !== "local") continue;
+    if (!idle && !(endedRunId && item.runId === endedRunId)) {
+      if (!item.runId) continue;
+      const at = Date.parse(item.startedAt ?? item.updatedAt);
+      const later = rows.some(({ item: other, visibility }) =>
+        visibility === "local" && other.runId === item.runId && other.parentItemId === null &&
+        (other.type === "assistant_message" || (other.type === "user_message" && other.trigger == null)) &&
+        Date.parse(other.startedAt ?? other.updatedAt) > at,
+      );
+      if (!later) continue;
+    }
+    next ??= rows.slice();
+    next[i] = { ...row, item: { ...item, streaming: false, cut: true, retired: true } };
+  }
+  return next ?? rows;
+}
+
 /** Pure reducer for SSE events (`hello`, `agents`, `row`, `asks`, `context`, `queue`, `inbox`, `active`). */
 export function reduceBridgeState(current: BridgeState, event: BridgeEvent): BridgeState {
   if (event.type === "hello") {
@@ -95,7 +128,8 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
       error: event.error ?? null,
       workspaceRoot: event.workspaceRoot ?? null,
       shell: event.shell ?? null,
-      rows: event.rows ?? [],
+      rows: settleStreams(event.rows ?? [], event.shell?.active === false),
+      liveRowId: null,
       older: event.older ?? false,
       context: event.context ?? null,
       queue: event.queue ?? EMPTY_QUEUE,
@@ -112,7 +146,7 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
     if (rows.length === 0) return older === current.older ? current : { ...current, older };
     const have = new Set(current.rows.map((row) => row.item.id));
     const before = rows.filter((row) => !have.has(row.item.id));
-    return { ...current, rows: before.length > 0 ? [...before, ...current.rows] : current.rows, older };
+    return { ...current, liveRowId: null, rows: before.length > 0 ? [...before, ...current.rows] : current.rows, older };
   }
   if (event.type === "agents") {
     return { ...current, agents: event.agents ?? [] };
@@ -135,15 +169,19 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
         break;
       }
     }
-    if (idx === len - 1 && len > 0) {
-      const next = prev.slice();
-      next[idx] = event.row;
-      return { ...current, rows: next };
+    const prior = prev[idx]?.item;
+    // A replayed delta must not restart a closed cursor or overwrite a newer answer.
+    if (prior && event.row.item.type === "assistant_message" && event.row.item.streaming) {
+      if (prior.cut || Date.parse(prior.updatedAt) > Date.parse(event.row.item.updatedAt)) return current;
     }
     const next = prev.slice();
-    if (idx >= 0) next.splice(idx, 1);
-    next.push(event.row);
-    return { ...current, rows: next };
+    if (idx === len - 1 && len > 0) next[idx] = event.row;
+    else {
+      if (idx >= 0) next.splice(idx, 1);
+      next.push(event.row);
+    }
+    const rows = idx < 0 ? settleStreams(next, false) : next;
+    return { ...current, liveRowId: id, rows };
   }
   if (event.type === "asks") {
     return { ...current, asks: event.asks ?? [] };
@@ -155,7 +193,10 @@ export function reduceBridgeState(current: BridgeState, event: BridgeEvent): Bri
     return { ...current, context: event.context ?? null };
   }
   if (event.type === "active" && current.shell !== null && typeof event.value === "boolean") {
-    return { ...current, shell: { ...current.shell, active: event.value, activeSince: event.since ?? null } };
+    const rows = event.value && !event.endedRunId
+      ? current.rows
+      : settleStreams(current.rows, !event.value, event.endedRunId);
+    return { ...current, rows, shell: { ...current.shell, active: event.value, activeSince: event.since ?? null } };
   }
   return current;
 }

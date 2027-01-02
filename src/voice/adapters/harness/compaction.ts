@@ -87,6 +87,14 @@ export const isCompactionMessage = (message: RawMessage): boolean =>
   message.text?.trim().toLowerCase() === "/compact" &&
   (message.attachments?.length ?? 0) === 0;
 
+/** A turn can stop while another still waits. Promoting a queued message also cancels its
+ * queue entry, but that one never owned a live reply. */
+export function endedTurn(previous: SlimRun | undefined, run: RawRun): string | undefined {
+  return previous && previous.status !== "queued" && ACTIVE_RUN.has(previous.status) && !ACTIVE_RUN.has(run.status)
+    ? run.id
+    : undefined;
+}
+
 export const slimRun = (run: RawRun): SlimRun => ({
   status: run.status,
   userMessageId: run.userMessageId,

@@ -30,6 +30,7 @@ import { isLocalOrigin } from "../../pairing";
 import { syncedSettings } from "../../settingsStore";
 import {
   ACTIVE_RUN,
+  endedTurn,
   activeSinceOf,
   type RawMessage,
   type RawRun,
@@ -45,7 +46,7 @@ import {
 import { rememberImageDensity, rememberImageRatio, rememberThumb } from "../../v3/imageCache";
 import { readImageDensity } from "../../v3/imageDensity";
 import { type BrainQueue, type QueueRun, type RawQueueMessage, queueOf, steerQueued } from "./queue";
-import { type RowAttachment, agentThreadsOf, slimAttachments, slimProviders, wasCut } from "./rows";
+import { type RowAttachment, agentThreadsOf, isStreaming, slimAttachments, slimProviders, wasCut } from "./rows";
 import {
   ALLOW_LOCAL_NETWORK,
   type Project,
@@ -193,7 +194,7 @@ const slim = (
       item.type === "user_message" || item.type === "assistant_message"
         ? slimAttachments(item.attachments, urlOf)
         : [],
-    streaming: item.streaming === true,
+    streaming: isStreaming(item),
     cut: wasCut(item),
     parentItemId: item.parentItemId ?? null,
     // The user's message by its id: replies that start after it answer it, before it never play.
@@ -824,11 +825,14 @@ export function browserHarness(): HarnessAdapter {
               } else if (type === "run.created" || type === "run.updated") {
                 const was = active();
                 const wasSince = activeSinceOf(state.runs.values());
+                const endedRunId = endedTurn(state.runs.get(payload.id), payload);
                 state.runs.set(payload.id, slimRun(payload));
                 state.queueRuns.set(payload.id, payload);
                 if (!waits(payload.userMessageId)) state.queueMessages.delete(payload.userMessageId);
                 const since = activeSinceOf(state.runs.values());
-                if (active() !== was || since !== wasSince) emit({ type: "active", value: active(), since });
+                if (endedRunId || active() !== was || since !== wasSince) {
+                  emit({ type: "active", value: active(), since, endedRunId });
+                }
                 emitQueue();
                 emitContext();
               } else if (type === "provider-turn.updated") {

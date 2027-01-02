@@ -60,9 +60,8 @@ import {
   resumeAt,
   type Said,
   type SaidMark,
-  wholeSentences,
+  replySentences,
 } from "./cutReply";
-import { takeSentences } from "./speechText";
 import { setCallLive } from "./phoneUpdate";
 import type { VoiceBar, VoiceBarModel, VoiceBarState } from "./VoiceBar";
 import type { VoiceFileRef } from "./VoiceInput";
@@ -118,7 +117,7 @@ import {
   useOpenThread,
   useOpenThreadLive,
 } from "./subThread";
-import { OPEN_THREAD_TAG } from "./subThreadTags";
+import { OPEN_THREAD_TAG, withoutPartialOpen } from "./threadDirective.mjs";
 import {
   ANY_HEARD_TAG,
   forgetSpoken,
@@ -1373,7 +1372,7 @@ export function useVoiceEngine({
       SETTLE_TAG.lastIndex = 0;
       // Whether an update is about a card on screen is decided once, when its tag first arrives.
       let abouts = 0;
-      const marked = stripAudioTags(takeCards(item.text).text, item.streaming)
+      const marked = stripAudioTags(takeCards(withoutPartialOpen(item.text)).text, item.streaming)
         // What the brain says about a result (results.ts) is never spoken.
         .replace(ANY_RESULT_TAG, " ")
         .replace(item.streaming ? OPEN_RESULT_TAG : /$^/, "")
@@ -1506,11 +1505,9 @@ export function useVoiceEngine({
           streaming: item.streaming,
         });
       }
-      // A reply stopped mid-sentence: its half sentence is never spoken.
-      const speakable = item.cut ? wholeSentences(text) : text;
-      const { sentences, consumed } = takeSentences(speakable.slice(queued), !item.streaming);
+      const { sentences, consumed } = replySentences(item, text, queued);
       spokenRef.current.set(item.id, queued + consumed);
-      if (item.cut) {
+      if (item.cut && !item.retired) {
         const tail = text.slice(queued + consumed).trim();
         if (/[\p{L}\p{N}]/u.test(tail)) cutTailsRef.current.set(item.id, tail);
       }
